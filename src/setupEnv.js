@@ -7,36 +7,24 @@
  */
 
 const vscode = require('vscode');
-const { exec } = require('child_process');
+const { findPythonCommand } = require('./pythonCommand');
 const path = require('path');
 const fs = require('fs').promises;
 const { runCommand } = require('./runCommand');
 const { getMicropythonStudioPath, getVenvPythonPath } = require('./commonFxn');
 
-/**
- * Detect which Python command is available on this system.
- * Tries 'python3' first (Linux/macOS), then 'python' (Windows).
- *
- * @returns {Promise<string>} The working Python command name
- */
-async function getPythonCommand() {
-    return new Promise((resolve) => {
-        exec('python3 --version', (py3Error) => {
-            if (!py3Error) {
-                resolve('python3');
-            } else {
-                exec('python --version', (pyError) => {
-                    if (!pyError) {
-                        resolve('python');
-                    } else {
-                        // Neither found — default to 'python' and let the
-                        // caller handle the error when it actually fails
-                        resolve('python');
-                    }
-                });
-            }
-        });
-    });
+function getConfiguredPythonPath() {
+    return vscode.workspace.getConfiguration('micropython-ide').get('pythonPath', '');
+}
+
+async function exists(filePath) {
+    try {
+        await fs.access(filePath);
+        return true;
+    } catch (error) {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+    }
 }
 
 /**
@@ -56,67 +44,32 @@ async function setupVirtualEnv(context, outputChannel) {
         // Create base directory
         await fs.mkdir(micropythonStudioDir, { recursive: true });
 
-        // Check if venv already exists
-        let venvExists = false;
-        try {
-            await fs.access(venvPath);
-            venvExists = true;
-        } catch (error) {
-            if (error.code !== 'ENOENT') throw error;
-        }
-
         const venvPython = getVenvPythonPath(venvPath);
+        // A failed setup can leave a directory without an interpreter.
+        // Never delete an existing environment or assume the folder alone is valid.
+        const venvExists = await exists(venvPython);
 
         if (venvExists) {
-            // Venv already exists — just install/update packages without recreating it
             outputChannel.appendLine('Virtual environment exists. Installing new packages...');
-            try {
-                await fs.access(requirementsPath);
-                await runCommand(
-                    outputChannel,
-                    venvPython,
-                    ['-m', 'pip', 'install', '-r', requirementsPath],
-                    micropythonStudioDir
-                );
-            } catch (error) {
-                if (error.code !== 'ENOENT') throw error;
-                outputChannel.appendLine('requirements.txt not found. Nothing to update.');
-            }
         } else {
-            const pythonExecutable = await getPythonCommand();
+            const python = await findPythonCommand({ pythonPath: getConfiguredPythonPath() });
             outputChannel.appendLine('Setting up MicroPython virtual environment...');
+            await runCommand(outputChannel, python.command, [...python.args, '-m', 'venv', venvPath], micropythonStudioDir);
+            await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], micropythonStudioDir);
+        }
 
-            // 1. Create virtual environment
-            await runCommand(outputChannel, pythonExecutable, ['-m', 'venv', venvPath], micropythonStudioDir);
-
-            // 2. Upgrade pip
-            await runCommand(
-                outputChannel,
-                venvPython,
-                ['-m', 'pip', 'install', '--upgrade', 'pip'],
-                micropythonStudioDir
-            );
-
-            // 3. Install requirements
-            try {
-                await fs.access(requirementsPath);
-                await runCommand(
-                    outputChannel,
-                    venvPython,
-                    ['-m', 'pip', 'install', '-r', requirementsPath],
-                    micropythonStudioDir
-                );
-            } catch (error) {
-                if (error.code !== 'ENOENT') throw error;
-
-                // Fallback: install default packages
-                outputChannel.appendLine('requirements.txt not found. Installing default packages.');
-                const packages = [
-                    'pyserial', 'adafruit-ampy', 'rshell', 'esptool',
-                    'mpremote', 'mpflash', 'code2flow'
-                ];
-                await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', ...packages], micropythonStudioDir);
-            }
+        // Only a missing requirements file triggers the fallback, never a failed pip process.
+        if (await exists(requirementsPath)) {
+            await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', '-r', requirementsPath], micropythonStudioDir);
+        } else if (!venvExists) {
+            outputChannel.appendLine('requirements.txt not found. Installing default packages.');
+            const packages = [
+                'pyserial', 'adafruit-ampy', 'rshell', 'esptool',
+                'mpremote', 'mpflash', 'code2flow'
+            ];
+            await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', ...packages], micropythonStudioDir);
+        } else {
+            outputChannel.appendLine('requirements.txt not found. Nothing to update.');
         }
 
         vscode.window.showInformationMessage(
@@ -130,4 +83,4 @@ async function setupVirtualEnv(context, outputChannel) {
     }
 }
 
-module.exports = { setupVirtualEnv };
+module.exports = { setupVirtualEnv, getConfiguredPythonPath };

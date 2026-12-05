@@ -60,6 +60,17 @@
   ],
   "main": "./src/extension.js",
   "contributes": {
+    "configuration": {
+      "title": "MicroPython Studio",
+      "properties": {
+        "micropython-ide.pythonPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to the host CPython executable used to create the Studio virtual environment. Leave empty for automatic detection. Existing virtual environments are reused."
+        }
+      }
+    },
     "viewsContainers": {
       "activitybar": [
         {
