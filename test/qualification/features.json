@@ -72,6 +72,22 @@
       "critical": true
     },
     {
+      "id": "ENV",
+      "name": "Host Python / development environment setup",
+      "python": [],
+      "js": [
+        "pythonCommand.test.js"
+      ],
+      "paths": [
+        "src/pythonCommand.js",
+        "src/setupEnv.js",
+        "src/runCommand.js",
+        "src/extension.js",
+        "package.json"
+      ],
+      "critical": true
+    },
+    {
       "id": "CFG",
       "name": "Device settings",
       "python": [],
