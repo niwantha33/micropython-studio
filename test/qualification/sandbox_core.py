@@ -1,5 +1,6 @@
 """Developer-only physical-board sandbox. No hardware is accessed on import."""
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -74,6 +75,10 @@ def validate_ports(profile, port, debug_port, ports):
     return p.device
 
 
+def usb_identity(port):
+    return (port.vid, port.pid, port.serial_number, port.location)
+
+
 def validate_identity(profile, text):
     family, wireless, _ = PROFILES[profile]
     ident = text.lower()
@@ -86,7 +91,7 @@ def validate_identity(profile, text):
         if family not in ident:
             raise ValueError("Pico silicon mismatch")
         # H/WH are header variants; they cannot be distinguished in software.
-        has_w = bool(re.search(r"pico(?: 2)? w\b", ident))
+        has_w = bool(re.search(r"pico(?: 2)? wh?\b", ident))
         if "pico" not in ident or has_w != wireless:
             raise ValueError("Pico wireless variant mismatch or unrecognised machine string")
 
@@ -175,7 +180,10 @@ def make_flash_args(profile, port, image, expected_sha, offset):
         raise ValueError("Select the board-specific .bin file")
     if not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha):
         raise ValueError("Enter the published firmware SHA-256")
-    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    if image.stat().st_size <= 0 or address + image.stat().st_size > 0x1000000:
+        raise ValueError("Image exceeds selected 16 MiB address range or is empty")
+    with image.open("rb") as stream:
+        digest = hashlib.sha256(stream.read()).hexdigest()
     if digest != expected_sha.lower():
         raise ValueError("Firmware SHA-256 mismatch")
     base = [sys.executable, "-m", "esptool", "--chip", "esp32s3", "--port", port]
@@ -186,17 +194,48 @@ def make_flash_args(profile, port, image, expected_sha, offset):
 def flash_esp(profile, port, image, sha, offset, confirmation, emit):
     if confirmation != "FLASH " + port:
         raise ValueError("Explicit flash confirmation does not match selected port")
-    selected_port(port, inventory())
+    identity = usb_identity(selected_port(port, inventory()))
     probe, write = make_flash_args(profile, port, image, sha, offset)
     run_process(probe, emit, timeout=90)
     # Recheck the file and the selected USB interface before the destructive step.
-    selected_port(port, inventory())
+    if usb_identity(selected_port(port, inventory())) != identity:
+        raise RuntimeError("USB interface identity changed between probe and flash")
     _, write = make_flash_args(profile, port, image, sha, offset)
-    run_process(write, emit, timeout=300)
+    # Let esptool manage its own timeouts. Do not kill a flash mid-write.
+    run_process(write, emit, timeout=None)
     emit("Flash tool completed. Re-enumerate COM ports and run board qualification.")
     return {"status": "FLASH TOOL PASS", "firmware_sha256": sha.lower(),
             "offset": offset, "board": profile, "port": port,
             "post_flash_qualification": "NOT RUN"}
+
+
+def write_html_report(report, output):
+    e = lambda value: html.escape(str(value), quote=True)
+    rows = "".join("<tr><td>" + e(group) + "</td><td>" + e(status) + "</td></tr>"
+                   for group, status in report.get("groups", {}).items())
+    checks = "".join("<tr><td>" + e(r["name"]) + "</td><td>" + e(r["status"]) +
+                     "</td><td>" + e(r.get("seconds", "")) + "</td><td><pre>" +
+                     e(r.get("error", json.dumps(r.get("evidence"), indent=2))) +
+                     "</pre></td></tr>" for r in report.get("tests", []))
+    commands = "".join("<tr><td>" + e(c["title"]) + "</td><td>" +
+                       e(c["related_backend_group"] or "Unmapped") + "</td><td>" +
+                       e(c["ui_status"]) + "</td></tr>" for c in report.get("ide_commands", []))
+    output.write_text(
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Hardware sandbox report</title>'
+        '<style>body{font:15px system-ui;margin:32px;color:#172033;background:#f4f7fb}'
+        'table{width:100%;border-collapse:collapse;background:white;margin:12px 0 24px}'
+        'th,td{border:1px solid #dbe2ea;padding:9px;text-align:left;vertical-align:top}'
+        'th{background:#e7edf6}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}'
+        'h1,h2{color:#17345a}</style><h1>MicroPython Studio — Hardware sandbox</h1><p><strong>' +
+        e(report["status"]) + '</strong></p><p>Board: ' + e(report.get("board_profile", "")) +
+        ' | Commit: ' + e(report.get("commit", "")) + '</p><p>' +
+        e(report.get("scope", "")) + '</p><p>' + e(report.get("error", "")) + ' ' +
+        e(report.get("cleanup_error", "")) + '</p><h2>Selected backend groups</h2>'
+        '<table><tr><th>Group</th><th>Result</th></tr>' + rows + '</table><h2>Physical evidence</h2>'
+        '<table><tr><th>Check</th><th>Result</th><th>Seconds</th><th>Evidence</th></tr>' +
+        checks + '</table><h2>IDE command coverage</h2><p>Backend evidence is not a VS Code UI test.</p>'
+        '<table><tr><th>Command</th><th>Related group</th><th>Actual UI</th></tr>' +
+        commands + '</table></html>', encoding="utf-8")
 
 
 def run_sandbox(config, emit):
@@ -216,7 +255,9 @@ def run_sandbox(config, emit):
     cycles = int(config["cycles"])
     if not 1 <= cycles <= 100:
         raise ValueError("Cycles must be in range 1..100")
-    port = validate_ports(profile, config["port"], config["debug_port"] if "debug" in enabled else "", inventory())
+    ports = inventory()
+    port = validate_ports(profile, config["port"], config["debug_port"] if "debug" in enabled else "", ports)
+    identity = usb_identity(selected_port(port, ports))
     token = uuid.uuid4().hex[:16]
     remote = owned_path(token)
     run_dir = REPORT / token
@@ -235,7 +276,12 @@ def run_sandbox(config, emit):
     wifi_ip = None
     password = config.get("webrepl_password", "")
 
+    def require_same_usb():
+        if usb_identity(selected_port(port, inventory())) != identity:
+            raise RuntimeError("Selected USB board identity changed; reconnect and start a new run")
+
     def open_session():
+        require_same_usb()
         s = Session(port)
         try:
             s.event("connected")
@@ -255,6 +301,7 @@ def run_sandbox(config, emit):
         row = {"group": group, "name": name, "status": "FAIL"}
         report["tests"].append(row)
         start = time.monotonic()
+        emit("Starting " + name)
         try:
             row["evidence"] = action()
             row["status"] = "PASS"
@@ -266,6 +313,7 @@ def run_sandbox(config, emit):
         return row["status"] == "PASS"
 
     def backend(*args):
+        require_same_usb()
         return run_process([sys.executable, str(BACKEND), "--python", sys.executable,
                             *args], emit, timeout=180)
 
@@ -274,24 +322,26 @@ def run_sandbox(config, emit):
         report["identity"] = "MicroPython board profile verified over USB"
         close_session()
         if enabled.intersection({"core", "debug"}):
+            source = run_dir / "hardware.json"
             cmd = [sys.executable, str(Path(__file__).with_name("hardware.py")),
                    "--port", port, "--board", PROFILES[profile][0],
-                   "--confirm-dedicated-board", "--cycles", str(cycles), "--files"]
+                   "--confirm-dedicated-board", "--cycles", str(cycles), "--files",
+                   "--report-path", str(source)]
             if "debug" in enabled:
                 cmd += ["--debug-port", config["debug_port"], "--debug-execution"]
             # The existing runner always executes USB core first.
             check("core", "Production hardware qualification", lambda: run_process(cmd, emit, timeout=3600))
-            source = ROOT / "reports" / "qualification" / ("hardware-" + PROFILES[profile][0] + ".json")
-            # Do not trust a stale report on failed preflight/timeout.
-            # Only successful child exit proves current run completed.
+            # The unique report path prevents previous runs from supplying stale evidence.
             row = report["tests"][-1]
-            if row["status"] == "PASS" and source.exists():
+            if source.exists():
                 data = json.loads(source.read_text(encoding="utf-8"))
+                row["evidence"] = data
                 if data.get("status") != "PASS" or data.get("port") != port or data.get("commit") != report["commit"]:
                     row["status"] = "FAIL"
-                    row["error"] = "Hardware evidence does not match this run"
-                else:
-                    row["evidence"] = data
+                    row["error"] = "Hardware evidence failed or does not match this run"
+            else:
+                row["status"] = "FAIL"
+                row["error"] = "No current hardware evidence report was produced"
             if "debug" in enabled:
                 report["groups"]["debug"] = row["status"]
             report["groups"]["core"] = row["status"]
@@ -306,8 +356,8 @@ def run_sandbox(config, emit):
                 close_session()
                 try:
                     backend("upload", "--port", port, "--source", str(main / "main.py"),
-                            "--dest", remote + "/sample.py", "--overwrite")
-                    backend("rename", "--port", port, "--src", remote + "/sample.py",
+                            "--dest", remote, "--overwrite")
+                    backend("rename", "--port", port, "--src", remote + "/main.py",
                             "--dest", remote + "/renamed.py")
                 finally:
                     reopen()
@@ -320,7 +370,15 @@ def run_sandbox(config, emit):
                     raise RuntimeError("Uploaded code execution mismatch")
                 changed = expected.replace("worker(41)", "worker(99)")
                 (main / "main.py").write_text(changed, encoding="utf-8")
-                session.code("f=open(" + repr(path) + ",'w'); f.write(" + repr(changed) + "); f.close()")
+                close_session()
+                try:
+                    # Exercise production upload again, then replace only our fixture.
+                    backend("upload", "--port", port, "--source", str(main / "main.py"),
+                            "--dest", remote, "--overwrite")
+                finally:
+                    reopen()
+                session.code("import os; os.remove(" + repr(path) + "); os.rename(" +
+                             repr(remote + "/main.py") + "," + repr(path) + ")")
                 if session.code("exec(open(" + repr(path) + ").read())").strip() != "100":
                     raise RuntimeError("Updated code execution mismatch")
                 session.code("import os; os.mkdir(" + repr(remote + "/empty") + "); os.rmdir(" +
@@ -340,9 +398,9 @@ def run_sandbox(config, emit):
                 result = node_request("parse-scan", raw=session.code(scan["script"]))
                 if config.get("ssid") and not connected:
                     # Credentials only in memory / daemon stdin, never in process arguments or reports.
+                    joined = True
                     session.code("_hil_sta.active(True); _hil_sta.connect(" + repr(config["ssid"]) +
                                  "," + repr(config.get("wifi_password", "")) + ")")
-                    joined = True
                 if connected or joined:
                     for _ in range(20):
                         raw = session.code("print(_hil_sta.ifconfig()[0] if _hil_sta.isconnected() else '')").strip()
@@ -398,54 +456,86 @@ def run_sandbox(config, emit):
                 for _ in range(2):
                     node_request("remote-run", host=wifi_ip, password=password)
                 return "Production WebReplClient authenticated and executed a nonce twice"
-            check("remote", "WebREPL login / run / reconnect", remote_test, sensitive=True)
-            def wireless_transfer():
-                if not wifi_ip or not password:
-                    raise RuntimeError("Verified WebREPL session required")
+            authenticated = check("remote", "WebREPL login / run / reconnect", remote_test, sensitive=True)
+            if authenticated:
                 sys.path.insert(0, str(ROOT / "src"))
                 from mps_backend import WebReplConnection
                 sample = bytes(range(256)) * 2
-                with tempfile.TemporaryDirectory() as tmp:
-                    source = Path(tmp) / "payload.bin"
-                    source.write_bytes(sample)
-                    conn = WebReplConnection(wifi_ip, password)
-                    try:
-                        conn.connect()
-                        target = remote + "/wireless.bin"
-                        if conn.upload_file(source, target) != 0:
-                            raise RuntimeError("Wireless upload failed")
-                        # Use production get_file if available; do not replace the missing
-                        # implementation with a fake success based on raw REPL.
-                        if not hasattr(conn, "get_file"):
-                            raise RuntimeError("Production WebREPL download backend missing")
-                        output = Path(tmp) / "download.bin"
-                        if conn.get_file(target, output) != 0 or output.read_bytes() != sample:
-                            raise RuntimeError("Wireless download integrity failed")
-                    finally:
-                        conn.close()
-                return hashlib.sha256(sample).hexdigest()
-            # Keep USB and WebREPL transport ownership sequential even after failures.
-            close_session()
-            check("remote", "Wireless binary upload/download integrity", wireless_transfer, sensitive=True)
+                target = remote + "/wireless.bin"
+
+                def wireless_upload():
+                    with tempfile.TemporaryDirectory() as tmp:
+                        source = Path(tmp) / "payload.bin"
+                        source.write_bytes(sample)
+                        conn = WebReplConnection(wifi_ip, password)
+                        try:
+                            conn.connect()
+                            if conn.upload_file(source, target) != 0:
+                                raise RuntimeError("Wireless upload failed")
+                            rc, data, _ = conn.exec_code(
+                                "import binascii; print(binascii.hexlify(open(" + repr(target) +
+                                ",'rb').read()).decode())", stream_stdout=False)
+                            if rc != 0 or data.strip().decode() != sample.hex():
+                                raise RuntimeError("Uploaded bytes differ")
+                        finally:
+                            conn.close()
+                    return hashlib.sha256(sample).hexdigest()
+
+                def wireless_download():
+                    with tempfile.TemporaryDirectory() as tmp:
+                        conn = WebReplConnection(wifi_ip, password)
+                        try:
+                            conn.connect()
+                            output = Path(tmp) / "download.bin"
+                            if conn.get_file(target, output) != 0 or output.read_bytes() != sample:
+                                raise RuntimeError("Wireless download integrity failed")
+                        finally:
+                            conn.close()
+                    return hashlib.sha256(sample).hexdigest()
+
+                uploaded = check("remote", "Wireless upload and byte verification", wireless_upload, sensitive=True)
+                if not hasattr(WebReplConnection, "get_file"):
+                    # Expose the real production gap; never substitute raw readback as download evidence.
+                    report["tests"].append({"group": "remote", "name": "Wireless download",
+                                            "status": "FAIL", "error": "Production WebReplConnection.get_file is missing"})
+                    emit("Wireless download: FAIL — production get_file method missing")
+                elif uploaded:
+                    check("remote", "Wireless download integrity", wireless_download, sensitive=True)
+                else:
+                    report["tests"].append({"group": "remote", "name": "Wireless download",
+                                            "status": "NOT RUN", "error": "Upload prerequisite failed"})
+            else:
+                report["tests"].append({"group": "remote", "name": "Wireless transfer",
+                                        "status": "NOT RUN", "error": "Authentication prerequisite failed"})
     except Exception as exc:
         report["error"] = type(exc).__name__ + ": " + str(exc)
         emit(report["error"])
     finally:
-        if created or started_webrepl or joined or wlan_was_active is not None:
+        cleanup = []
+        if started_webrepl:
+            cleanup.append(("runtime WebREPL", "import webrepl; webrepl.stop()"))
+        if created:
+            cleanup.append(("owned files", cleanup_script(remote)))
+        if joined or wlan_was_active == 0:
+            cleanup.append(("Wi-Fi state", "import network; _hil_sta=network.WLAN(network.STA_IF)\n" +
+                            ("_hil_sta.disconnect()\n" if joined else "") +
+                            ("_hil_sta.active(False)\n" if wlan_was_active == 0 else "")))
+        failures = []
+        if cleanup:
             try:
                 if not session:
                     session = open_session()
-                if started_webrepl:
-                    session.code("import webrepl; webrepl.stop()")
-                if created:
-                    session.code(cleanup_script(remote))
-                if joined or wlan_was_active == 0:
-                    session.code("import network; _hil_sta=network.WLAN(network.STA_IF)\n" +
-                                 ("_hil_sta.disconnect()\n" if joined else "") +
-                                 ("_hil_sta.active(False)\n" if wlan_was_active == 0 else ""))
             except Exception:
-                report["cleanup_error"] = "Board cleanup failed; inspect only owned path " + remote
-                emit(report["cleanup_error"])
+                failures.append("USB reattach")
+            if session:
+                for name, script in cleanup:
+                    try:
+                        session.code(script)
+                    except Exception:
+                        failures.append(name)
+        if failures:
+            report["cleanup_error"] = "Cleanup failed: " + ", ".join(failures) + "; owned path: " + remote
+            emit(report["cleanup_error"])
         try:
             close_session()
         except Exception:
@@ -459,5 +549,7 @@ def run_sandbox(config, emit):
             report["status"] = "SELECTED BACKEND CHECKS PASS"
         out = run_dir / "report.json"
         out.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        emit("Result: " + report["status"] + "\nReport: " + str(out))
-    return report, out
+        page = run_dir / "index.html"
+        write_html_report(report, page)
+        emit("Result: " + report["status"] + "\nReport: " + str(page))
+    return report, page

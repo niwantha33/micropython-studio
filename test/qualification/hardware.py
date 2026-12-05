@@ -98,7 +98,10 @@ def main():
     parser.add_argument("--compare-baseline", action="store_true", help="Compare matching measured RP2350 timing baseline")
     parser.add_argument("--debug-first", action="store_true", help="Probe debugger immediately after MCU identification, before REPL stress tests")
     parser.add_argument("--debug-live-diagnostics", action="store_true", help="Read pump state over REPL while debug CDC is open")
+    parser.add_argument("--report-path", type=Path, help="New unique report file for sandbox orchestration")
     args = parser.parse_args()
+    if args.report_path and args.report_path.exists():
+        parser.error("--report-path must not already exist")
     if args.debug_live_diagnostics and not args.debug_port:
         parser.error("--debug-live-diagnostics requires --debug-port")
     if args.debug_live_diagnostics and args.compare_baseline:
@@ -326,8 +329,13 @@ def main():
                 report["status"] = "FAIL"
         out = ROOT / "reports" / "qualification"
         out.mkdir(parents=True, exist_ok=True)
-        path = out / ("hardware-" + report["board"] + ".json")
-        path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        path = args.report_path or (out / ("hardware-" + report["board"] + ".json"))
+        if args.report_path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("x", encoding="utf-8") as stream:
+                json.dump(report, stream, indent=2)
+        else:
+            path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print("Physical REPL qualification:", report["status"], "\nReport:", path)
     return int(report["status"] != "PASS")
 

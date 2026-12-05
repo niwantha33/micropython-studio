@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 import webbrowser
 
-from sandbox_core import PROFILES, GROUPS, ROOT, REPORT, inventory, run_sandbox, flash_esp
+from sandbox_core import PROFILES, GROUPS, REPORT, command_catalogue, inventory, run_sandbox, flash_esp
 
 
 class Sandbox(tk.Tk):
@@ -27,7 +27,7 @@ class Sandbox(tk.Tk):
         self.wifi_password = tk.StringVar()
         self.webrepl_password = tk.StringVar()
         self.dedicated = tk.BooleanVar()
-        self.groups = {g: tk.BooleanVar(value=g in ("core", "project")) for g, _ in GROUPS}
+        self.groups = {g: tk.BooleanVar(value=g in ("core", "project", "package", "wifi", "remote")) for g, _ in GROUPS}
         self.status = tk.StringVar(value="IDLE — select dedicated test hardware")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.build()
@@ -88,9 +88,26 @@ class Sandbox(tk.Tk):
         self.tree.pack(fill="both", expand=True)
         for group, _ in GROUPS:
             self.tree.insert("", "end", iid=group, text=group, values=("NOT RUN",))
-        ttk.Label(right, text="Execution log", font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        log_frame = ttk.Frame(right)
-        log_frame.pack(fill="both", expand=True)
+        tabs = ttk.Notebook(right)
+        tabs.pack(fill="both", expand=True)
+        log_frame = ttk.Frame(tabs)
+        coverage_frame = ttk.Frame(tabs)
+        tabs.add(log_frame, text="Execution log")
+        tabs.add(coverage_frame, text="IDE command coverage")
+        coverage = ttk.Treeview(coverage_frame, columns=("backend", "ui"), show="tree headings")
+        coverage.heading("#0", text="IDE command")
+        coverage.heading("backend", text="Backend group")
+        coverage.heading("ui", text="UI test")
+        coverage.column("#0", width=300)
+        coverage.column("backend", width=105)
+        coverage.column("ui", width=80)
+        for item in command_catalogue():
+            coverage.insert("", "end", text=item["title"],
+                            values=(item["related_backend_group"] or "UNMAPPED", item["ui_status"]))
+        cs = ttk.Scrollbar(coverage_frame, command=coverage.yview)
+        coverage.configure(yscrollcommand=cs.set)
+        cs.pack(side="right", fill="y")
+        coverage.pack(fill="both", expand=True)
         self.log = tk.Text(log_frame, wrap="word", state="disabled", font=("Consolas", 10))
         scroll = ttk.Scrollbar(log_frame, command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
@@ -104,6 +121,8 @@ class Sandbox(tk.Tk):
         self.flash_button.pack(side="left", padx=5)
         self.report_button = ttk.Button(footer, text="Open report", command=self.open_report, state="disabled")
         self.report_button.pack(side="left", padx=5)
+        self.project_button = ttk.Button(footer, text="Open project folder", command=self.open_project, state="disabled")
+        self.project_button.pack(side="left", padx=5)
         ttk.Label(footer, textvariable=self.status).pack(side="right")
         self.board_changed()
 
@@ -220,6 +239,7 @@ class Sandbox(tk.Tk):
                         self.tree.item(group, values=(status,))
                     self.status.set(report["status"])
                     self.report_button.configure(state="normal")
+                    self.project_button.configure(state="normal" if (self.last_report.parent / "project").is_dir() else "disabled")
                     self.set_busy(False)
         except queue.Empty:
             pass
@@ -228,6 +248,12 @@ class Sandbox(tk.Tk):
     def open_report(self):
         if self.last_report:
             webbrowser.open(Path(self.last_report).resolve().as_uri())
+
+    def open_project(self):
+        if self.last_report:
+            folder = self.last_report.parent / "project"
+            if folder.is_dir():
+                webbrowser.open(folder.resolve().as_uri())
 
     def close(self):
         if self.busy:

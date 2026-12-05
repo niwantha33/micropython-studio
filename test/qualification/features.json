@@ -236,10 +236,18 @@
     },
     {
       "id": "HW",
-      "name": "Physical hardware qualification",
-      "python": [],
+      "name": "Physical hardware sandbox orchestration (unit evidence only; live runs separate)",
+      "python": [
+        "test_hardware_sandbox.py"
+      ],
       "js": [],
-      "paths": [],
+      "paths": [
+        "test/qualification/sandbox_core.py",
+        "test/qualification/sandbox_gui.py",
+        "test/qualification/sandbox_network.cjs",
+        "test/qualification/launch-sandbox.cjs",
+        "test/qualification/hardware.py"
+      ],
       "critical": false
     },
     {

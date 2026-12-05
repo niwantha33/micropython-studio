@@ -1,0 +1,113 @@
+"""Host-only sandbox safety and orchestration tests. No MCU required."""
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).parent / "qualification"))
+import sandbox_core as sandbox
+
+
+def port(name, serial="board1", vid=0x2e8a, pid=1):
+    return SimpleNamespace(device=name, vid=vid, pid=pid, serial_number=serial, location="1-1")
+
+
+class HardwareSandboxTests(unittest.TestCase):
+    def test_profiles_cover_all_picos_and_esp32s3(self):
+        self.assertEqual(set(sandbox.PROFILES), {"Pico", "Pico H", "Pico W", "Pico WH",
+                         "Pico 2", "Pico 2 H", "Pico 2 W", "Pico 2 WH", "ESP32-S3"})
+        for name, (family, wireless, _) in sandbox.PROFILES.items():
+            if name.startswith("Pico"):
+                self.assertEqual(wireless, "W" in name)
+                self.assertEqual(family, "rp2350" if "2" in name else "rp2040")
+
+    def test_wrong_silicon_and_wireless_variants_rejected(self):
+        sandbox.validate_identity("Pico 2 W", "micropython Raspberry Pi Pico 2 W with RP2350")
+        sandbox.validate_identity("Pico WH", "micropython Raspberry Pi Pico W with RP2040")
+        sandbox.validate_identity("ESP32-S3", "micropython ESP32S3 module with ESP32S3")
+        for profile, identity in [
+            ("Pico 2 W", "micropython Raspberry Pi Pico W with RP2040"),
+            ("Pico 2", "micropython Raspberry Pi Pico 2 W with RP2350"),
+            ("ESP32-S3", "micropython ESP32 module with ESP32"),
+            ("Pico", "CPython Raspberry Pi Pico with RP2040")
+        ]:
+            with self.assertRaises(ValueError):
+                sandbox.validate_identity(profile, identity)
+
+    def test_debug_port_must_be_distinct_same_device(self):
+        self.assertEqual(sandbox.validate_ports("Pico 2 W", "com5", "COM6",
+                         [port("COM5"), port("COM6")]), "COM5")
+        for debug, ports in [
+            ("COM5", [port("COM5")]),
+            ("COM6", [port("COM5"), port("COM6", serial="other")]),
+            ("COM6", [port("COM5"), port("COM6", serial=None)]),
+            ("COM6", [port("COM5"), port("COM6", pid=2)]),
+        ]:
+            with self.assertRaises(ValueError):
+                sandbox.validate_ports("Pico 2 W", "COM5", debug, ports)
+        with self.assertRaises(ValueError):
+            sandbox.validate_ports("Pico", "COM5", "", [port("COM5", vid=0x303a)])
+
+    def test_cleanup_only_owned_namespace(self):
+        directory = sandbox.owned_path("0123456789abcdef")
+        self.assertEqual(directory, "/mps_hil_0123456789abcdef")
+        compile(sandbox.cleanup_script(directory), "<device cleanup>", "exec")
+        for bad in ("/", "/lib", "/main.py", "/mps_hil_0123456789abcdef/..", "/mps_hil_OTHER"):
+            with self.assertRaises(ValueError):
+                sandbox.cleanup_script(bad)
+        with self.assertRaises(ValueError):
+            sandbox.owned_path("../something")
+
+    def test_generated_project_never_overwrites_existing_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            project = Path(root) / "test"
+            main = sandbox.generate_project(project, "Pico 2 W", "COM5")
+            self.assertTrue((main / "lib" / "fixture.py").exists())
+            self.assertEqual((main / ".mcu").read_text(), "Raspberry Pi Pico 2 W")
+            self.assertIn("port = COM5", (project / "device.cfg").read_text())
+            with self.assertRaises(FileExistsError):
+                sandbox.generate_project(project, "Pico", "COM6")
+
+    def test_flash_hash_board_and_offset_guards(self):
+        with tempfile.TemporaryDirectory() as root:
+            image = Path(root) / "firmware with space.bin"
+            image.write_bytes(b"test image")
+            sha = hashlib.sha256(image.read_bytes()).hexdigest()
+            probe, write = sandbox.make_flash_args("ESP32-S3", "COM7", image, sha, "0x0")
+            self.assertIn("flash_id", probe)
+            self.assertIn("esp32s3", write)
+            self.assertEqual(write[-1], str(image.resolve()))
+            self.assertNotIn("erase_flash", write)
+            for profile, digest, offset in [
+                ("Pico", sha, "0x0"), ("ESP32-S3", "0" * 64, "0x0"),
+                ("ESP32-S3", sha, "0x1"), ("ESP32-S3", sha, "0x1000000"),
+            ]:
+                with self.assertRaises(ValueError):
+                    sandbox.make_flash_args(profile, "COM7", image, digest, offset)
+            with patch.object(sandbox, "inventory") as inv:
+                with self.assertRaises(ValueError):
+                    sandbox.flash_esp("ESP32-S3", "COM7", image, sha, "0x0", "FLASH COM8", print)
+                inv.assert_not_called()
+
+    def test_gui_catalogue_never_implies_ui_pass_from_backend(self):
+        commands = sandbox.command_catalogue()
+        source = json.loads((sandbox.ROOT / "package.json").read_text())["contributes"]["commands"]
+        self.assertEqual({c["command"] for c in commands}, {c["command"] for c in source})
+        self.assertTrue(all(c["ui_status"] == "NOT RUN" for c in commands))
+
+    def test_html_report_escapes_untrusted_device_output(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "index.html"
+            sandbox.write_html_report({"status": "FAIL", "tests": [
+                {"name": "<script>", "status": "FAIL", "error": "<img onerror=alert(1)>"}]}, target)
+            page = target.read_text(encoding="utf-8")
+            self.assertNotIn("<img onerror", page)
+            self.assertIn("&lt;img", page)
+
+
+if __name__ == "__main__":
+    unittest.main()
