@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import re
+import queue
+import threading
 import subprocess
 import sys
 import tempfile
@@ -121,14 +123,45 @@ def cleanup_script(remote):
 
 def run_process(argv, emit, timeout=600):
     # No shell, no secret arguments. Child output may contain board file paths.
-    result = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                            errors="replace", timeout=timeout)
-    if result.stdout:
-        emit(result.stdout.rstrip())
-    if result.returncode:
-        raise RuntimeError("Child process failed with exit code %d" % result.returncode)
-    return result.stdout
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    process = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                               errors="replace", env=env)
+    pending = queue.Queue()
+    def reader():
+        try:
+            for line in process.stdout:
+                pending.put(line)
+        finally:
+            pending.put(None)
+    worker = threading.Thread(target=reader, daemon=True)
+    worker.start()
+    deadline = None if timeout is None else time.monotonic() + timeout
+    tail = []
+    try:
+        while True:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Child timed out; verify serial ownership before rerunning")
+            try:
+                line = pending.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            emit(line.rstrip())
+            tail.append(line)
+            if len(tail) > 100:
+                tail.pop(0)
+        remaining = None if deadline is None else max(0.1, deadline - time.monotonic())
+        if process.wait(timeout=remaining):
+            raise RuntimeError("Child process failed with exit code %d" % process.returncode)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        worker.join(timeout=2)
+        process.stdout.close()
+    return "".join(tail)
 
 
 def node_request(op, **fields):
@@ -142,7 +175,7 @@ def node_request(op, **fields):
     return json.loads(result.stdout)
 
 
-def generate_project(directory, profile, port):
+def generate_project(directory, profile, port, debug_port=""):
     directory.mkdir(parents=True, exist_ok=False)
     main = directory / "main"
     (main / "lib").mkdir(parents=True)
@@ -151,11 +184,25 @@ def generate_project(directory, profile, port):
     (main / "main.py").write_text(
         "def worker(value):\n    return value + 1\n\nprint(worker(41))\n", encoding="utf-8")
     (main / "lib" / "fixture.py").write_text("VALUE = 42\n", encoding="utf-8")
+    # Studio's INI reader removes quotes but does not unescape JSON backslashes.
+    def quoted(p):
+        value = Path(p).as_posix()
+        if '"' in value or "\n" in value or "\r" in value:
+            raise ValueError("Unsupported project path for device.cfg")
+        return '"' + value + '"'
     (directory / "device.cfg").write_text(
         "[device]\nport = " + port + "\nmcu = " + PROFILES[profile][2] +
         "\ndevice_firmware = MicroPython\nsync_folder = device_code\nroot_folder = " +
-        directory.name + "\n\n[filePath]\nProjectFolder = " + json.dumps(str(directory)) +
-        "\ndeviceCodeDir = " + json.dumps(str(main)) + "\n", encoding="utf-8")
+        directory.name + "\n\n[filePath]\nprojectDir = " + quoted(directory.parent) +
+        "\nProjectFolder = " + quoted(directory) + "\ndeviceCodeDir = " + quoted(main) +
+        "\nvirtualEnv = " + quoted(sys.prefix) + "\nvirtualPython = " + quoted(sys.executable) +
+        "\n", encoding="utf-8")
+    if debug_port:
+        (directory / ".vscode" / "launch.json").write_text(json.dumps({
+            "version": "0.2.0", "configurations": [{
+                "type": "micropython-studio", "request": "attach",
+                "name": "Hardware sandbox: attach", "replPort": port, "debugPort": debug_port
+            }]}, indent=2), encoding="utf-8")
     return main
 
 
@@ -242,6 +289,10 @@ def run_sandbox(config, emit):
     from hardware import Session
     profile = config["profile"]
     enabled = set(config["groups"])
+    if enabled - {key for key, _ in GROUPS}:
+        raise ValueError("Unknown test group")
+    if "debug" in enabled:
+        enabled.add("core")
     if not config.get("dedicated"):
         raise ValueError("Explicit dedicated-board consent is required")
     if "remote" in enabled and "wifi" not in enabled:
@@ -265,6 +316,7 @@ def run_sandbox(config, emit):
     report = {"board_profile": profile, "port": port,
               "debug_port": config["debug_port"] if "debug" in enabled else None,
               "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+              "working_tree": "dirty" if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip() else "clean",
               "scope": "Physical backend tests; VS Code UI commands not automated",
               "groups": {key: "NOT RUN" if key in enabled else "NOT SELECTED" for key, _ in GROUPS},
               "tests": [], "ide_commands": command_catalogue(), "status": "FAIL"}
@@ -352,7 +404,8 @@ def run_sandbox(config, emit):
                 created = True
         if "project" in enabled:
             def project_test():
-                main = generate_project(run_dir / "project", profile, port)
+                main = generate_project(run_dir / "project", profile, port,
+                                        config["debug_port"] if "debug" in enabled else "")
                 close_session()
                 try:
                     backend("upload", "--port", port, "--source", str(main / "main.py"),
@@ -414,6 +467,9 @@ def run_sandbox(config, emit):
             check("wifi", "Wi-Fi scan and connection", wifi_test, sensitive=True)
         if "package" in enabled:
             def package_test():
+                if not session:
+                    raise RuntimeError("USB session not available after earlier failure")
+                session.code("import os; os.mkdir(" + repr(remote + "/lib") + ")")
                 close_session()
                 try:
                     backend("mip", "--port", port, "--package", "umqtt.simple",

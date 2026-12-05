@@ -93,6 +93,37 @@ class HardwareSandboxTests(unittest.TestCase):
                     sandbox.flash_esp("ESP32-S3", "COM7", image, sha, "0x0", "FLASH COM8", print)
                 inv.assert_not_called()
 
+    def test_preflight_rejects_non_dedicated_board_before_hardware_access(self):
+        with patch.object(sandbox, "inventory") as inv:
+            with self.assertRaisesRegex(ValueError, "dedicated"):
+                sandbox.run_sandbox({"profile": "Pico 2 W", "groups": ["core"],
+                                     "dedicated": False}, lambda _: None)
+            inv.assert_not_called()
+
+    def test_missing_hardware_report_is_not_a_pass(self):
+        import hardware
+        class Session:
+            def __init__(self, _port):
+                pass
+            def event(self, _name):
+                return {"type": "connected"}
+            def code(self, _source):
+                return "micropython Raspberry Pi Pico 2 W with RP2350"
+            def close(self):
+                pass
+        cfg = dict(profile="Pico 2 W", groups=["core"], dedicated=True,
+                   port="COM5", debug_port="", cycles=1)
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(sandbox, "REPORT", Path(root)), \
+                patch.object(sandbox, "inventory", return_value=[port("COM5")]), \
+                patch.object(hardware, "Session", Session), \
+                patch.object(sandbox.subprocess, "check_output", return_value="test-commit"), \
+                patch.object(sandbox, "run_process", return_value="fake success without report"):
+            report, page = sandbox.run_sandbox(cfg, lambda _: None)
+            self.assertEqual(report["groups"]["core"], "FAIL")
+            self.assertEqual(report["status"], "FAIL")
+            self.assertTrue(page.exists())
+
     def test_gui_catalogue_never_implies_ui_pass_from_backend(self):
         commands = sandbox.command_catalogue()
         source = json.loads((sandbox.ROOT / "package.json").read_text())["contributes"]["commands"]

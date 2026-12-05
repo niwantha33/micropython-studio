@@ -236,7 +236,15 @@
     },
     {
       "id": "HW",
-      "name": "Physical hardware sandbox orchestration (unit evidence only; live runs separate)",
+      "name": "Physical hardware qualification",
+      "python": [],
+      "js": [],
+      "paths": [],
+      "critical": false
+    },
+    {
+      "id": "SANDBOX",
+      "name": "Hardware sandbox orchestration / host-only safety",
       "python": [
         "test_hardware_sandbox.py"
       ],
@@ -248,7 +256,7 @@
         "test/qualification/launch-sandbox.cjs",
         "test/qualification/hardware.py"
       ],
-      "critical": false
+      "critical": true
     },
     {
       "id": "PROJECT",
