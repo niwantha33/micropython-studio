@@ -1,0 +1,240 @@
+"""Tk GUI for the developer-only MicroPython Studio hardware sandbox."""
+import json
+from pathlib import Path
+import queue
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, simpledialog
+import webbrowser
+
+from sandbox_core import PROFILES, GROUPS, ROOT, REPORT, inventory, run_sandbox, flash_esp
+
+
+class Sandbox(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("MicroPython Studio | Hardware Qualification Sandbox")
+        self.geometry("1080x760")
+        self.minsize(900, 620)
+        self.messages = queue.Queue()
+        self.busy = False
+        self.last_report = None
+        self.profile = tk.StringVar(value="Pico 2 W")
+        self.port = tk.StringVar()
+        self.debug_port = tk.StringVar()
+        self.cycles = tk.StringVar(value="10")
+        self.ssid = tk.StringVar()
+        self.wifi_password = tk.StringVar()
+        self.webrepl_password = tk.StringVar()
+        self.dedicated = tk.BooleanVar()
+        self.groups = {g: tk.BooleanVar(value=g in ("core", "project")) for g, _ in GROUPS}
+        self.status = tk.StringVar(value="IDLE — select dedicated test hardware")
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.build()
+        self.refresh_ports()
+        self.after(100, self.poll)
+
+    def build(self):
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(2, weight=1)
+        header = ttk.Frame(self, padding=12)
+        header.grid(row=0, column=0, sticky="ew")
+        ttk.Label(header, text="Hardware qualification sandbox", font=("Segoe UI", 18, "bold")).pack(anchor="w")
+        ttk.Label(header, text="Real board • production backends • isolated files • explicit flash consent").pack(anchor="w")
+        setup = ttk.Frame(self, padding=(12, 0, 12, 8))
+        setup.grid(row=1, column=0, sticky="ew")
+        for i in (1, 3):
+            setup.columnconfigure(i, weight=1)
+        ttk.Label(setup, text="Board").grid(row=0, column=0, sticky="w")
+        board = ttk.Combobox(setup, textvariable=self.profile, values=list(PROFILES), state="readonly")
+        board.grid(row=0, column=1, sticky="ew", padx=5)
+        board.bind("<<ComboboxSelected>>", self.board_changed)
+        ttk.Label(setup, text="Cycles (1–100)").grid(row=0, column=2, sticky="w")
+        ttk.Entry(setup, textvariable=self.cycles, width=8).grid(row=0, column=3, sticky="w")
+        ttk.Label(setup, text="REPL COM").grid(row=1, column=0, sticky="w")
+        self.port_box = ttk.Combobox(setup, textvariable=self.port, state="readonly")
+        self.port_box.grid(row=1, column=1, sticky="ew", padx=5)
+        ttk.Label(setup, text="Debug COM").grid(row=1, column=2, sticky="w")
+        self.debug_box = ttk.Combobox(setup, textvariable=self.debug_port, state="readonly")
+        self.debug_box.grid(row=1, column=3, sticky="ew", padx=5)
+        self.refresh = ttk.Button(setup, text="Refresh ports", command=self.refresh_ports)
+        self.refresh.grid(row=1, column=4)
+        ttk.Label(setup, text="Wi-Fi SSID (optional)").grid(row=2, column=0, sticky="w")
+        ttk.Entry(setup, textvariable=self.ssid).grid(row=2, column=1, sticky="ew", padx=5)
+        ttk.Label(setup, text="Wi-Fi password").grid(row=2, column=2, sticky="w")
+        ttk.Entry(setup, textvariable=self.wifi_password, show="*").grid(row=2, column=3, sticky="ew", padx=5)
+        ttk.Label(setup, text="WebREPL password").grid(row=3, column=0, sticky="w")
+        ttk.Entry(setup, textvariable=self.webrepl_password, show="*").grid(row=3, column=1, sticky="ew", padx=5)
+        ttk.Checkbutton(setup, text="Dedicated idle board; I accept REPL interruption and temporary files",
+                        variable=self.dedicated).grid(row=4, column=0, columnspan=5, sticky="w", pady=6)
+        body = ttk.Panedwindow(self, orient=tk.HORIZONTAL)
+        body.grid(row=2, column=0, sticky="nsew", padx=12)
+        left = ttk.Frame(body, padding=8)
+        right = ttk.Frame(body, padding=8)
+        body.add(left, weight=1)
+        body.add(right, weight=3)
+        ttk.Label(left, text="Test groups", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        self.group_checks = {}
+        for group, title in GROUPS:
+            cb = ttk.Checkbutton(left, text=title, variable=self.groups[group])
+            cb.pack(anchor="w", pady=4)
+            self.group_checks[group] = cb
+        ttk.Label(left, text="Results", font=("Segoe UI", 12, "bold")).pack(anchor="w", pady=(18, 5))
+        self.tree = ttk.Treeview(left, columns=("status",), show="tree headings", height=7)
+        self.tree.heading("#0", text="Group")
+        self.tree.heading("status", text="State")
+        self.tree.column("#0", width=95)
+        self.tree.column("status", width=110)
+        self.tree.pack(fill="both", expand=True)
+        for group, _ in GROUPS:
+            self.tree.insert("", "end", iid=group, text=group, values=("NOT RUN",))
+        ttk.Label(right, text="Execution log", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        log_frame = ttk.Frame(right)
+        log_frame.pack(fill="both", expand=True)
+        self.log = tk.Text(log_frame, wrap="word", state="disabled", font=("Consolas", 10))
+        scroll = ttk.Scrollbar(log_frame, command=self.log.yview)
+        self.log.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.log.pack(fill="both", expand=True)
+        footer = ttk.Frame(self, padding=12)
+        footer.grid(row=3, column=0, sticky="ew")
+        self.run_button = ttk.Button(footer, text="Run selected tests", command=self.start)
+        self.run_button.pack(side="left")
+        self.flash_button = ttk.Button(footer, text="Firmware / Flash", command=self.flash)
+        self.flash_button.pack(side="left", padx=5)
+        self.report_button = ttk.Button(footer, text="Open report", command=self.open_report, state="disabled")
+        self.report_button.pack(side="left", padx=5)
+        ttk.Label(footer, textvariable=self.status).pack(side="right")
+        self.board_changed()
+
+    def board_changed(self, _event=None):
+        wireless = PROFILES[self.profile.get()][1]
+        for g in ("wifi", "remote"):
+            self.group_checks[g].configure(state="normal" if wireless else "disabled")
+            if not wireless:
+                self.groups[g].set(False)
+
+    def refresh_ports(self):
+        try:
+            ports = inventory()
+            names = [p.device for p in ports]
+            self.port_box.configure(values=names)
+            self.debug_box.configure(values=[""] + names)
+            for var in (self.port, self.debug_port):
+                if var.get() not in names:
+                    var.set("")
+            self.append("USB interfaces:\n" + "\n".join(p.device + " — " + str(p.description)
+                        for p in ports) if ports else "No physical USB interfaces detected.")
+        except Exception as exc:
+            self.append("Port enumeration failed: " + str(exc))
+
+    def append(self, text):
+        self.log.configure(state="normal")
+        self.log.insert("end", str(text) + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    def set_busy(self, busy):
+        self.busy = busy
+        for button in (self.run_button, self.flash_button, self.refresh):
+            button.configure(state="disabled" if busy else "normal")
+
+    def launch(self, action):
+        if self.busy:
+            return
+        self.set_busy(True)
+        self.status.set("RUNNING — do not unplug or close")
+        def worker():
+            try:
+                self.messages.put(("done", action(lambda text: self.messages.put(("log", text)))))
+            except Exception as exc:
+                self.messages.put(("error", str(exc)))
+        threading.Thread(target=worker, daemon=False).start()
+
+    def start(self):
+        if not self.dedicated.get():
+            messagebox.showwarning("Dedicated board", "Confirm this is a dedicated idle test board.")
+            return
+        groups = [g for g, var in self.groups.items() if var.get()]
+        if "debug" in groups and "core" not in groups:
+            groups.append("core")
+        if "remote" in groups and "wifi" not in groups:
+            groups.append("wifi")
+        config = dict(profile=self.profile.get(), port=self.port.get(), debug_port=self.debug_port.get(),
+                      cycles=self.cycles.get(), ssid=self.ssid.get(), wifi_password=self.wifi_password.get(),
+                      webrepl_password=self.webrepl_password.get(), dedicated=True, groups=groups)
+        # Credentials not persisted; clear fields after taking the in-memory snapshot.
+        self.wifi_password.set("")
+        self.webrepl_password.set("")
+        for group, _ in GROUPS:
+            self.tree.item(group, values=("NOT RUN" if group in groups else "NOT SELECTED",))
+        self.launch(lambda emit: run_sandbox(config, emit))
+
+    def flash(self):
+        if not self.dedicated.get():
+            messagebox.showwarning("Dedicated board", "Confirm the board is dedicated and backed up first.")
+            return
+        profile, port = self.profile.get(), self.port.get()
+        if profile != "ESP32-S3":
+            messagebox.showinfo("Pico UF2 — guided manual flashing",
+                "Use the exact board-specific UF2 and verify the publisher SHA-256. Back up the board, "
+                "disconnect other Pico boards, hold BOOTSEL while connecting USB, then copy the verified "
+                "UF2 to its boot drive. After reboot refresh COM ports and run qualification. "
+                "This sandbox does not automatically write a Pico boot drive.")
+            return
+        image = filedialog.askopenfilename(title="Board-specific ESP32-S3 firmware", filetypes=[("Firmware", "*.bin")])
+        if not image:
+            return
+        sha = simpledialog.askstring("Firmware integrity", "Enter the publisher's SHA-256 for this exact image:")
+        if sha is None:
+            return
+        offset = simpledialog.askstring("Flash address", "Enter documented image offset (hex; check release instructions):")
+        if offset is None:
+            return
+        confirm = simpledialog.askstring("Destructive flash",
+            "This can overwrite firmware and device data. Verify board, backup and image.\nType FLASH " + port)
+        if confirm != "FLASH " + port:
+            return
+        def perform(emit):
+            result = flash_esp(profile, port, image, sha, offset, confirm, emit)
+            REPORT.mkdir(parents=True, exist_ok=True)
+            import uuid
+            path = REPORT / ("flash-" + uuid.uuid4().hex + ".json")
+            path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+            return result, path
+        self.launch(perform)
+
+    def poll(self):
+        try:
+            while True:
+                event, value = self.messages.get_nowait()
+                if event == "log":
+                    self.append(value)
+                elif event == "error":
+                    self.append("ERROR: " + value)
+                    self.status.set("FAIL")
+                    self.set_busy(False)
+                elif event == "done":
+                    report, self.last_report = value
+                    for group, status in report.get("groups", {}).items():
+                        self.tree.item(group, values=(status,))
+                    self.status.set(report["status"])
+                    self.report_button.configure(state="normal")
+                    self.set_busy(False)
+        except queue.Empty:
+            pass
+        self.after(100, self.poll)
+
+    def open_report(self):
+        if self.last_report:
+            webbrowser.open(Path(self.last_report).resolve().as_uri())
+
+    def close(self):
+        if self.busy:
+            messagebox.showwarning("Run in progress", "Wait for cleanup or flash completion before closing.")
+        else:
+            self.destroy()
+
+
+if __name__ == "__main__":
+    Sandbox().mainloop()
