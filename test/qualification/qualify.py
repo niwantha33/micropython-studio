@@ -80,9 +80,10 @@ def js_suite_results(files, records):
             for name, rows in grouped.items()}
 
 
-def write_report(data):
-    REPORT.mkdir(parents=True, exist_ok=True)
-    (REPORT / "report.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+def write_report(data, report_dir=None):
+    report_dir = REPORT if report_dir is None else report_dir
+    report_dir.mkdir(parents=True, exist_ok=True)
+    (report_dir / "report.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
     e = lambda value: html.escape(str(value), quote=True)
     rows = "".join(
         "<tr><td>"+e(f["id"])+"</td><td>"+e(f["name"])+"</td><td>"+e(f["status"])+
@@ -103,14 +104,19 @@ details{padding:8px;border-bottom:1px solid #ddd}small{color:#4b5563}
     page += "<p>Working tree: "+e(data["working_tree"])+" | Comparison: "+e(data["base"])+"</p>"
     page += "<details><summary>Changed files</summary><pre>"+e("\n".join(data["changes"]) if data["changes"] is not None else "Unavailable; all features impacted")+"</pre></details>"
     page += "<table><thead><tr><th>ID</th><th>Feature</th><th>Evidence status</th><th>Affected</th><th>Test suites</th></tr></thead><tbody>"+rows+"</tbody></table><h2>Test evidence</h2>"+logs+"</html>"
-    (REPORT / "index.html").write_text(page, encoding="utf-8")
+    (report_dir / "index.html").write_text(page, encoding="utf-8")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--base", default=os.environ.get("QUALIFY_BASE", "origin/main"))
+    parser.add_argument("--report-dir", type=Path, help="New report directory for an isolated run")
     args = parser.parse_args()
+    report_dir = args.report_dir.resolve() if args.report_dir else REPORT
+    if args.report_dir:
+        # Exclusive directory creation prevents stale JS or host evidence.
+        report_dir.mkdir(parents=True, exist_ok=False)
     features = json.loads(REGISTRY.read_text(encoding="utf-8"))["features"]
     python_files = sorted(p.name for p in TEST.glob("test_*.py"))
     js_files = sorted(p.name for p in TEST.glob("*.test.js"))
@@ -142,8 +148,8 @@ def main():
             argv = ["npm.cmd" if os.name == "nt" else "npm", "test"]
         if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
             argv = ["xvfb-run", "-a", *argv]
-        REPORT.mkdir(parents=True, exist_ok=True)
-        result_file = REPORT / "js-results.json"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        result_file = report_dir / "js-results.json"
         result_file.unlink(missing_ok=True)
         env = dict(os.environ, MPS_QUALIFY_JS_RESULTS=str(result_file))
         results["VS Code suite"] = run_job("VS Code suite", argv, timeout=600, env=env)
@@ -167,8 +173,8 @@ def main():
             "working_tree": "dirty" if dirty else "clean", "base": args.base,
             "changes": changes, "status": "FAIL" if failed else "AUTOMATED CHECKS PASS",
             "features": rows, "jobs": list(results.values()), "js_results": js_results}
-    write_report(data)
-    print("Report:", REPORT / "index.html")
+    write_report(data, report_dir)
+    print("Report:", report_dir / "index.html")
     return int(failed)
 
 

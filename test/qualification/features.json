@@ -243,6 +243,24 @@
       "critical": false
     },
     {
+      "id": "SANDBOX",
+      "name": "Hardware sandbox orchestration / host-only safety",
+      "python": [
+        "test_hardware_sandbox.py"
+      ],
+      "js": [],
+      "paths": [
+        "test/qualification/sandbox_core.py",
+        "test/qualification/sandbox_gui.py",
+        "test/qualification/sandbox_network.cjs",
+        "test/qualification/launch-sandbox.cjs",
+        "test/qualification/hardware.py",
+        "test/qualification/sandbox_auto.py",
+        "test/qualification/qualify.py"
+      ],
+      "critical": true
+    },
+    {
       "id": "PROJECT",
       "name": "Project creation / bytecode / flowchart",
       "python": [],
