@@ -256,6 +256,22 @@ def flash_esp(profile, port, image, sha, offset, confirmation, emit):
             "post_flash_qualification": "NOT RUN"}
 
 
+def coverage_outcome(report):
+    """Only an explicit scope PASS may count; missing UI/firmware evidence blocks release."""
+    if report.get("status") == "FAIL" or report.get("host_status") == "FAIL":
+        return "FAIL"
+    if (report.get("host_status") != "PASS" or
+            any(v not in ("PASS", "NOT APPLICABLE") for v in report.get("groups", {}).values()) or
+            not report.get("ide_commands") or
+            any(c.get("ui_status") != "PASS" for c in report["ide_commands"]) or
+            report.get("flash_status") != "PASS" or
+            any(f.get("status") != "PASS" for f in report.get("host_features", [])) or
+            not report.get("host_features") or
+            report.get("working_tree") != "clean"):
+        return "INCOMPLETE — coverage gaps remain"
+    return "PASS"
+
+
 def write_html_report(report, output):
     e = lambda value: html.escape(str(value), quote=True)
     rows = "".join("<tr><td>" + e(group) + "</td><td>" + e(status) + "</td></tr>"
@@ -264,6 +280,9 @@ def write_html_report(report, output):
                      "</td><td>" + e(r.get("seconds", "")) + "</td><td><pre>" +
                      e(r.get("error", json.dumps(r.get("evidence"), indent=2))) +
                      "</pre></td></tr>" for r in report.get("tests", []))
+    features = "".join("<tr><td>" + e(f["id"]) + "</td><td>" + e(f["name"]) +
+                       "</td><td>" + e(f["status"]) + "</td></tr>"
+                       for f in report.get("host_features", []))
     commands = "".join("<tr><td>" + e(c["title"]) + "</td><td>" +
                        e(c["related_backend_group"] or "Unmapped") + "</td><td>" +
                        e(c["ui_status"]) + "</td></tr>" for c in report.get("ide_commands", []))
@@ -274,13 +293,18 @@ def write_html_report(report, output):
         'th,td{border:1px solid #dbe2ea;padding:9px;text-align:left;vertical-align:top}'
         'th{background:#e7edf6}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}'
         'h1,h2{color:#17345a}</style><h1>MicroPython Studio — Hardware sandbox</h1><p><strong>' +
-        e(report["status"]) + '</strong></p><p>Board: ' + e(report.get("board_profile", "")) +
+        e(report.get("overall", report["status"])) + '</strong></p><p>Physical result: ' +
+        e(report["status"]) + ' | Host qualification: ' + e(report.get("host_status", "NOT RUN")) +
+        ' | Flash: ' + e(report.get("flash_status", "NOT RUN")) + '</p><p>Board: ' + e(report.get("board_profile", "")) +
         ' | Commit: ' + e(report.get("commit", "")) + '</p><p>' +
         e(report.get("scope", "")) + '</p><p>' + e(report.get("error", "")) + ' ' +
         e(report.get("cleanup_error", "")) + '</p><h2>Selected backend groups</h2>'
         '<table><tr><th>Group</th><th>Result</th></tr>' + rows + '</table><h2>Physical evidence</h2>'
         '<table><tr><th>Check</th><th>Result</th><th>Seconds</th><th>Evidence</th></tr>' +
-        checks + '</table><h2>IDE command coverage</h2><p>Backend evidence is not a VS Code UI test.</p>'
+        checks + '</table><h2>Host feature registry</h2><p>Every registered feature is listed. ' +
+        ('<a href="host/index.html">Full host test evidence</a>' if report.get("host_report") else '') +
+        '</p><table><tr><th>ID</th><th>Feature</th><th>Host status</th></tr>' + features +
+        '</table><h2>IDE command coverage</h2><p>Backend evidence is not a VS Code UI test.</p>'
         '<table><tr><th>Command</th><th>Related group</th><th>Actual UI</th></tr>' +
         commands + '</table></html>', encoding="utf-8")
 
@@ -308,6 +332,9 @@ def run_sandbox(config, emit):
         raise ValueError("Cycles must be in range 1..100")
     ports = inventory()
     port = validate_ports(profile, config["port"], config["debug_port"] if "debug" in enabled else "", ports)
+    if config.get("enrollment") is not None:
+        if config["enrollment"].resolve(ports) != (port, config.get("debug_port", "")):
+            raise RuntimeError("Enrolled USB interface changed before test; refusing to open the board")
     identity = usb_identity(selected_port(port, ports))
     token = uuid.uuid4().hex[:16]
     remote = owned_path(token)
@@ -319,7 +346,15 @@ def run_sandbox(config, emit):
               "working_tree": "dirty" if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip() else "clean",
               "scope": "Physical backend tests; VS Code UI commands not automated",
               "groups": {key: "NOT RUN" if key in enabled else "NOT SELECTED" for key, _ in GROUPS},
-              "tests": [], "ide_commands": command_catalogue(), "status": "FAIL"}
+              "tests": [], "ide_commands": command_catalogue(), "status": "FAIL",
+              "host_status": "NOT RUN", "host_features": [], "flash_status": "NOT RUN",
+              "mode": "automatic" if config.get("full_auto") else "manual"}
+    for group, reason in config.get("blocked_groups", {}).items():
+        report["groups"][group] = "BLOCKED"
+        report["tests"].append({"group": group, "name": reason, "status": "BLOCKED"})
+    for group, reason in config.get("not_applicable_groups", {}).items():
+        report["groups"][group] = "NOT APPLICABLE"
+        report["tests"].append({"group": group, "name": reason, "status": "NOT APPLICABLE"})
     session = None
     created = False
     started_webrepl = False
@@ -329,7 +364,10 @@ def run_sandbox(config, emit):
     password = config.get("webrepl_password", "")
 
     def require_same_usb():
-        if usb_identity(selected_port(port, inventory())) != identity:
+        current = inventory()
+        if config.get("enrollment") is not None and config["enrollment"].resolve(current) != (port, config.get("debug_port", "")):
+            raise RuntimeError("Enrolled interface changed during qualification")
+        if usb_identity(selected_port(port, current)) != identity:
             raise RuntimeError("Selected USB board identity changed; reconnect and start a new run")
 
     def open_session():
@@ -370,6 +408,33 @@ def run_sandbox(config, emit):
                             *args], emit, timeout=180)
 
     try:
+        if config.get("full_auto"):
+            emit("Starting full software qualification (Python + actual VS Code extension host)")
+            host_dir = run_dir / "host"
+            try:
+                run_process([sys.executable, str(Path(__file__).with_name("qualify.py")),
+                             "--report-dir", str(host_dir)], emit, timeout=2400)
+                report["host_status"] = "PASS"
+            except Exception as exc:
+                report["host_status"] = "FAIL"
+                emit("Host qualification failed: " + str(exc))
+            host_json = host_dir / "report.json"
+            if host_json.is_file():
+                try:
+                    host = json.loads(host_json.read_text(encoding="utf-8"))
+                    if host.get("commit") != report["commit"] or host.get("mode") != "full":
+                        raise ValueError("Host evidence is not for this full run")
+                    report["host_features"] = host["features"]
+                    report["host_report"] = "host/index.html"
+                    if host.get("status") != "AUTOMATED CHECKS PASS":
+                        report["host_status"] = "FAIL"
+                except (ValueError, KeyError, OSError):
+                    report["host_status"] = "FAIL"
+            else:
+                report["host_status"] = "FAIL"
+            # Host failure is recorded, but still collect live hardware evidence.
+            if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != report["commit"]:
+                raise RuntimeError("Source commit changed during qualification")
         session = open_session()
         report["identity"] = "MicroPython board profile verified over USB"
         close_session()
@@ -382,6 +447,7 @@ def run_sandbox(config, emit):
             if "debug" in enabled:
                 cmd += ["--debug-port", config["debug_port"], "--debug-execution"]
             # The existing runner always executes USB core first.
+            require_same_usb()
             check("core", "Production hardware qualification", lambda: run_process(cmd, emit, timeout=3600))
             # The unique report path prevents previous runs from supplying stale evidence.
             row = report["tests"][-1]
@@ -598,11 +664,12 @@ def run_sandbox(config, emit):
             report["cleanup_error"] = "REPL close failed; inspect port ownership"
         for group, _ in GROUPS:
             rows = [r for r in report["tests"] if r["group"] == group]
-            if rows:
+            if rows and report["groups"][group] not in ("BLOCKED", "NOT APPLICABLE"):
                 report["groups"][group] = "PASS" if all(r["status"] == "PASS" for r in rows) else "FAIL"
         if not report.get("error") and not report.get("cleanup_error") and all(
                 report["groups"][g] == "PASS" for g in enabled):
             report["status"] = "SELECTED BACKEND CHECKS PASS"
+        report["overall"] = coverage_outcome(report)
         out = run_dir / "report.json"
         out.write_text(json.dumps(report, indent=2), encoding="utf-8")
         page = run_dir / "index.html"

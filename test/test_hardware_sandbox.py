@@ -140,5 +140,70 @@ class HardwareSandboxTests(unittest.TestCase):
             self.assertIn("&lt;img", page)
 
 
+    def test_enrolled_board_triggers_once_per_stable_insertion(self):
+        from sandbox_auto import Enrollment, PlugTrigger
+        a, b = port("COM5"), port("COM6")
+        a.interface, b.interface = "REPL", "DEBUG"
+        enrollment = Enrollment.create("Pico 2 W", "COM5", "COM6", [a, b])
+        trigger = PlugTrigger(enrollment)
+        other = port("COM7", serial="unapproved")
+        for _ in range(5):
+            self.assertIsNone(trigger.observe([other]))
+        self.assertIsNone(trigger.observe([a, b, other]))
+        self.assertIsNone(trigger.observe([a, b, other]))
+        self.assertEqual(trigger.observe([a, b, other]), ("COM5", "COM6"))
+        for _ in range(4):
+            self.assertIsNone(trigger.observe([], busy=True))
+        for _ in range(4):
+            self.assertIsNone(trigger.observe([a, b]))
+        # Partial disappearance is not a new insertion.
+        for _ in range(4):
+            self.assertIsNone(trigger.observe([a]))
+        for _ in range(4):
+            self.assertIsNone(trigger.observe([a, b]))
+        for _ in range(3):
+            self.assertIsNone(trigger.observe([]))
+        a.device, b.device = "COM15", "COM16"
+        self.assertIsNone(trigger.observe([a, b]))
+        self.assertIsNone(trigger.observe([a, b]))
+        self.assertEqual(trigger.observe([a, b]), ("COM15", "COM16"))
+
+    def test_auto_never_guesses_ambiguous_or_unknown_usb(self):
+        from sandbox_auto import Enrollment
+        a, b = port("COM5"), port("COM6")
+        with self.assertRaises(ValueError):
+            Enrollment.create("Pico 2 W", "COM5", "COM6", [a, b])
+        with self.assertRaises(ValueError):
+            Enrollment.create("Pico 2 W", "COM5", "", [port("COM5", serial=None)])
+        enrollment = Enrollment.create("Pico 2 W", "COM5", "", [a])
+        self.assertIsNone(enrollment.resolve([a, b]))
+        self.assertIsNone(enrollment.resolve([port("COM5", serial="wrong")]))
+        self.assertEqual(enrollment.resolve([a]), ("COM5", ""))
+
+    def test_full_plan_exposes_missing_debug_and_nonwireless_capability(self):
+        from sandbox_auto import full_plan
+        groups, blocked, na = full_plan("Pico 2", "")
+        self.assertEqual(set(groups), {"core", "project", "package"})
+        self.assertEqual(set(blocked), {"debug"})
+        self.assertEqual(set(na), {"wifi", "remote"})
+        groups, blocked, na = full_plan("ESP32-S3", "COM6")
+        self.assertEqual(set(groups), {g for g, _ in sandbox.GROUPS})
+        self.assertFalse(blocked)
+        self.assertFalse(na)
+
+    def test_release_outcome_cannot_pass_with_missing_ui_or_host_coverage(self):
+        report = {"status": "SELECTED BACKEND CHECKS PASS", "host_status": "PASS",
+                  "groups": {"core": "PASS", "wifi": "NOT APPLICABLE"},
+                  "host_features": [{"status": "PASS"}], "flash_status": "PASS",
+                  "working_tree": "clean", "ide_commands": [{"ui_status": "NOT RUN"}]}
+        self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
+        report["ide_commands"][0]["ui_status"] = "PASS"
+        self.assertEqual(sandbox.coverage_outcome(report), "PASS")
+        report["groups"]["debug"] = "BLOCKED"
+        self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
+        report["host_status"] = "FAIL"
+        self.assertEqual(sandbox.coverage_outcome(report), "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()

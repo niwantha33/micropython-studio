@@ -8,6 +8,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 import webbrowser
 
 from sandbox_core import PROFILES, GROUPS, REPORT, command_catalogue, inventory, run_sandbox, flash_esp
+from sandbox_auto import Enrollment, PlugTrigger, full_plan
 
 
 class Sandbox(tk.Tk):
@@ -19,10 +20,13 @@ class Sandbox(tk.Tk):
         self.messages = queue.Queue()
         self.busy = False
         self.last_report = None
+        self.auto_trigger = None
+        self.auto_config = None
+        self.auto_waiting = None
         self.profile = tk.StringVar(value="Pico 2 W")
         self.port = tk.StringVar()
         self.debug_port = tk.StringVar()
-        self.cycles = tk.StringVar(value="10")
+        self.cycles = tk.StringVar(value="100")
         self.ssid = tk.StringVar()
         self.wifi_password = tk.StringVar()
         self.webrepl_password = tk.StringVar()
@@ -33,6 +37,7 @@ class Sandbox(tk.Tk):
         self.build()
         self.refresh_ports()
         self.after(100, self.poll)
+        self.after(1000, self.watch_usb)
 
     def build(self):
         self.columnconfigure(0, weight=1)
@@ -117,6 +122,8 @@ class Sandbox(tk.Tk):
         footer.grid(row=3, column=0, sticky="ew")
         self.run_button = ttk.Button(footer, text="Run selected tests", command=self.start)
         self.run_button.pack(side="left")
+        self.auto_button = ttk.Button(footer, text="Arm plug-and-test", command=self.toggle_auto)
+        self.auto_button.pack(side="left", padx=5)
         self.flash_button = ttk.Button(footer, text="Firmware / Flash", command=self.flash)
         self.flash_button.pack(side="left", padx=5)
         self.report_button = ttk.Button(footer, text="Open report", command=self.open_report, state="disabled")
@@ -156,7 +163,8 @@ class Sandbox(tk.Tk):
     def set_busy(self, busy):
         self.busy = busy
         for button in (self.run_button, self.flash_button, self.refresh):
-            button.configure(state="disabled" if busy else "normal")
+            button.configure(state="disabled" if busy or self.auto_trigger else "normal")
+        self.auto_button.configure(state="disabled" if busy else "normal")
 
     def launch(self, action):
         if self.busy:
@@ -170,7 +178,83 @@ class Sandbox(tk.Tk):
                 self.messages.put(("error", str(exc)))
         threading.Thread(target=worker, daemon=False).start()
 
+    def toggle_auto(self):
+        if self.busy:
+            return
+        if self.auto_trigger:
+            self.disarm()
+            return
+        if not self.dedicated.get():
+            messagebox.showwarning("Dedicated board", "Confirm dedicated idle hardware first.")
+            return
+        try:
+            cycles = int(self.cycles.get())
+            if not 1 <= cycles <= 100:
+                raise ValueError("Cycles must be 1–100")
+            enrollment = Enrollment.create(self.profile.get(), self.port.get(),
+                                           self.debug_port.get(), inventory())
+            wireless = PROFILES[enrollment.profile][1]
+            if wireless and not 4 <= len(self.webrepl_password.get()) <= 9:
+                raise ValueError("Enter the WebREPL test password (4–9 characters) before arming")
+        except Exception as exc:
+            messagebox.showerror("Cannot arm", str(exc))
+            return
+        if not messagebox.askyesno("Arm automatic qualification",
+                "Only this enrolled USB board and interfaces will be tested. "
+                "All applicable tests run automatically on stable connection/reconnection. "
+                "This interrupts running code; use dedicated backed-up hardware. "
+                "Flash is never automatic. Credentials remain in memory until disarmed."):
+            return
+        self.auto_config = dict(profile=enrollment.profile, cycles=cycles, ssid=self.ssid.get(),
+                                wifi_password=self.wifi_password.get(), webrepl_password=self.webrepl_password.get(),
+                                dedicated=True, full_auto=True, enrollment=enrollment)
+        self.wifi_password.set("")
+        self.webrepl_password.set("")
+        self.auto_trigger = PlugTrigger(enrollment)
+        self.auto_button.configure(text="Disarm plug-and-test")
+        self.set_busy(False)
+        self.status.set("ARMED — waiting for enrolled USB board")
+        self.append("Auto mode armed. No unknown board will be opened.")
+
+    def disarm(self):
+        self.auto_trigger = None
+        self.auto_config = None
+        self.auto_waiting = None
+        self.auto_button.configure(text="Arm plug-and-test")
+        self.set_busy(False)
+        self.status.set("IDLE — automatic mode disarmed")
+
+    def watch_usb(self):
+        try:
+            if self.auto_trigger and not self.busy:
+                if not self.dedicated.get():
+                    self.disarm()
+                else:
+                    ports = inventory()
+                    pair = self.auto_trigger.observe(ports)
+                    if pair:
+                        port, debug_port = pair
+                        groups, blocked, not_applicable = full_plan(self.auto_config["profile"], debug_port)
+                        config = dict(self.auto_config, port=port, debug_port=debug_port, groups=groups,
+                                      blocked_groups=blocked, not_applicable_groups=not_applicable)
+                        self.port.set(port)
+                        self.debug_port.set(debug_port)
+                        for group, _ in GROUPS:
+                            status = "BLOCKED" if group in blocked else "NOT APPLICABLE" if group in not_applicable else "NOT RUN"
+                            self.tree.item(group, values=(status,))
+                        self.append("Enrolled board detected — starting complete automatic test plan.")
+                        self.launch(lambda emit: run_sandbox(config, emit))
+                    elif not self.auto_trigger.latched:
+                        self.status.set("ARMED — waiting for enrolled USB board")
+        except Exception as exc:
+            self.append("USB monitor error: " + str(exc))
+            self.disarm()
+        finally:
+            self.after(1000, self.watch_usb)
+
     def start(self):
+        if self.auto_trigger:
+            return
         if not self.dedicated.get():
             messagebox.showwarning("Dedicated board", "Confirm this is a dedicated idle test board.")
             return
@@ -190,6 +274,8 @@ class Sandbox(tk.Tk):
         self.launch(lambda emit: run_sandbox(config, emit))
 
     def flash(self):
+        if self.auto_trigger:
+            return
         if not self.dedicated.get():
             messagebox.showwarning("Dedicated board", "Confirm the board is dedicated and backed up first.")
             return
@@ -233,11 +319,15 @@ class Sandbox(tk.Tk):
                     self.append("ERROR: " + value)
                     self.status.set("FAIL")
                     self.set_busy(False)
+                    if self.auto_trigger:
+                        self.append("Auto run failed before report completion. Reconnect to retry or disarm.")
                 elif event == "done":
                     report, self.last_report = value
                     for group, status in report.get("groups", {}).items():
                         self.tree.item(group, values=(status,))
-                    self.status.set(report["status"])
+                    self.status.set(report.get("overall", report["status"]))
+                    if self.auto_trigger:
+                        self.append("Automatic run finished. Unplug and reconnect the enrolled board to repeat.")
                     self.report_button.configure(state="normal")
                     self.project_button.configure(state="normal" if (self.last_report.parent / "project").is_dir() else "disabled")
                     self.set_busy(False)
@@ -259,6 +349,8 @@ class Sandbox(tk.Tk):
         if self.busy:
             messagebox.showwarning("Run in progress", "Wait for cleanup or flash completion before closing.")
         else:
+            self.auto_config = None
+            self.auto_trigger = None
             self.destroy()
 
 

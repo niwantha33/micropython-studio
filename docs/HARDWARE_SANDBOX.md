@@ -9,6 +9,13 @@ npm run sandbox
 
 The launcher prefers Studio's virtual environment; set `MPS_QUALIFY_PYTHON` to an absolute host Python executable with Tkinter and the requirements installed if needed. The sandbox is not included in the VSIX (test/ and docs/ are excluded).
 
+## Automatic plug-and-test (recommended)
+- Connect a dedicated board once, select its board profile, REPL and debugger COM (if available), enter the test network/WebREPL credentials and confirm dedicated hardware. Click **Arm plug-and-test**.
+- USB enumeration is monitored once per second. Three stable observations of the enrolled USB identity trigger one complete run. A disconnected and reconnected enrolled board triggers the next run. Unrecognised/ambiguous USB devices are never opened. A change of firmware USB identity or physical socket may require re-enrolment. No role inference from COM ordering.
+- Every run executes full host qualification (Python and real VS Code extension-host suites), then all applicable physical backend groups, with 100 cycles by default. Failure of host tests does not hide physical evidence. Missing debugger is BLOCKED, non-wireless features are NOT APPLICABLE only for a non-wireless profile. No untested UI command or flash is marked PASS.
+- Host evidence is unique per run in `host/`, linked from the main HTML report. Overall FAIL means a recorded failure; INCOMPLETE means coverage or release evidence is missing. It is deliberately impossible for this implementation to claim full release qualification while real UI commands and flashing evidence remain untested.
+- The monitor runs only while the GUI is open and armed. Disarm clears the in-memory enrollment and credentials. It never starts a flash automatically. Close other serial clients and do not unplug while a run is active.
+
 ## Start a physical run
 1. Use a **dedicated, backed-up, idle** board. Close the Studio shell/debugger and any other serial clients. Select Pico/Pico H/Pico W/Pico WH/Pico 2/Pico 2 H/Pico 2 W/Pico 2 WH or ESP32-S3. Header variants cannot be distinguished in firmware.
 2. Refresh and select the REPL COM port, and a separate matching debug interface if applicable. A matching USB serial identity is mandatory for dual-port debugging; some S3 native USB/JTAG combinations cannot be correlated by the existing harness and will be rejected, not accepted by guesswork.

@@ -254,7 +254,9 @@
         "test/qualification/sandbox_gui.py",
         "test/qualification/sandbox_network.cjs",
         "test/qualification/launch-sandbox.cjs",
-        "test/qualification/hardware.py"
+        "test/qualification/hardware.py",
+        "test/qualification/sandbox_auto.py",
+        "test/qualification/qualify.py"
       ],
       "critical": true
     },
