@@ -11,7 +11,8 @@ const { execFile, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs'); // Added fs import
 const wsQueue = require('./wsQueue');
-const { setupVirtualEnv } = require('./setupEnv');
+const { setupVirtualEnv, getConfiguredPythonPath } = require('./setupEnv');
+const { findPythonCommand } = require('./pythonCommand');
 const { createNewProject } = require('./createNewProject');
 const { getValidDevicePort, findProjectRoot } = require('./refreshSettings');
 const { isSavedUsbPort } = require('./devicePortSelection');
@@ -488,16 +489,9 @@ function isFileInProjectFolder(filePath, projectFolder) {
  * Check if Python is available on the system.
  */
 function checkPythonAvailability() {
-    execFile('python', ['--version'], { timeout: 5000, windowsHide: true }, (err) => {
-        if (err) {
-            execFile('python3', ['--version'], { timeout: 5000, windowsHide: true }, (err2) => {
-                if (err2) {
-                    vscode.window.showWarningMessage(
-                        '[ERROR] Python not found in PATH. MicroPython Studio requires Python 3.7+.'
-                    );
-                }
-            });
-        }
+    if (fs.existsSync(getVenvPythonPath(getVenvPythonPathFolder()))) return;
+    findPythonCommand({ pythonPath: getConfiguredPythonPath() }).catch(error => {
+        vscode.window.showWarningMessage(error.message);
     });
 }
 

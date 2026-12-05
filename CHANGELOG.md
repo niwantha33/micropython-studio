@@ -4,6 +4,22 @@ All notable changes to the "micropython-studio" extension will be documented in 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [2.7.1] — Windows development environment hotfix
+
+### Fixed
+- Validate that a host Python executable can actually run CPython and import venv before creating the development environment.
+- Prefer `python` on Windows, with `py -3` and `python3` fallbacks; retain the existing Linux/macOS preference.
+- Recover from incomplete virtual environment directories that lack a Python executable without deleting existing environments.
+- Report missing or unusable Python installations with actionable setup guidance.
+
+### Added
+- Optional machine-scoped `micropython-ide.pythonPath` setting for an absolute Python executable path.
+- Six host Python discovery regression tests, registered in the automated qualification suite.
+
+### Validation
+- Maintainer reported successful Windows development environment setup with Python 3.13.14.
+- Customer-specific confirmation remains pending; no firmware changes in this patch.
+
 ## [2.7.0] — Native debugging and MCU visibility
 
 ### Added
