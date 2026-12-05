@@ -256,17 +256,40 @@ def flash_esp(profile, port, image, sha, offset, confirmation, emit):
             "post_flash_qualification": "NOT RUN"}
 
 
+def host_feature_catalogue():
+    registry = json.loads(Path(__file__).with_name("features.json").read_text(encoding="utf-8"))
+    return [{"id": f["id"], "name": f["name"], "status": "NOT RUN"} for f in registry["features"]]
+
+
+def exact_ids(rows, expected, key):
+    values = [row.get(key) for row in rows]
+    return len(values) == len(expected) and set(values) == set(expected)
+
+
 def coverage_outcome(report):
-    """Only an explicit scope PASS may count; missing UI/firmware evidence blocks release."""
-    if report.get("status") == "FAIL" or report.get("host_status") == "FAIL":
+    """Missing groups, registry entries, UI commands or firmware evidence block approval."""
+    groups = report.get("groups", {})
+    commands = report.get("ide_commands", [])
+    features = report.get("host_features", [])
+    if (report.get("status") == "FAIL" or report.get("host_status") == "FAIL" or
+            any(v == "FAIL" for v in groups.values()) or
+            any(c.get("ui_status") == "FAIL" for c in commands) or
+            report.get("flash_status") == "FAIL" or
+            any(f.get("status") == "FAIL" for f in features)):
         return "FAIL"
+    profile = report.get("board_profile")
+    if profile not in PROFILES:
+        return "INCOMPLETE — board profile missing"
+    # Only Wi-Fi groups on a non-wireless board are exempt.
+    exempt = {"wifi", "remote"} if not PROFILES[profile][1] else set()
     if (report.get("host_status") != "PASS" or
-            any(v not in ("PASS", "NOT APPLICABLE") for v in report.get("groups", {}).values()) or
-            not report.get("ide_commands") or
-            any(c.get("ui_status") != "PASS" for c in report["ide_commands"]) or
+            set(groups) != {g for g, _ in GROUPS} or
+            any(v != ("NOT APPLICABLE" if g in exempt else "PASS") for g, v in groups.items()) or
+            not exact_ids(commands, [c["command"] for c in command_catalogue()], "command") or
+            any(c.get("ui_status") != "PASS" for c in commands) or
             report.get("flash_status") != "PASS" or
-            any(f.get("status") != "PASS" for f in report.get("host_features", [])) or
-            not report.get("host_features") or
+            not exact_ids(features, [f["id"] for f in host_feature_catalogue()], "id") or
+            any(f.get("status") != "PASS" for f in features) or
             report.get("working_tree") != "clean"):
         return "INCOMPLETE — coverage gaps remain"
     return "PASS"
@@ -347,7 +370,7 @@ def run_sandbox(config, emit):
               "scope": "Physical backend tests; VS Code UI commands not automated",
               "groups": {key: "NOT RUN" if key in enabled else "NOT SELECTED" for key, _ in GROUPS},
               "tests": [], "ide_commands": command_catalogue(), "status": "FAIL",
-              "host_status": "NOT RUN", "host_features": [], "flash_status": "NOT RUN",
+              "host_status": "NOT RUN", "host_features": host_feature_catalogue(), "flash_status": "NOT RUN",
               "mode": "automatic" if config.get("full_auto") else "manual"}
     for group, reason in config.get("blocked_groups", {}).items():
         report["groups"][group] = "BLOCKED"
@@ -424,6 +447,8 @@ def run_sandbox(config, emit):
                     host = json.loads(host_json.read_text(encoding="utf-8"))
                     if host.get("commit") != report["commit"] or host.get("mode") != "full":
                         raise ValueError("Host evidence is not for this full run")
+                    if not exact_ids(host["features"], [f["id"] for f in host_feature_catalogue()], "id"):
+                        raise ValueError("Host feature evidence incomplete")
                     report["host_features"] = host["features"]
                     report["host_report"] = "host/index.html"
                     if host.get("status") != "AUTOMATED CHECKS PASS":
@@ -669,6 +694,16 @@ def run_sandbox(config, emit):
         if not report.get("error") and not report.get("cleanup_error") and all(
                 report["groups"][g] == "PASS" for g in enabled):
             report["status"] = "SELECTED BACKEND CHECKS PASS"
+        if config.get("full_auto"):
+            try:
+                end_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+                if end_commit != report["commit"]:
+                    raise RuntimeError("Source commit changed during physical qualification")
+                if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
+                    report["working_tree"] = "dirty"
+            except Exception as exc:
+                report["status"] = "FAIL"
+                report["error"] = "Source evidence invalid: " + str(exc)
         report["overall"] = coverage_outcome(report)
         out = run_dir / "report.json"
         out.write_text(json.dumps(report, indent=2), encoding="utf-8")

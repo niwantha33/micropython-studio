@@ -193,12 +193,24 @@ class HardwareSandboxTests(unittest.TestCase):
 
     def test_release_outcome_cannot_pass_with_missing_ui_or_host_coverage(self):
         report = {"status": "SELECTED BACKEND CHECKS PASS", "host_status": "PASS",
-                  "groups": {"core": "PASS", "wifi": "NOT APPLICABLE"},
-                  "host_features": [{"status": "PASS"}], "flash_status": "PASS",
-                  "working_tree": "clean", "ide_commands": [{"ui_status": "NOT RUN"}]}
+                  "board_profile": "Pico 2 W",
+                  "groups": {g: "PASS" for g, _ in sandbox.GROUPS},
+                  "host_features": [dict(f, status="PASS") for f in sandbox.host_feature_catalogue()],
+                  "flash_status": "PASS", "working_tree": "clean",
+                  "ide_commands": sandbox.command_catalogue()}
         self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
-        report["ide_commands"][0]["ui_status"] = "PASS"
+        for command in report["ide_commands"]:
+            command["ui_status"] = "PASS"
         self.assertEqual(sandbox.coverage_outcome(report), "PASS")
+        missing = report["ide_commands"].pop()
+        self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
+        report["ide_commands"].append(missing)
+        missing_feature = report["host_features"].pop()
+        self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
+        report["host_features"].append(missing_feature)
+        report["groups"]["wifi"] = "NOT APPLICABLE"
+        self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
+        report["groups"]["wifi"] = "PASS"
         report["groups"]["debug"] = "BLOCKED"
         self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
         report["host_status"] = "FAIL"

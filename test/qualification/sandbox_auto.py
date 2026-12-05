@@ -1,5 +1,6 @@
 """Fail-closed plug-and-test policy. No serial I/O; USB enumeration only."""
 from dataclasses import dataclass
+from typing import Optional
 
 from sandbox_core import PROFILES, GROUPS, selected_port, validate_ports
 
@@ -21,7 +22,7 @@ def interface_key(port):
 class Enrollment:
     profile: str
     repl: tuple
-    debug: tuple | None = None
+    debug: Optional[tuple] = None
 
     @classmethod
     def create(cls, profile, repl_port, debug_port, ports):
