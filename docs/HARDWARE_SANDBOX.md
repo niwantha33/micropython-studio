@@ -46,3 +46,6 @@ npm run qualify
 ```
 
 These validate sandbox safety and registry integration, not actual hardware or UI. Existing hardware CLI remains supported.
+
+## Multi-board regression matrix
+Use **Regression matrix** in the sandbox or `python test/qualification/sandbox_matrix.py`. It reads local completed reports only; no board is opened. The dashboard shows every supported profile, groups, host and flash status, observed runtime identity history, and separate backend/release verdicts. The current commit's latest run per profile must contain all applicable groups, 100 cycles, clean source, consistent MCU/firmware identity before/after and actual required child check evidence; partial runs cannot be combined. Header variants remain operator-selected. Older schema reports are listed as rejected/legacy and conservatively block a complete matrix until archived elsewhere. `--require backend` or `--require release` returns nonzero unless the selected matrix passes. Reports are local, not signed evidence. Actual physical tests and visual GUI coverage are still required.

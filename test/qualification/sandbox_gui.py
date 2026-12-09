@@ -9,6 +9,7 @@ import webbrowser
 
 from sandbox_core import PROFILES, GROUPS, REPORT, command_catalogue, inventory, run_sandbox, flash_esp, inspect_pico_uf2
 from sandbox_auto import Enrollment, PlugTrigger, full_plan
+from sandbox_matrix import write_dashboard
 
 
 class Sandbox(tk.Tk):
@@ -134,6 +135,7 @@ class Sandbox(tk.Tk):
         self.report_button.pack(side="left", padx=5)
         self.project_button = ttk.Button(footer, text="Open project folder", command=self.open_project, state="disabled")
         self.project_button.pack(side="left", padx=5)
+        ttk.Button(footer, text="Regression matrix", command=self.open_matrix).pack(side="left", padx=5)
         ttk.Label(footer, textvariable=self.status).pack(side="right")
         self.board_changed()
 
@@ -366,6 +368,16 @@ class Sandbox(tk.Tk):
         except queue.Empty:
             pass
         self.after(100, self.poll)
+
+    def open_matrix(self):
+        if self.busy:
+            messagebox.showwarning("Run in progress", "Open the matrix after the current run finishes.")
+            return
+        try:
+            _, page = write_dashboard()
+            webbrowser.open(page.resolve().as_uri())
+        except Exception as exc:
+            messagebox.showerror("Matrix failed", str(exc))
 
     def open_report(self):
         if self.last_report:
