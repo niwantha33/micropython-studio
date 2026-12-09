@@ -174,7 +174,7 @@ class HardwareSandboxTests(unittest.TestCase):
             def event(self, _name):
                 return {"type": "connected"}
             def code(self, _source):
-                return "micropython Raspberry Pi Pico 2 W with RP2350"
+                return "0123456789abcdef" if "unique_id" in _source else "micropython Raspberry Pi Pico 2 W with RP2350"
             def close(self):
                 pass
         cfg = dict(profile="Pico 2 W", groups=["core"], dedicated=True,
@@ -189,6 +189,50 @@ class HardwareSandboxTests(unittest.TestCase):
             self.assertEqual(report["groups"]["core"], "FAIL")
             self.assertEqual(report["status"], "FAIL")
             self.assertTrue(page.exists())
+
+    def test_hardware_receipt_requires_exact_run_and_completed_checks(self):
+        report = dict(board_profile="Pico 2 W", port="COM5", commit="a"*40, cycles=100, debug_port="COM6")
+        ids = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18, 19, 20)
+        child = dict(status="PASS", port="COM5", commit="a"*40, cycles=100, board="rp2350",
+                     debug_port="COM6", tests=[{"name": "HIL-%03d fixture" % i, "status": "PASS"} for i in ids])
+        self.assertTrue(sandbox.validate_hardware_evidence(child, report, True))
+        for change in (dict(cycles=1), dict(tests=[]), dict(debug_port=None), dict(board="rp2040"),
+                       dict(tests=child["tests"] + [child["tests"][0]]), dict(cleanup_error="failed")):
+            self.assertFalse(sandbox.validate_hardware_evidence(dict(child, **change), report, True))
+
+    def test_matrix_latest_failure_and_legacy_never_pass(self):
+        from sandbox_matrix import collect
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commit = "a"*40
+            def write(run, end, **changes):
+                path = root / run
+                path.mkdir()
+                report = dict(schema=2, run_id=run, started_ns=end-1, finished_ns=end,
+                              board_profile="Pico 2 W", commit=commit, cycles=100, working_tree="clean",
+                              status="SELECTED BACKEND CHECKS PASS", groups={g: "PASS" for g, _ in sandbox.GROUPS})
+                report.update(changes)
+                (path / "report.json").write_text(json.dumps(report), encoding="utf-8")
+                (path / "index.html").write_text("test", encoding="utf-8")
+            write("1"*16, 10)
+            write("2"*16, 20, status="FAIL")
+            write("3"*16, 30, commit="b"*40)
+            write("4"*16, 40, schema=1)
+            matrix = collect(root, commit, now_ns=100)
+            row = next(r for r in matrix["boards"] if r["profile"] == "Pico 2 W")
+            self.assertEqual(row["run_id"], "2"*16)
+            self.assertEqual(row["backend"], "FAIL")
+            self.assertEqual(matrix["backend"], "FAIL")
+            self.assertEqual(len(matrix["rejected"]), 1)
+            self.assertEqual(len(matrix["history"]), 3)
+
+    def test_matrix_does_not_accept_pass_labels_without_identity_or_checks(self):
+        from sandbox_matrix import backend_status
+        report = dict(board_profile="Pico 2 W", groups={g: "PASS" for g, _ in sandbox.GROUPS},
+                      cycles=100, working_tree="clean", status="SELECTED BACKEND CHECKS PASS")
+        self.assertEqual(backend_status(report), "INCOMPLETE")
+        report["runtime_start"] = report["runtime_end"] = {"device_id_sha256": "a"*64, "firmware_identity": "fixture"}
+        self.assertEqual(backend_status(report), "INCOMPLETE")
 
     def test_gui_catalogue_never_implies_ui_pass_from_backend(self):
         commands = sandbox.command_catalogue()

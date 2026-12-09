@@ -418,7 +418,9 @@ def write_html_report(report, output):
         ' | Flash: ' + e(report.get("flash_status", "NOT RUN")) + '</p><p>Board: ' + e(report.get("board_profile", "")) +
         ' | Commit: ' + e(report.get("commit", "")) + '</p><p>' +
         e(report.get("scope", "")) + '</p><p>' + e(report.get("error", "")) + ' ' +
-        e(report.get("cleanup_error", "")) + '</p><h2>Firmware evidence</h2><pre>' +
+        e(report.get("cleanup_error", "")) + '</p><h2>Observed runtime identity</h2><pre>' +
+        e(json.dumps({"start": report.get("runtime_start"), "end": report.get("runtime_end"),
+                      "cycles": report.get("cycles")}, indent=2)) + '</pre><h2>Firmware evidence</h2><pre>' +
         e(json.dumps(report.get("flash_evidence", {}), indent=2)) + '</pre><h2>Selected backend groups</h2>'
         '<table><tr><th>Group</th><th>Result</th></tr>' + rows + '</table><h2>Physical evidence</h2>'
         '<table><tr><th>Check</th><th>Result</th><th>Seconds</th><th>Evidence</th></tr>' +
@@ -428,6 +430,25 @@ def write_html_report(report, output):
         '</table><h2>IDE command coverage</h2><p>Backend evidence is not a VS Code UI test.</p>'
         '<table><tr><th>Command</th><th>Related group</th><th>Registration</th><th>Host execution</th><th>Physical / visual UI</th></tr>' +
         commands + '</table></html>', encoding="utf-8")
+
+
+def validate_hardware_evidence(data, report, debug_enabled):
+    """A child process exit or empty PASS JSON is not hardware evidence."""
+    required = {"HIL-%03d" % i for i in (1, 2, 3, 4, 5, 6, 7, 8, 9, 14)}
+    if debug_enabled:
+        required.update("HIL-%03d" % i for i in (10, 11, 12, 13, 15, 18, 19))
+        if PROFILES[report["board_profile"]][0].startswith("rp"):
+            required.add("HIL-020")
+    rows = data.get("tests", [])
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        return False
+    ids = [str(row.get("name", "")).split(" ", 1)[0] for row in rows]
+    return (data.get("status") == "PASS" and data.get("port") == report["port"] and
+            data.get("commit") == report["commit"] and data.get("cycles") == report["cycles"] and
+            data.get("board") == PROFILES[report["board_profile"]][0] and
+            data.get("debug_port") == report["debug_port"] and not data.get("cleanup_error") and
+            len(ids) == len(set(ids)) and required.issubset(ids) and
+            all(row.get("status") == "PASS" for row in rows))
 
 
 def run_sandbox(config, emit):
@@ -461,7 +482,8 @@ def run_sandbox(config, emit):
     remote = owned_path(token)
     run_dir = REPORT / token
     run_dir.mkdir(parents=True)
-    report = {"board_profile": profile, "port": port,
+    report = {"schema": 2, "run_id": token, "started_ns": time.time_ns(), "cycles": cycles,
+              "board_profile": profile, "port": port,
               "debug_port": config["debug_port"] if "debug" in enabled else None,
               "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "working_tree": "dirty" if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip() else "clean",
@@ -485,6 +507,7 @@ def run_sandbox(config, emit):
     password = config.get("webrepl_password", "")
     receipt = config.get("flash_receipt")
     observed_flash = None
+    initial_runtime = None
 
     def require_same_usb():
         current = inventory()
@@ -571,10 +594,12 @@ def run_sandbox(config, emit):
             if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != report["commit"]:
                 raise RuntimeError("Source commit changed during qualification")
         session = open_session()
+        initial_runtime = runtime_identity(session, profile)
+        report["runtime_start"] = initial_runtime
         report["identity"] = "MicroPython board profile verified over USB"
         if receipt is not None:
             report["flash_status"] = "FAIL"
-            observed_flash = runtime_identity(session, profile)
+            observed_flash = initial_runtime
             if not flash_receipt_matches(receipt, profile, report["commit"], observed_flash):
                 raise RuntimeError("Flash receipt does not match board or source commit")
             report["flash_evidence"] = dict(receipt, observed_firmware=observed_flash["firmware_identity"])
@@ -596,7 +621,7 @@ def run_sandbox(config, emit):
             if source.exists():
                 data = json.loads(source.read_text(encoding="utf-8"))
                 row["evidence"] = data
-                if data.get("status") != "PASS" or data.get("port") != port or data.get("commit") != report["commit"]:
+                if not validate_hardware_evidence(data, report, "debug" in enabled):
                     row["status"] = "FAIL"
                     row["error"] = "Hardware evidence failed or does not match this run"
             else:
@@ -811,16 +836,27 @@ def run_sandbox(config, emit):
         if not report.get("error") and not report.get("cleanup_error") and all(
                 report["groups"][g] == "PASS" for g in enabled):
             report["status"] = "SELECTED BACKEND CHECKS PASS"
-        if config.get("full_auto"):
+        if initial_runtime is not None:
             try:
-                end_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-                if end_commit != report["commit"]:
-                    raise RuntimeError("Source commit changed during physical qualification")
-                if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
-                    report["working_tree"] = "dirty"
+                final_session = open_session()
+                try:
+                    report["runtime_end"] = runtime_identity(final_session, profile)
+                finally:
+                    final_session.close()
+                if report["runtime_end"] != initial_runtime:
+                    raise RuntimeError("Board or firmware changed during regression")
             except Exception as exc:
                 report["status"] = "FAIL"
-                report["error"] = "Source evidence invalid: " + str(exc)
+                report["error"] = "Final identity check failed: " + str(exc)
+        try:
+            end_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+            if end_commit != report["commit"]:
+                raise RuntimeError("Source commit changed during physical qualification")
+            if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
+                report["working_tree"] = "dirty"
+        except Exception as exc:
+            report["status"] = "FAIL"
+            report["error"] = "Source evidence invalid: " + str(exc)
         if receipt is not None and observed_flash is not None and report.get("flash_evidence"):
             if (report["groups"]["core"] == "PASS" and not report.get("error") and
                     not report.get("cleanup_error") and report["working_tree"] == "clean"):
@@ -845,9 +881,12 @@ def run_sandbox(config, emit):
             elif report["groups"]["core"] == "FAIL" or report.get("error") or report.get("cleanup_error"):
                 report["flash_status"] = "FAIL"
                 report["flash_evidence"]["post_flash_qualification"] = "FAIL"
+        report["finished_ns"] = time.time_ns()
         report["overall"] = coverage_outcome(report)
         out = run_dir / "report.json"
-        out.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        temporary = out.with_suffix(".tmp")
+        temporary.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        os.replace(temporary, out)
         page = run_dir / "index.html"
         write_html_report(report, page)
         emit("Result: " + report["status"] + "\nReport: " + str(page))
