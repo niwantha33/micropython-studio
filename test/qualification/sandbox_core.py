@@ -8,6 +8,7 @@ import re
 import queue
 import threading
 import subprocess
+import struct
 import sys
 import tempfile
 import time
@@ -239,22 +240,114 @@ def make_flash_args(profile, port, image, expected_sha, offset):
                                         offset, str(image)]
 
 
-def flash_esp(profile, port, image, sha, offset, confirmation, emit):
+def inspect_pico_uf2(profile, image, expected_sha):
+    """Conservative single-family executable UF2 preflight, never write a drive."""
+    family, _, _ = PROFILES[profile]
+    allowed = {"rp2040": 0xe48bff56, "rp2350": 0xe48bff59}
+    if family not in allowed:
+        raise ValueError("Select a Pico profile")
+    image = Path(image).resolve(strict=True)
+    if not image.is_file() or image.suffix.lower() != ".uf2":
+        raise ValueError("Select a board-specific UF2")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha):
+        raise ValueError("Enter the independently obtained SHA-256")
+    data = image.read_bytes()
+    if not data or len(data) % 512 or len(data) > 64 * 1024 * 1024:
+        raise ValueError("Invalid UF2 length")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected_sha.lower():
+        raise ValueError("UF2 SHA-256 mismatch")
+    count = len(data) // 512
+    seen = set()
+    for index in range(count):
+        block = data[index * 512:(index + 1) * 512]
+        magic0, magic1, flags, address, size, number, total, family_id = struct.unpack_from("<8I", block)
+        if (magic0, magic1, struct.unpack_from("<I", block, 508)[0]) != (
+                0x0A324655, 0x9E5D5157, 0x0AB16F30):
+            raise ValueError("Invalid UF2 block magic")
+        if not flags & 0x2000 or flags & 0x1001 or family_id != allowed[family]:
+            raise ValueError("Unsupported UF2 block or wrong silicon family")
+        if size != 256 or address % 256 or not 0x10000000 <= address < 0x11000000:
+            raise ValueError("Unsupported UF2 payload or flash address")
+        if total != count or number >= count or number in seen:
+            raise ValueError("Missing or duplicate UF2 block")
+        seen.add(number)
+    return {"status": "UF2 PREFLIGHT PASS", "board": profile, "firmware_sha256": digest,
+            "blocks": count, "flash_status": "NOT RUN", "post_flash_qualification": "NOT RUN"}
+
+
+def runtime_identity(session, profile):
+    """Return a stable device-ID digest and observed firmware identity."""
+    text = session.code("import sys,os; print(sys.implementation.name); print(os.uname())")
+    validate_identity(profile, text)
+    raw = session.code("import machine,binascii; print(binascii.hexlify(machine.unique_id()).decode())").strip().lower()
+    if not re.fullmatch(r"(?:[0-9a-f]{2}){4,64}", raw) or set(raw) <= {"0"}:
+        raise ValueError("Device did not return a usable unique identity")
+    return {"device_id_sha256": hashlib.sha256(bytes.fromhex(raw)).hexdigest(),
+            "firmware_identity": text.strip()}
+
+
+def flash_receipt_matches(receipt, profile, commit, observed):
+    return (receipt.get("status") == "FLASH VERIFIED" and
+            receipt.get("board") == profile == "ESP32-S3" and receipt.get("commit") == commit and
+            receipt.get("write_verified") is True and
+            re.fullmatch(r"[0-9a-f]{64}", receipt.get("firmware_sha256", "")) is not None and
+            re.fullmatch(r"[0-9a-f]{64}", observed.get("device_id_sha256", "")) is not None and
+            receipt.get("device_id_sha256") == observed.get("device_id_sha256"))
+
+
+def flash_esp(profile, port, image, sha, offset, confirmation, emit, *, dedicated=False):
     if confirmation != "FLASH " + port:
         raise ValueError("Explicit flash confirmation does not match selected port")
-    identity = usb_identity(selected_port(port, inventory()))
-    probe, write = make_flash_args(profile, port, image, sha, offset)
-    run_process(probe, emit, timeout=90)
-    # Recheck the file and the selected USB interface before the destructive step.
-    if usb_identity(selected_port(port, inventory())) != identity:
-        raise RuntimeError("USB interface identity changed between probe and flash")
-    _, write = make_flash_args(profile, port, image, sha, offset)
-    # Let esptool manage its own timeouts. Do not kill a flash mid-write.
-    run_process(write, emit, timeout=None)
-    emit("Flash tool completed. Re-enumerate COM ports and run board qualification.")
-    return {"status": "FLASH TOOL PASS", "firmware_sha256": sha.lower(),
-            "offset": offset, "board": profile, "port": port,
-            "post_flash_qualification": "NOT RUN"}
+    if not dedicated:
+        raise ValueError("Explicit dedicated-board consent is required")
+    if profile != "ESP32-S3":
+        raise ValueError("ESP32-S3 only")
+    from hardware import Session
+    original = selected_port(port, inventory())
+    identity = usb_identity(original)
+    if not original.serial_number or not original.location:
+        raise ValueError("Flash qualification requires stable USB serial and location")
+    port = original.device
+
+    def same_interface():
+        current = inventory()
+        matches = [p for p in current if usb_identity(p) == identity]
+        if len(matches) != 1 or matches[0].device != port:
+            raise RuntimeError("USB interface changed or became ambiguous during flash")
+
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    # Work from a private verified snapshot, not a mutable download path.
+    with tempfile.TemporaryDirectory(prefix="mps-flash-") as directory:
+        source = Path(image).resolve(strict=True)
+        make_flash_args(profile, port, source, sha, offset)
+        staged = Path(directory) / "firmware.bin"
+        staged.write_bytes(source.read_bytes())
+        probe, write = make_flash_args(profile, port, staged, sha, offset)
+        same_interface()
+        session = Session(port)
+        try:
+            session.event("connected")
+            before = runtime_identity(session, profile)
+        finally:
+            session.close()
+        same_interface()
+        run_process(probe, emit, timeout=90)
+        same_interface()
+        # Validate the same staged image again immediately before writing.
+        _, write = make_flash_args(profile, port, staged, sha, offset)
+        run_process(write, emit, timeout=None)
+        same_interface()
+        verify = probe[:-1] + ["verify_flash", "--flash_size", "detect", offset, str(staged)]
+        run_process(verify, emit, timeout=600)
+        same_interface()
+    emit("Write and flash verification completed. Run core qualification on the same board.")
+    return {"status": "FLASH VERIFIED", "firmware_sha256": sha.lower(),
+            "offset": offset, "board": profile, "port": port, "commit": commit,
+            "receipt_id": uuid.uuid4().hex, "write_verified": True,
+            "device_id_sha256": before["device_id_sha256"],
+            "before_firmware": before["firmware_identity"],
+            "flash_status": "VERIFIED — CORE TEST PENDING", "post_flash_qualification": "NOT RUN"}
 
 
 def host_feature_catalogue():
@@ -289,6 +382,7 @@ def coverage_outcome(report):
             not exact_ids(commands, [c["command"] for c in command_catalogue()], "command") or
             any(c.get("ui_status") != "PASS" for c in commands) or
             report.get("flash_status") != "PASS" or
+            report.get("flash_evidence", {}).get("post_flash_qualification") != "PASS" or
             not exact_ids(features, [f["id"] for f in host_feature_catalogue()], "id") or
             any(f.get("status") != "PASS" for f in features) or
             report.get("working_tree") != "clean"):
@@ -324,7 +418,8 @@ def write_html_report(report, output):
         ' | Flash: ' + e(report.get("flash_status", "NOT RUN")) + '</p><p>Board: ' + e(report.get("board_profile", "")) +
         ' | Commit: ' + e(report.get("commit", "")) + '</p><p>' +
         e(report.get("scope", "")) + '</p><p>' + e(report.get("error", "")) + ' ' +
-        e(report.get("cleanup_error", "")) + '</p><h2>Selected backend groups</h2>'
+        e(report.get("cleanup_error", "")) + '</p><h2>Firmware evidence</h2><pre>' +
+        e(json.dumps(report.get("flash_evidence", {}), indent=2)) + '</pre><h2>Selected backend groups</h2>'
         '<table><tr><th>Group</th><th>Result</th></tr>' + rows + '</table><h2>Physical evidence</h2>'
         '<table><tr><th>Check</th><th>Result</th><th>Seconds</th><th>Evidence</th></tr>' +
         checks + '</table><h2>Host feature registry</h2><p>Every registered feature is listed. ' +
@@ -388,6 +483,8 @@ def run_sandbox(config, emit):
     joined = False
     wifi_ip = None
     password = config.get("webrepl_password", "")
+    receipt = config.get("flash_receipt")
+    observed_flash = None
 
     def require_same_usb():
         current = inventory()
@@ -475,6 +572,13 @@ def run_sandbox(config, emit):
                 raise RuntimeError("Source commit changed during qualification")
         session = open_session()
         report["identity"] = "MicroPython board profile verified over USB"
+        if receipt is not None:
+            report["flash_status"] = "FAIL"
+            observed_flash = runtime_identity(session, profile)
+            if not flash_receipt_matches(receipt, profile, report["commit"], observed_flash):
+                raise RuntimeError("Flash receipt does not match board or source commit")
+            report["flash_evidence"] = dict(receipt, observed_firmware=observed_flash["firmware_identity"])
+            report["flash_status"] = "VERIFIED — CORE TEST PENDING"
         close_session()
         if enabled.intersection({"core", "debug"}):
             source = run_dir / "hardware.json"
@@ -717,6 +821,30 @@ def run_sandbox(config, emit):
             except Exception as exc:
                 report["status"] = "FAIL"
                 report["error"] = "Source evidence invalid: " + str(exc)
+        if receipt is not None and observed_flash is not None and report.get("flash_evidence"):
+            if (report["groups"]["core"] == "PASS" and not report.get("error") and
+                    not report.get("cleanup_error") and report["working_tree"] == "clean"):
+                try:
+                    probe_session = open_session()
+                    try:
+                        final = runtime_identity(probe_session, profile)
+                    finally:
+                        probe_session.close()
+                    if final != observed_flash:
+                        raise RuntimeError("Post-test firmware or board identity changed")
+                    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != report["commit"]:
+                        raise RuntimeError("Source commit changed after flash")
+                    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
+                        raise RuntimeError("Source tree changed after flash")
+                    report["flash_status"] = "PASS"
+                    report["flash_evidence"]["post_flash_qualification"] = "PASS"
+                except Exception as exc:
+                    report["flash_status"] = "FAIL"
+                    report["flash_evidence"]["post_flash_qualification"] = "FAIL"
+                    report["flash_evidence"]["error"] = str(exc)
+            elif report["groups"]["core"] == "FAIL" or report.get("error") or report.get("cleanup_error"):
+                report["flash_status"] = "FAIL"
+                report["flash_evidence"]["post_flash_qualification"] = "FAIL"
         report["overall"] = coverage_outcome(report)
         out = run_dir / "report.json"
         out.write_text(json.dumps(report, indent=2), encoding="utf-8")

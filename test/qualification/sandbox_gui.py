@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 import webbrowser
 
-from sandbox_core import PROFILES, GROUPS, REPORT, command_catalogue, inventory, run_sandbox, flash_esp
+from sandbox_core import PROFILES, GROUPS, REPORT, command_catalogue, inventory, run_sandbox, flash_esp, inspect_pico_uf2
 from sandbox_auto import Enrollment, PlugTrigger, full_plan
 
 
@@ -20,6 +20,7 @@ class Sandbox(tk.Tk):
         self.messages = queue.Queue()
         self.busy = False
         self.last_report = None
+        self.flash_receipt = None
         self.auto_trigger = None
         self.auto_config = None
         self.auto_waiting = None
@@ -208,6 +209,7 @@ class Sandbox(tk.Tk):
                 "This interrupts running code; use dedicated backed-up hardware. "
                 "Flash is never automatic. Credentials remain in memory until disarmed."):
             return
+        self.flash_receipt = None  # never attach a manual flash receipt to unattended runs
         self.auto_config = dict(profile=enrollment.profile, cycles=cycles, ssid=self.ssid.get(),
                                 wifi_password=self.wifi_password.get(), webrepl_password=self.webrepl_password.get(),
                                 dedicated=True, full_auto=True, enrollment=enrollment)
@@ -266,9 +268,15 @@ class Sandbox(tk.Tk):
             groups.append("core")
         if "remote" in groups and "wifi" not in groups:
             groups.append("wifi")
+        if self.flash_receipt and "core" not in groups:
+            messagebox.showwarning("Flash evidence", "Select the core group to qualify the pending flash.")
+            return
         config = dict(profile=self.profile.get(), port=self.port.get(), debug_port=self.debug_port.get(),
                       cycles=self.cycles.get(), ssid=self.ssid.get(), wifi_password=self.wifi_password.get(),
                       webrepl_password=self.webrepl_password.get(), dedicated=True, groups=groups)
+        if self.flash_receipt is not None:
+            config["flash_receipt"] = self.flash_receipt
+            self.flash_receipt = None  # consume once; no stale automatic promotion
         # Credentials not persisted; clear fields after taking the in-memory snapshot.
         self.wifi_password.set("")
         self.webrepl_password.set("")
@@ -283,12 +291,26 @@ class Sandbox(tk.Tk):
             messagebox.showwarning("Dedicated board", "Confirm the board is dedicated and backed up first.")
             return
         profile, port = self.profile.get(), self.port.get()
+        self.flash_receipt = None
         if profile != "ESP32-S3":
-            messagebox.showinfo("Pico UF2 — guided manual flashing",
-                "Use the exact board-specific UF2 and verify the publisher SHA-256. Back up the board, "
-                "disconnect other Pico boards, hold BOOTSEL while connecting USB, then copy the verified "
-                "UF2 to its boot drive. After reboot refresh COM ports and run qualification. "
-                "This sandbox does not automatically write a Pico boot drive.")
+            image = filedialog.askopenfilename(title="Board-specific Pico UF2",
+                                               filetypes=[("UF2 firmware", "*.uf2")])
+            if not image:
+                return
+            sha = simpledialog.askstring("Firmware integrity", "Enter the independently obtained SHA-256:")
+            if sha is None:
+                return
+            try:
+                result = inspect_pico_uf2(profile, image, sha)
+            except Exception as exc:
+                messagebox.showerror("UF2 preflight failed", str(exc))
+                return
+            self.append("UF2 preflight passed: " + result["firmware_sha256"])
+            messagebox.showinfo("Pico UF2 — manual flash",
+                "Image hash and silicon family validated. Confirm exact W/non-W variant from the release source. "
+                "Disconnect other Pico boards and use BOOTSEL to copy the verified UF2 manually. "
+                "Recheck its hash before copying. Run qualification after reboot. "
+                "No flash verification or physical PASS is inferred from this preflight.")
             return
         image = filedialog.askopenfilename(title="Board-specific ESP32-S3 firmware", filetypes=[("Firmware", "*.bin")])
         if not image:
@@ -304,7 +326,7 @@ class Sandbox(tk.Tk):
         if confirm != "FLASH " + port:
             return
         def perform(emit):
-            result = flash_esp(profile, port, image, sha, offset, confirm, emit)
+            result = flash_esp(profile, port, image, sha, offset, confirm, emit, dedicated=True)
             REPORT.mkdir(parents=True, exist_ok=True)
             import uuid
             path = REPORT / ("flash-" + uuid.uuid4().hex + ".json")
@@ -326,6 +348,9 @@ class Sandbox(tk.Tk):
                         self.append("Auto run failed before report completion. Reconnect to retry or disarm.")
                 elif event == "done":
                     report, self.last_report = value
+                    if report.get("status") == "FLASH VERIFIED":
+                        self.flash_receipt = report
+                        self.append("Flash receipt retained for next manual core run. Refresh COM ports and test the same board.")
                     for group, status in report.get("groups", {}).items():
                         self.tree.item(group, values=(status,))
                     for item in report.get("ide_commands", []):

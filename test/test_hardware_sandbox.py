@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import struct
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -92,6 +93,71 @@ class HardwareSandboxTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sandbox.flash_esp("ESP32-S3", "COM7", image, sha, "0x0", "FLASH COM8", print)
                 inv.assert_not_called()
+
+    def test_uf2_preflight_rejects_wrong_family_duplicate_and_hash(self):
+        def block(number, total, family=0xe48bff59):
+            return (struct.pack("<8I", 0x0A324655, 0x9E5D5157, 0x2000,
+                                0x10000000 + number * 256, 256, number, total, family)
+                    + bytes(476) + struct.pack("<I", 0x0AB16F30))
+        with tempfile.TemporaryDirectory() as root:
+            image = Path(root) / "board.uf2"
+            data = block(0, 2) + block(1, 2)
+            image.write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            result = sandbox.inspect_pico_uf2("Pico 2 W", image, digest)
+            self.assertEqual(result["status"], "UF2 PREFLIGHT PASS")
+            self.assertEqual(result["flash_status"], "NOT RUN")
+            for profile, sha in [("Pico W", digest), ("Pico 2 W", "0"*64)]:
+                with self.assertRaises(ValueError):
+                    sandbox.inspect_pico_uf2(profile, image, sha)
+            for bad in (block(0, 2) * 2, data[:-1], block(0, 2) + block(1, 2, 0xe48bff56)):
+                image.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    sandbox.inspect_pico_uf2("Pico 2 W", image, hashlib.sha256(bad).hexdigest())
+
+    def test_flash_receipt_requires_verified_write_matching_board_and_commit(self):
+        observed = {"device_id_sha256": "a"*64}
+        receipt = dict(status="FLASH VERIFIED", board="ESP32-S3", commit="abc",
+                       write_verified=True, firmware_sha256="b"*64, device_id_sha256="a"*64)
+        self.assertTrue(sandbox.flash_receipt_matches(receipt, "ESP32-S3", "abc", observed))
+        for changed in (dict(status="FLASH TOOL PASS"), dict(write_verified=False),
+                        dict(commit="old"), dict(device_id_sha256="c"*64),
+                        dict(firmware_sha256="bad")):
+            self.assertFalse(sandbox.flash_receipt_matches(dict(receipt, **changed),
+                                                          "ESP32-S3", "abc", observed))
+        self.assertFalse(sandbox.flash_receipt_matches(receipt, "Pico 2 W", "abc", observed))
+
+    def test_flash_verify_failure_never_returns_receipt(self):
+        import hardware
+        class Session:
+            def __init__(self, _port):
+                pass
+            def event(self, _name):
+                return {"type": "connected"}
+            def code(self, source):
+                return "0123456789abcdef" if "unique_id" in source else "micropython ESP32-S3"
+            def close(self):
+                pass
+        with tempfile.TemporaryDirectory() as root:
+            image = Path(root) / "firmware.bin"
+            image.write_bytes(b"fixture")
+            sha = hashlib.sha256(image.read_bytes()).hexdigest()
+            calls = []
+            def process(argv, emit, timeout=None):
+                calls.append(argv)
+                if "verify_flash" in argv:
+                    raise RuntimeError("verify failed")
+            with patch.object(sandbox, "inventory", return_value=[port("COM7", vid=0x303a)]), \
+                    patch.object(hardware, "Session", Session), \
+                    patch.object(sandbox.subprocess, "check_output", return_value="abc"), \
+                    patch.object(sandbox, "run_process", side_effect=process):
+                with self.assertRaisesRegex(RuntimeError, "verify failed"):
+                    sandbox.flash_esp("ESP32-S3", "COM7", image, sha, "0x0", "FLASH COM7",
+                                      print, dedicated=True)
+            self.assertEqual(len(calls), 3)
+            self.assertIn("write_flash", calls[1])
+            self.assertIn("verify_flash", calls[2])
+            self.assertNotEqual(calls[1][-1], str(image))
 
     def test_preflight_rejects_non_dedicated_board_before_hardware_access(self):
         with patch.object(sandbox, "inventory") as inv:
@@ -201,6 +267,8 @@ class HardwareSandboxTests(unittest.TestCase):
         self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
         for command in report["ide_commands"]:
             command["ui_status"] = "PASS"
+        self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
+        report["flash_evidence"] = {"post_flash_qualification": "PASS"}
         self.assertEqual(sandbox.coverage_outcome(report), "PASS")
         missing = report["ide_commands"].pop()
         self.assertIn("INCOMPLETE", sandbox.coverage_outcome(report))
