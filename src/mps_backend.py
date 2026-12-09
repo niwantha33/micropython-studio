@@ -361,7 +361,7 @@ class SocketSerialAdapter:
 class WebReplConnection:
     """
     WebREPL transport using websocket-client for the WS layer.
-    Handles authentication, raw-REPL code execution, and file upload.
+    Handles authentication, raw-REPL code execution, and file transfers.
     """
     CHUNK = 256  # raw-REPL / file-transfer chunk size (small for ESP buffer safety)
 
@@ -512,6 +512,77 @@ class WebReplConnection:
     def upload_file(self, local_path, remote_path):
         """Upload a file using the WebREPL binary protocol (fastest)."""
         return self._ws_put_file(Path(local_path), remote_path)
+
+    def get_file(self, remote_path: str, local_path: Path) -> int:
+        """Download via WebREPL GET_FILE; publish only after final device ACK.
+
+        Keep the binary stream buffer local to this transaction. A failed
+        transaction closes the connection rather than reusing a desynced stream.
+        """
+        remote = remote_path.lstrip('/').encode('utf-8')
+        if not remote or len(remote) > 64 or b'\0' in remote:
+            return 1
+        if self.ws is None:
+            return 1
+        local_path = Path(local_path)
+        pending = bytearray()
+        deadline = time.monotonic() + 300
+        temporary = None
+
+        def read_exact(size):
+            while len(pending) < size:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("WebREPL download deadline exceeded")
+                self.ws.settimeout(min(10, remaining))
+                frame = self.ws.recv()
+                if not isinstance(frame, bytes) or not frame:
+                    raise OSError("Incomplete WebREPL binary response")
+                pending.extend(frame)
+            result = bytes(pending[:size])
+            del pending[:size]
+            return result
+
+        def require_ack():
+            response = read_exact(4)
+            if response[:2] != b'WB' or response[2:] != b'\0\0':
+                raise OSError("WebREPL download rejected")
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode='wb', dir=local_path.parent, prefix='.mps-download-',
+                delete=False
+            ) as output:
+                temporary = Path(output.name)
+                self.ws.send_binary(struct.pack(
+                    '<2sBBQLH64s', b'WA', 2, 0, 0, 0, len(remote), remote))
+                require_ack()
+                while True:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("WebREPL download deadline exceeded")
+                    self.ws.send_binary(b'\0')
+                    size = struct.unpack('<H', read_exact(2))[0]
+                    if size == 0:
+                        break
+                    output.write(read_exact(size))
+                require_ack()
+                if pending:
+                    raise OSError("Unexpected trailing WebREPL transfer data")
+            os.replace(temporary, local_path)
+            temporary = None
+            return 0
+        except Exception:
+            # Do not expose credentials or untrusted remote output in logs.
+            self.close()
+            self.ws = None
+            sys.stderr.write("   WebREPL download failed; local file unchanged.\n")
+            return 1
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
 
     def _ws_put_file(self, source: Path, remote: str) -> int:
         """Upload using the official MicroPython WebREPL binary protocol.
@@ -2377,6 +2448,7 @@ def cmd_download(python_exe: str, port: str, dest_dir: str,
 
     downloaded = 0
     skipped = 0
+    failed = 0
 
     conn = None
     if _is_ws_port(port):
@@ -2421,8 +2493,10 @@ def cmd_download(python_exe: str, port: str, dest_dir: str,
                 if res == 0:
                     downloaded += 1
                 else:
+                    failed += 1
                     sys.stderr.write(f"   Failed: {remote_path} (Backend error)\n")
             except Exception as e:
+                failed += 1
                 sys.stderr.write(f"   Failed: {remote_path}: {e}\n")
                 continue
     finally:
@@ -2430,7 +2504,9 @@ def cmd_download(python_exe: str, port: str, dest_dir: str,
             conn.close()
 
     sys.stderr.write("-" * 50 + "\n")
-    sys.stderr.write(f"   Download complete: {downloaded} downloaded, {skipped} skipped.\n")
+    sys.stderr.write(f"   Download complete: {downloaded} downloaded, {skipped} skipped, {failed} failed.\n")
+    if failed:
+        sys.exit(1)
 
 
 # ----------------------------
