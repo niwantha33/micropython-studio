@@ -99,16 +99,19 @@ class Sandbox(tk.Tk):
         coverage_frame = ttk.Frame(tabs)
         tabs.add(log_frame, text="Execution log")
         tabs.add(coverage_frame, text="IDE command coverage")
-        coverage = ttk.Treeview(coverage_frame, columns=("backend", "ui"), show="tree headings")
+        self.coverage = coverage = ttk.Treeview(coverage_frame, columns=("backend", "registration", "host", "ui"), show="tree headings")
         coverage.heading("#0", text="IDE command")
         coverage.heading("backend", text="Backend group")
-        coverage.heading("ui", text="UI test")
+        coverage.heading("registration", text="Registered")
+        coverage.heading("host", text="Host command")
+        coverage.heading("ui", text="Physical UI")
         coverage.column("#0", width=300)
         coverage.column("backend", width=105)
         coverage.column("ui", width=80)
         for item in command_catalogue():
-            coverage.insert("", "end", text=item["title"],
-                            values=(item["related_backend_group"] or "UNMAPPED", item["ui_status"]))
+            coverage.insert("", "end", iid=item["command"], text=item["title"],
+                            values=(item["related_backend_group"] or "UNMAPPED", item["registration_status"],
+                                    item["host_command_status"], item["ui_status"]))
         cs = ttk.Scrollbar(coverage_frame, command=coverage.yview)
         coverage.configure(yscrollcommand=cs.set)
         cs.pack(side="right", fill="y")
@@ -325,6 +328,10 @@ class Sandbox(tk.Tk):
                     report, self.last_report = value
                     for group, status in report.get("groups", {}).items():
                         self.tree.item(group, values=(status,))
+                    for item in report.get("ide_commands", []):
+                        self.coverage.item(item["command"], values=(item["related_backend_group"] or "UNMAPPED",
+                                           item.get("registration_status", "NOT RUN"),
+                                           item.get("host_command_status", "NOT RUN"), item["ui_status"]))
                     self.status.set(report.get("overall", report["status"]))
                     if self.auto_trigger:
                         self.append("Automatic run finished. Unplug and reconnect the enrolled board to repeat.")

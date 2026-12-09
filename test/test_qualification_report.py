@@ -82,6 +82,19 @@ class QualificationReportTests(unittest.TestCase):
             _, affected = runner.impact("base", features)
         self.assertEqual(affected, {"A", "B"})
 
+    def test_host_command_evidence_does_not_promote_registration(self):
+        commands = [{"command": "a"}, {"command": "b"}, {"command": "c"}]
+        def row(title, status, file="extension.test.js"):
+            return {"file": file, "title": "IDE command qualification " + title, "status": status}
+        evidence = runner.command_evidence(commands, [
+            row("registered a", "pass"), row("executed a", "pass"),
+            row("registered b", "pass"), row("executed b", "pass", "other.test.js"),
+            row("registered c", "pass"), row("registered c", "pass"),
+            row("executed c", "fail")])
+        self.assertEqual([(r["registration_status"], r["host_command_status"]) for r in evidence],
+                         [("PASS", "PASS"), ("PASS", "NOT RUN"), ("FAIL", "FAIL")])
+        self.assertTrue(all("ui_status" not in r for r in evidence))
+
     def test_js_evidence_is_per_file(self):
         records = [{"file": "a.test.js", "status": "pass"},
                    {"file": "b.test.js", "status": "fail"}]

@@ -1,23 +1,32 @@
 const path = require('path');
-
+const fs = require('fs');
+const os = require('os');
 const { runTests } = require('@vscode/test-electron');
 
 async function main() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-ui-'));
     try {
-        const extensionDevelopmentPath = path.resolve(__dirname, '..');
-        const extensionTestsPath = path.resolve(__dirname, 'suite', 'index');
-
+        const workspace = path.join(root, 'workspace');
+        fs.mkdirSync(workspace);
+        fs.writeFileSync(path.join(workspace, 'device.cfg'),
+            '[device]\nmcu = Raspberry Pi Pico 2 W\nport = NOT_SET\n');
+        fs.writeFileSync(path.join(workspace, 'main.py'), 'print(42)\n');
         await runTests({
-            extensionDevelopmentPath,
-            extensionTestsPath,
+            extensionDevelopmentPath: path.resolve(__dirname, '..'),
+            extensionTestsPath: path.resolve(__dirname, 'suite', 'index'),
             version: process.env.MPS_TEST_VSCODE_VERSION || '1.105.1',
-            launchArgs: ['--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust'],
+            extensionTestsEnv: { MPS_UI_FIXTURE: workspace },
+            launchArgs: [workspace, '--user-data-dir', path.join(root, 'user-data'),
+                '--extensions-dir', path.join(root, 'extensions'),
+                '--disable-extensions', '--skip-welcome', '--skip-release-notes',
+                '--disable-workspace-trust'],
         });
-    } catch (err) {
-        console.error('Failed to run VS Code extension tests');
-        console.error(err);
-        process.exit(1);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
 }
 
-main();
+main().catch(error => {
+    console.error('Failed to run VS Code extension tests', error);
+    process.exitCode = 1;
+});
