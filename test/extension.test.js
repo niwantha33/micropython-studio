@@ -1,15 +1,70 @@
+'use strict';
 const assert = require('assert');
-
-// You can import and use all API from the 'vscode' module
-// as well as import your extension to test it
+const fs = require('fs');
+const path = require('path');
 const vscode = require('vscode');
-// const myExtension = require('../extension');
+const manifest = require('../package.json');
 
-suite('Extension Test Suite', () => {
-	vscode.window.showInformationMessage('Start all tests.');
+suite('IDE command qualification', function () {
+    this.timeout(30000);
+    let root;
+    let config;
+    const commands = manifest.contributes.commands;
+    const id = 'micropython-ide.';
+    suiteSetup(async () => {
+        // Refuse to run against any developer's real workspace.
+        const fixture = process.env.MPS_UI_FIXTURE;
+        assert.ok(fixture, 'Use the isolated npm test launcher');
+        const folders = vscode.workspace.workspaceFolders || [];
+        assert.strictEqual(folders.length, 1);
+        root = fs.realpathSync(folders[0].uri.fsPath);
+        assert.strictEqual(root, fs.realpathSync(fixture));
+        config = path.join(root, 'device.cfg');
+        assert.match(fs.readFileSync(config, 'utf8'), /^port = NOT_SET$/m);
+        const extension = vscode.extensions.getExtension(manifest.publisher + '.' + manifest.name);
+        assert.ok(extension);
+        await extension.activate();
+        assert.ok(extension.isActive);
+    });
 
-	test('Sample test', () => {
-		assert.strictEqual(-1, [1, 2, 3].indexOf(5));
-		assert.strictEqual(-1, [1, 2, 3].indexOf(0));
-	});
+    for (const command of commands) {
+        test('registered ' + command.command, async () => {
+            const actual = await vscode.commands.getCommands(false);
+            assert.ok(actual.includes(command.command), 'Missing registered command');
+        });
+    }
+
+    async function openConfig() {
+        const main = await vscode.workspace.openTextDocument(path.join(root, 'main.py'));
+        await vscode.window.showTextDocument(main);
+        // A sidebar refresh locates the fixture without touching hardware.
+        await vscode.commands.executeCommand(id + 'refreshMcuSidebar');
+        await vscode.commands.executeCommand(id + 'openMcuConfig');
+        assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, config);
+    }
+
+    test('executed micropython-ide.refreshMcuSidebar', async () => {
+        await openConfig();
+    });
+
+    test('executed micropython-ide.openMcuConfig', async () => {
+        await openConfig();
+    });
+
+    test('executed micropython-ide.configureNativeDebug', async () => {
+        const launch = path.join(root, '.vscode', 'launch.json');
+        assert.ok(!fs.existsSync(launch), 'Expected a clean fixture');
+        const before = fs.readFileSync(config);
+        await vscode.commands.executeCommand(id + 'configureNativeDebug');
+        const generated = JSON.parse(fs.readFileSync(launch, 'utf8'));
+        assert.ok(generated.configurations.some(item =>
+            item.type === 'micropython-studio' && item.request === 'attach'));
+        assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, launch);
+        // Verify the existing-launch branch preserves the actual file bytes.
+        const preserved = Buffer.from(JSON.stringify(generated, null, 4) + '\n');
+        fs.writeFileSync(launch, preserved);
+        await vscode.commands.executeCommand(id + 'configureNativeDebug');
+        assert.deepStrictEqual(fs.readFileSync(launch), preserved);
+        assert.deepStrictEqual(fs.readFileSync(config), before);
+    });
 });

@@ -210,6 +210,7 @@ def command_catalogue():
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     return [{"command": c["command"], "title": c["title"],
              "related_backend_group": COMMAND_GROUPS.get(c["command"].split(".")[-1]),
+             "registration_status": "NOT RUN", "host_command_status": "NOT RUN",
              "ui_status": "NOT RUN"}
             for c in package["contributes"]["commands"]]
 
@@ -308,6 +309,8 @@ def write_html_report(report, output):
                        for f in report.get("host_features", []))
     commands = "".join("<tr><td>" + e(c["title"]) + "</td><td>" +
                        e(c["related_backend_group"] or "Unmapped") + "</td><td>" +
+                       e(c.get("registration_status", "NOT RUN")) + "</td><td>" +
+                       e(c.get("host_command_status", "NOT RUN")) + "</td><td>" +
                        e(c["ui_status"]) + "</td></tr>" for c in report.get("ide_commands", []))
     output.write_text(
         '<!doctype html><html lang="en"><meta charset="utf-8"><title>Hardware sandbox report</title>'
@@ -328,7 +331,7 @@ def write_html_report(report, output):
         ('<a href="host/index.html">Full host test evidence</a>' if report.get("host_report") else '') +
         '</p><table><tr><th>ID</th><th>Feature</th><th>Host status</th></tr>' + features +
         '</table><h2>IDE command coverage</h2><p>Backend evidence is not a VS Code UI test.</p>'
-        '<table><tr><th>Command</th><th>Related group</th><th>Actual UI</th></tr>' +
+        '<table><tr><th>Command</th><th>Related group</th><th>Registration</th><th>Host execution</th><th>Physical / visual UI</th></tr>' +
         commands + '</table></html>', encoding="utf-8")
 
 
@@ -367,7 +370,7 @@ def run_sandbox(config, emit):
               "debug_port": config["debug_port"] if "debug" in enabled else None,
               "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "working_tree": "dirty" if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip() else "clean",
-              "scope": "Physical backend tests; VS Code UI commands not automated",
+              "scope": "Physical backend tests and isolated VS Code host-command evidence; visual/physical UI not qualified",
               "groups": {key: "NOT RUN" if key in enabled else "NOT SELECTED" for key, _ in GROUPS},
               "tests": [], "ide_commands": command_catalogue(), "status": "FAIL",
               "host_status": "NOT RUN", "host_features": host_feature_catalogue(), "flash_status": "NOT RUN",
@@ -450,6 +453,16 @@ def run_sandbox(config, emit):
                     if not exact_ids(host["features"], [f["id"] for f in host_feature_catalogue()], "id"):
                         raise ValueError("Host feature evidence incomplete")
                     report["host_features"] = host["features"]
+                    evidence = host.get("ide_commands", [])
+                    if not exact_ids(evidence, [c["command"] for c in report["ide_commands"]], "command"):
+                        raise ValueError("Host command evidence incomplete")
+                    by_command = {c["command"]: c for c in evidence}
+                    for command in report["ide_commands"]:
+                        row = by_command[command["command"]]
+                        for field in ("registration_status", "host_command_status"):
+                            if row.get(field) not in ("PASS", "FAIL", "NOT RUN"):
+                                raise ValueError("Invalid host command evidence")
+                            command[field] = row[field]
                     report["host_report"] = "host/index.html"
                     if host.get("status") != "AUTOMATED CHECKS PASS":
                         report["host_status"] = "FAIL"

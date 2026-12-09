@@ -80,6 +80,23 @@ def js_suite_results(files, records):
             for name, rows in grouped.items()}
 
 
+
+def command_evidence(commands, records):
+    """Per-command evidence from exact extension-host test titles, never backend PASS."""
+    def result(title):
+        matches = [r for r in records if r.get("file") == "extension.test.js"
+                   and r.get("title") == "IDE command qualification " + title]
+        if len(matches) != 1:
+            return "FAIL" if matches else "NOT RUN"
+        return {"pass": "PASS", "fail": "FAIL", "pending": "NOT RUN"}.get(
+            matches[0].get("status"), "FAIL")
+
+    return [{"command": c["command"],
+             "registration_status": result("registered " + c["command"]),
+             "host_command_status": result("executed " + c["command"])}
+            for c in commands]
+
+
 def write_report(data, report_dir=None):
     report_dir = REPORT if report_dir is None else report_dir
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -104,6 +121,10 @@ details{padding:8px;border-bottom:1px solid #ddd}small{color:#4b5563}
     page += "<p>Working tree: "+e(data["working_tree"])+" | Comparison: "+e(data["base"])+"</p>"
     page += "<details><summary>Changed files</summary><pre>"+e("\n".join(data["changes"]) if data["changes"] is not None else "Unavailable; all features impacted")+"</pre></details>"
     page += "<table><thead><tr><th>ID</th><th>Feature</th><th>Evidence status</th><th>Affected</th><th>Test suites</th></tr></thead><tbody>"+rows+"</tbody></table><h2>Test evidence</h2>"+logs+"</html>"
+    command_table = "".join("<tr><td>"+e(c["command"])+"</td><td>"+e(c["registration_status"])+
+                            "</td><td>"+e(c["host_command_status"])+"</td></tr>"
+                            for c in data.get("ide_commands", []))
+    page = page.removesuffix("</html>") + "<h2>IDE command evidence</h2><p>Host command execution is not physical or visual GUI qualification.</p><table><tr><th>Command</th><th>Registration</th><th>Host execution</th></tr>" + command_table + "</table></html>"
     (report_dir / "index.html").write_text(page, encoding="utf-8")
 
 
@@ -137,6 +158,7 @@ def main():
     for filename in sorted(selected):
         results[filename] = python_job(filename)
     js_results = {}
+    command_rows = []
     if not args.quick:
         # npm test invokes lint and the real VS Code extension host.
         # npm is a .cmd on Windows; use the Node CLI path supplied by npm,
@@ -155,7 +177,16 @@ def main():
         results["VS Code suite"] = run_job("VS Code suite", argv, timeout=600, env=env)
         if result_file.exists():
             try:
-                js_results = js_suite_results(js_files, json.loads(result_file.read_text(encoding="utf-8")))
+                records = json.loads(result_file.read_text(encoding="utf-8"))
+                js_results = js_suite_results(js_files, records)
+                commands = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["contributes"]["commands"]
+                command_rows = command_evidence(commands, records)
+                required = {"micropython-ide.refreshMcuSidebar", "micropython-ide.openMcuConfig",
+                            "micropython-ide.configureNativeDebug"}
+                if (any(c["registration_status"] != "PASS" for c in command_rows) or
+                        any(c["host_command_status"] != "PASS" for c in command_rows if c["command"] in required) or
+                        not required.issubset({c["command"] for c in command_rows})):
+                    results["VS Code suite"]["status"] = "FAIL"
             except (ValueError, OSError, TypeError, KeyError):
                 results["VS Code suite"]["status"] = "ERROR"
         if not js_results or any(r["status"] != "PASS" for r in js_results.values()):
@@ -172,7 +203,8 @@ def main():
     data = {"mode": "quick" if args.quick else "full", "commit": commit,
             "working_tree": "dirty" if dirty else "clean", "base": args.base,
             "changes": changes, "status": "FAIL" if failed else "AUTOMATED CHECKS PASS",
-            "features": rows, "jobs": list(results.values()), "js_results": js_results}
+            "features": rows, "jobs": list(results.values()), "js_results": js_results,
+            "ide_commands": command_rows}
     write_report(data, report_dir)
     print("Report:", report_dir / "index.html")
     return int(failed)
