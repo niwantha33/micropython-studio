@@ -116,5 +116,115 @@ class UploadCompletionTests(unittest.TestCase):
         self.assertEqual(seen, ['/a.py', '/b.py'])
 
 
+
+class FakeWebSocket:
+    def __init__(self, frames):
+        self.frames = list(frames)
+        self.sent = []
+        self.closed = False
+
+    def settimeout(self, timeout):
+        pass
+
+    def recv(self):
+        return self.frames.pop(0) if self.frames else b''
+
+    def send_binary(self, data):
+        self.sent.append(data)
+
+    def close(self):
+        self.closed = True
+
+
+class WebReplDownloadTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.backend = load_backend()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.target = self.root / 'download.bin'
+
+    def connection(self, frames):
+        connection = self.backend.WebReplConnection('example.invalid', 'secret')
+        connection.ws = FakeWebSocket(frames)
+        return connection
+
+    def test_binary_download_preserves_fragmented_and_coalesced_frames(self):
+        import struct
+        payload = bytes(range(256)) * 2
+        connection = self.connection([
+            b'W', b'B\0\0', b'\x00', b'\x01' + payload[:100],
+            payload[100:256], b'\x00\x01' + payload[256:],
+            b'\0\0WB\0\0',
+        ])
+        self.assertEqual(connection.get_file('/nested/test.bin', self.target), 0)
+        self.assertEqual(self.target.read_bytes(), payload)
+        magic, operation, reserved, timestamp, size, length, name = struct.unpack(
+            '<2sBBQLH64s', connection.ws.sent[0])
+        self.assertEqual((magic, operation, reserved, timestamp, size),
+                         (b'WA', 2, 0, 0, 0))
+        self.assertEqual(name[:length], b'nested/test.bin')
+        self.assertEqual(connection.ws.sent[1:], [b'\0'] * 3)
+        self.assertEqual(list(self.root.iterdir()), [self.target])
+
+    def test_empty_file_and_repeat_transfer(self):
+        frames = [b'WB\0\0', b'\0\0', b'WB\0\0'] * 2
+        connection = self.connection(frames)
+        self.target.write_bytes(b'old')
+        self.assertEqual(connection.get_file('/empty', self.target), 0)
+        self.assertEqual(self.target.read_bytes(), b'')
+        self.assertEqual(connection.get_file('/empty', self.target), 0)
+        self.assertFalse(connection.ws.closed)
+
+    def test_failed_transfer_never_replaces_existing_file(self):
+        cases = [
+            [b'WB\x01\0'],
+            [b'XX\0\0'],
+            [b'WB\0\0', b'\x04\0', b'ab'],
+            [b'WB\0\0', b'\x01\0x', b'\0\0', b'WB\x02\0'],
+            [b'WB\0\0', b'\0\0'],
+            [b'WB\0\0', b'\0\0WB\0\0extra'],
+            ['unexpected text'],
+        ]
+        self.target.write_bytes(b'original')
+        for frames in cases:
+            with self.subTest(frames=frames):
+                connection = self.connection(frames)
+                socket = connection.ws
+                self.assertEqual(connection.get_file('/test.bin', self.target), 1)
+                self.assertEqual(self.target.read_bytes(), b'original')
+                self.assertTrue(socket.closed)
+                self.assertIsNone(connection.ws)
+                self.assertEqual(list(self.root.iterdir()), [self.target])
+
+    def test_failure_does_not_create_destination(self):
+        connection = self.connection([b'WB\0\0', b'\x02\0a'])
+        self.assertEqual(connection.get_file('/test.bin', self.target), 1)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_invalid_filename_rejected_without_network_io(self):
+        for name in ('/', '/'+ 'a'*65, '/'+ 'é'*33, '/bad\0name'):
+            with self.subTest(name=name):
+                connection = self.connection([])
+                self.assertEqual(connection.get_file(name, self.target), 1)
+                self.assertEqual(connection.ws.sent, [])
+                self.assertFalse(self.target.exists())
+
+    def test_download_command_returns_failure_for_incomplete_transfer(self):
+        from unittest.mock import patch
+        connection = self.connection([])
+        connection.connect = lambda: None
+        with patch.object(self.backend, '_get_device_files', return_value=['/test.bin']), \
+                patch.object(self.backend, 'WebReplConnection', return_value=connection):
+            with self.assertRaises(SystemExit) as result:
+                self.backend.cmd_download('python', 'ws:192.0.2.1,secret', str(self.root))
+        self.assertEqual(result.exception.code, 1)
+        self.assertFalse(self.target.exists())
+
+
 if __name__ == '__main__':
     unittest.main()
