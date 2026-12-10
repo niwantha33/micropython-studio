@@ -582,6 +582,7 @@ async function sendCleanCommand(terminal, command) {
 
 function activate(context) {
     let fileSyncController = null;
+    let fileRecovery = null;
     outputChannel = require('./studioOutput').getStudioOutputChannel();
     initializeSecretStorage(context);
     console.log('MicroPython Studio extension activated');
@@ -794,6 +795,7 @@ function activate(context) {
                     gDeviceFirmware = comValues[2];
                     gDeviceConfigPath = comValues[3] || null;
                     fileSyncController?.selectionChanged();
+                    fileRecovery?.selectionChanged();
                     await updateDebugAdapterStatusBar();
                     void offerDebugAdapterSetupOnDetection();
 
@@ -1422,6 +1424,7 @@ function activate(context) {
             try {
                 gRemoteDevicePort = await saveSelectedDevicePort(newPort);
                 fileSyncController?.selectionChanged();
+                fileRecovery?.selectionChanged();
             } catch (error) {
                 vscode.window.showErrorMessage('Cannot save selected run port: ' + error.message);
                 return;
@@ -1688,6 +1691,7 @@ function activate(context) {
                 // Simulator ports are temporary. Never replace saved USB COM.
                 gRemoteDevicePort = newPort;
                 fileSyncController?.selectionChanged();
+                fileRecovery?.selectionChanged();
                 updateDeviceStatusBar();
                 if (deviceFileExplorer) {
                     const isCp = gDeviceFirmware === 'CircuitPython' || (gDeviceCodeDir && /^[A-Za-z]:[/\\]?$/.test(gDeviceCodeDir.replace(/[/\\]+$/, '') + '\\'));
@@ -1721,6 +1725,7 @@ function activate(context) {
                 try {
                     gRemoteDevicePort = await saveSelectedDevicePort(port);
                     fileSyncController?.selectionChanged();
+                    fileRecovery?.selectionChanged();
                 } catch (error) {
                     vscode.window.showErrorMessage('Device port was not saved: ' + error.message);
                     return;
@@ -1913,6 +1918,7 @@ function activate(context) {
             await openDeviceDashboard(context, outputChannel, gRemoteDevicePort, async (newPort) => {
                 gRemoteDevicePort = await saveSelectedDevicePort(newPort);
                 fileSyncController?.selectionChanged();
+                fileRecovery?.selectionChanged();
 
                 updateDeviceStatusBar();
                 if (deviceFileExplorer) {
@@ -2022,20 +2028,7 @@ function activate(context) {
     // ── Device File Explorer ─────────────────────────────────────────────
 
     deviceFileExplorer = new DeviceFileExplorerProvider();
-    deviceFileTreeView = vscode.window.createTreeView('micropython-ide-device-files', {
-        treeDataProvider: deviceFileExplorer,
-        showCollapseAll: true,
-        dragAndDropController: deviceFileExplorer
-    });
-    deviceFileExplorer.setTreeView(deviceFileTreeView);
-    context.subscriptions.push(deviceFileTreeView);
-    require('./liveDeviceEditor').registerLiveDeviceEditor(context, {
-        connection: connectionManager,
-        queue: wsQueue,
-        getSelection: () => ({ port: gRemoteDevicePort, configPath: gDeviceConfigPath, firmware: gDeviceFirmware }),
-        refresh: () => deviceFileExplorer.refresh()
-    });
-    fileSyncController = require('./fileSync').registerFileSync(context, {
+    fileRecovery = require('./fileRecovery').registerFileRecovery(context, {
         connection: connectionManager,
         queue: wsQueue,
         getSelection: () => ({
@@ -2044,6 +2037,49 @@ function activate(context) {
             deviceRoot: isXBeeDevice() ? '/flash' : '/'
         }),
         refresh: () => deviceFileExplorer.refresh(),
+        output: outputChannel
+    });
+    const fileTransfers = require('./fileTransfers').registerFileTransfers(context, {
+        recovery: fileRecovery, legacy: deviceFileExplorer,
+        refresh: () => deviceFileExplorer.refresh()
+    });
+    deviceFileTreeView = vscode.window.createTreeView('micropython-ide-device-files', {
+        treeDataProvider: deviceFileExplorer,
+        showCollapseAll: true,
+        dragAndDropController: fileTransfers
+    });
+    deviceFileExplorer.setTreeView(deviceFileTreeView);
+    context.subscriptions.push(deviceFileTreeView);
+    require('./liveDeviceEditor').registerLiveDeviceEditor(context, {
+        writer: fileRecovery.writer,
+        connection: connectionManager,
+        queue: wsQueue,
+        getSelection: () => ({ port: gRemoteDevicePort, configPath: gDeviceConfigPath, firmware: gDeviceFirmware }),
+        refresh: () => deviceFileExplorer.refresh()
+    });
+    fileSyncController = require('./fileSync').registerFileSync(context, {
+        writer: fileRecovery.writer,
+        connection: connectionManager,
+        queue: wsQueue,
+        getSelection: () => ({
+            port: gRemoteDevicePort, configPath: gDeviceConfigPath,
+            codeDir: gDeviceCodeDir, firmware: gDeviceFirmware,
+            deviceRoot: isXBeeDevice() ? '/flash' : '/'
+        }),
+        refresh: () => deviceFileExplorer.refresh(),
+        output: outputChannel
+    });
+    require('./fileCompare').registerFileCompare(context, {
+        connection: connectionManager,
+        queue: wsQueue,
+        getSelection: () => ({
+            port: gRemoteDevicePort, configPath: gDeviceConfigPath,
+            codeDir: gDeviceCodeDir, firmware: gDeviceFirmware,
+            deviceRoot: isXBeeDevice() ? '/flash' : '/'
+        })
+    });
+    require('./liveSyntax').registerLiveSyntax(context, {
+        getPython: () => getVenvPythonPath(getVenvPythonPathFolder()),
         output: outputChannel
     });
     require('./featureMenu').registerFeatureMenu(context);
@@ -2178,8 +2214,8 @@ function createStatusBar(context) {
     const version = context.extension.packageJSON.version;
     const versionItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 106);
     versionItem.text = `$(circuit-board) MPS v${version}`;
-    versionItem.tooltip = `MicroPython Studio v${version} — Click to create new project`;
-    versionItem.command = 'micropython-ide.createNewProject';
+    versionItem.tooltip = `MicroPython Studio v${version} — Search all Studio features`;
+    versionItem.command = 'micropython-ide.searchStudioFeatures';
     versionItem.show();
     context.subscriptions.push(versionItem);
 
@@ -2288,6 +2324,25 @@ function createStatusBar(context) {
     simulatorButton.command = 'micropython-ide.startSimulator';
     simulatorButton.show();
     context.subscriptions.push(simulatorButton);
+
+    // Keep core development controls visible; secondary actions are in
+    // Quick Actions and the searchable feature catalog. Full mode preserves
+    // the original status bar layout without recreating items.
+    const secondaryToolbar = [flashButton, sourceCheckButton, debugAdapterStatusBarItem,
+        memoryButton, dashboardButton, webReplButton, simulatorButton];
+    const applyToolbarMode = () => {
+        const mode = vscode.workspace.getConfiguration('micropython-ide').get('quickToolbarMode', 'compact');
+        const full = require('./featureMenuModel').isFullToolbar(mode);
+        for (const item of secondaryToolbar) {
+            if (full) item.show();
+            else item.hide();
+        }
+    };
+    applyToolbarMode();
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+        if (event.affectsConfiguration('micropython-ide.quickToolbarMode')) applyToolbarMode();
+    }));
+
 
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.enterAiAssistance', () => {

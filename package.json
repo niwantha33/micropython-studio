@@ -117,6 +117,22 @@
           "default": "",
           "scope": "machine",
           "description": "Absolute path to the host CPython executable used to create the Studio virtual environment. Leave empty for automatic detection. Existing virtual environments are reused."
+        },
+        "micropython-ide.liveSyntaxChecking": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Check open MicroPython project Python buffers with the Studio host CPython compiler, without executing user code. Not a MicroPython firmware or API compatibility check."
+        },
+        "micropython-ide.quickToolbarMode": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "full"
+          ],
+          "default": "compact",
+          "scope": "window",
+          "description": "Compact keeps the Studio launcher and core Run/Debug controls in the status bar. Full restores the additional legacy status-bar shortcuts; all features remain available in the Studio sidebar."
         }
       }
     },
@@ -147,6 +163,12 @@
       ],
       "micropython-ide-launch": [
         {
+          "id": "micropython-ide-quick-actions",
+          "name": "Quick Actions",
+          "icon": "$(rocket)",
+          "visibility": "visible"
+        },
+        {
           "id": "micropython-ide-launch-view",
           "name": "MicroPython Studio",
           "icon": "$(circuit-board)"
@@ -168,13 +190,19 @@
           "id": "micropython-ide-device-files",
           "name": "Device Files (MicroPython)",
           "icon": "$(circuit-board)"
+        },
+        {
+          "id": "micropython-ide-local-transfers",
+          "name": "Local Transfers (MCU)",
+          "icon": "$(desktop-download)",
+          "visibility": "visible"
         }
       ]
     },
     "viewsWelcome": [
       {
         "view": "micropython-ide-launch-view",
-        "contents": "Welcome to MicroPython Studio! 🚀\n\nGet started by setting up your environment and creating a project.\n\n[$(gear) Setup Environment](command:micropython-ide.setupEnvironment)\n[$(file-add) Create New Project](command:micropython-ide.createNewProject)\n[$(folder-opened) Open Existing Project](command:micropython-ide.openExistingProjectFolder)\n\n──────────────────────────\n\n[$(dashboard) Open Device Dashboard](command:micropython-ide.openDeviceDashboard)\n[$(refresh) Refresh Device Files](command:micropython-ide.refreshMcuFolder)\n[$(plug) Update Device Port](command:micropython-ide.updateDevicePort)\n[$(package) Install Package](command:micropython-ide.installPackage)\n[$(cloud-upload) Upload File to Device](command:micropython-ide.uploadFileToDevice)\n[$(cloud-upload) Upload Project to Device](command:micropython-ide.uploadProjectToDevice)\n\n──────────────────────────\n\n[$(flame) Flash Firmware to Device](command:micropython-ide.flashFirmware)\n[$(cloud-download) Download Firmware](command:micropython-ide.downloadFirmware)\n\n──────────────────────────\n\n[$(hubot) Enter Private AI Assistance](command:micropython-ide.enterAiAssistance)\n\n──────────────────────────\n\n[$(debug-alt) Start Debug](command:micropython-ide.startDebug)\n[$(plug) Configure Debug Adapter](command:micropython-ide.configureDebugAdapter)\n[$(cloud-download) Download Debug Firmware](command:micropython-ide.flashDebugFirmware)",
+        "contents": "Welcome to MicroPython Studio!\n\nUse Quick Actions for daily work, or search every Studio feature by name.\n\n[$(search) Search Studio Features](command:micropython-ide.searchStudioFeatures)\n[$(gear) Studio Settings](command:micropython-ide.openStudioSettings)\n[$(book) Documentation](command:micropython-ide.openStudioHelp)\n\nGet started by setting up your environment and creating a project.\n\n[$(gear) Setup Environment](command:micropython-ide.setupEnvironment)\n[$(file-add) Create New Project](command:micropython-ide.createNewProject)\n[$(folder-opened) Open Existing Project](command:micropython-ide.openExistingProjectFolder)\n\n──────────────────────────\n\n[$(dashboard) Open Device Dashboard](command:micropython-ide.openDeviceDashboard)\n[$(refresh) Refresh Device Files](command:micropython-ide.refreshMcuFolder)\n[$(plug) Update Device Port](command:micropython-ide.updateDevicePort)\n[$(package) Install Package](command:micropython-ide.installPackage)\n[$(cloud-upload) Upload File to Device](command:micropython-ide.uploadFileToDevice)\n[$(cloud-upload) Upload Project to Device](command:micropython-ide.uploadProjectToDevice)\n\n──────────────────────────\n\n[$(flame) Flash Firmware to Device](command:micropython-ide.flashFirmware)\n[$(cloud-download) Download Firmware](command:micropython-ide.downloadFirmware)\n\n──────────────────────────\n\n[$(hubot) Enter Private AI Assistance](command:micropython-ide.enterAiAssistance)\n\n──────────────────────────\n\n[$(debug-alt) Start Debug](command:micropython-ide.startDebug)\n[$(plug) Configure Debug Adapter](command:micropython-ide.configureDebugAdapter)\n[$(cloud-download) Download Debug Firmware](command:micropython-ide.flashDebugFirmware)",
         "when": "true"
       }
     ],
@@ -204,17 +232,20 @@
       {
         "command": "micropython-ide.createNewProject",
         "title": "MicroPython: Create New Project",
-        "category": "MicroPython Studio"
+        "category": "MicroPython Studio",
+        "icon": "$(new-file)"
       },
       {
         "command": "micropython-ide.openExistingProjectFolder",
         "title": "MicroPython: Open Existing Project",
-        "category": "MicroPython Studio"
+        "category": "MicroPython Studio",
+        "icon": "$(folder-opened)"
       },
       {
         "command": "micropython-ide.refreshMcuFolder",
         "title": "MicroPython: Refresh Device Files",
-        "category": "MicroPython Studio"
+        "category": "MicroPython Studio",
+        "icon": "$(plug)"
       },
       {
         "command": "micropython-ide.enterAiAssistance",
@@ -224,17 +255,20 @@
       {
         "command": "micropython-ide.openShell",
         "title": "MicroPython: Open Device Shell",
-        "category": "MicroPython Studio"
+        "category": "MicroPython Studio",
+        "icon": "$(terminal)"
       },
       {
         "command": "micropython-ide.mountMainFolder",
         "title": "MicroPython: Mount & Run on Device",
-        "category": "MicroPython Studio"
+        "category": "MicroPython Studio",
+        "icon": "$(play)"
       },
       {
         "command": "micropython-ide.stopRun",
         "title": "MicroPython: Stop Running Script",
-        "category": "MicroPython Studio"
+        "category": "MicroPython Studio",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "micropython-ide.runThisScriptOnMcuConsole",
@@ -467,6 +501,66 @@
         "title": "MicroPython: Show File Sync Status",
         "category": "MicroPython Studio",
         "icon": "$(list-tree)"
+      },
+      {
+        "command": "micropython-ide.compareFileWithMcu",
+        "title": "MicroPython: Compare Local File with MCU",
+        "category": "MicroPython Studio",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "micropython-ide.checkPythonSyntax",
+        "title": "MicroPython: Check Python Syntax Now",
+        "category": "MicroPython Studio",
+        "icon": "$(check)"
+      },
+      {
+        "command": "micropython-ide.togglePythonSyntax",
+        "title": "MicroPython: Toggle Live Python Syntax Checking",
+        "category": "MicroPython Studio",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "micropython-ide.manageDeviceBackups",
+        "title": "MicroPython: Manage MCU File Backups",
+        "category": "MicroPython Studio",
+        "icon": "$(history)"
+      },
+      {
+        "command": "micropython-ide.uploadFileCopies",
+        "title": "MicroPython: Safe Upload File Copies",
+        "category": "MicroPython Studio",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "micropython-ide.downloadDeviceFileCopy",
+        "title": "MicroPython: Download MCU File Copy",
+        "category": "MicroPython Studio",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "micropython-ide.searchStudioFeatures",
+        "title": "MicroPython: Search Studio Features",
+        "category": "MicroPython Studio",
+        "icon": "$(search)"
+      },
+      {
+        "command": "micropython-ide.openStudioSettings",
+        "title": "MicroPython: Open Studio Settings",
+        "category": "MicroPython Studio",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "micropython-ide.openStudioHelp",
+        "title": "MicroPython: Open Studio Documentation",
+        "category": "MicroPython Studio",
+        "icon": "$(book)"
+      },
+      {
+        "command": "micropython-ide.quickRun",
+        "title": "MicroPython: Quick Run Current Script",
+        "category": "MicroPython Studio",
+        "icon": "$(play)"
       }
     ],
     "menus": {
@@ -603,6 +697,11 @@
           "command": "micropython-ide.disableFileAutoSync",
           "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml) && !explorerResourceIsFolder",
           "group": "micropythonSync"
+        },
+        {
+          "command": "micropython-ide.compareFileWithMcu",
+          "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml) && !explorerResourceIsFolder",
+          "group": "micropythonSync"
         }
       ],
       "view/title": [
@@ -655,6 +754,51 @@
           "command": "micropython-ide.editDeviceFile",
           "when": "view == micropython-ide-device-files",
           "group": "navigation"
+        },
+        {
+          "command": "micropython-ide.manageDeviceBackups",
+          "when": "view == micropython-ide-device-files",
+          "group": "navigation@95"
+        },
+        {
+          "command": "micropython-ide.uploadFileCopies",
+          "when": "view == micropython-ide-device-files",
+          "group": "navigation@96"
+        },
+        {
+          "command": "micropython-ide.downloadDeviceFileCopy",
+          "when": "view == micropython-ide-local-transfers",
+          "group": "navigation"
+        },
+        {
+          "command": "micropython-ide.openFileManager",
+          "when": "view == micropython-ide-quick-actions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "micropython-ide.quickRun",
+          "when": "view == micropython-ide-quick-actions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "micropython-ide.startDebug",
+          "when": "view == micropython-ide-quick-actions",
+          "group": "navigation@3"
+        },
+        {
+          "command": "micropython-ide.stopRun",
+          "when": "view == micropython-ide-quick-actions",
+          "group": "navigation@4"
+        },
+        {
+          "command": "micropython-ide.searchStudioFeatures",
+          "when": "view == micropython-ide-quick-actions",
+          "group": "navigation@5"
+        },
+        {
+          "command": "micropython-ide.searchStudioFeatures",
+          "when": "view == micropython-ide-feature-menu",
+          "group": "navigation@1"
         }
       ],
       "view/item/context": [
@@ -702,6 +846,16 @@
           "command": "micropython-ide.readDeviceFile",
           "when": "view == micropython-ide-device-files && viewItem == deviceFile",
           "group": "micropython@1"
+        },
+        {
+          "command": "micropython-ide.downloadDeviceFileCopy",
+          "when": "view == micropython-ide-device-files && viewItem == deviceFile",
+          "group": "micropython@4"
+        },
+        {
+          "command": "micropython-ide.uploadFileCopies",
+          "when": "view == micropython-ide-device-files && viewItem == deviceFolder",
+          "group": "micropython@4"
         }
       ],
       "editor/title": [
@@ -709,6 +863,16 @@
           "command": "micropython-ide.saveLocalToDevice",
           "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml)",
           "group": "navigation@90"
+        },
+        {
+          "command": "micropython-ide.compareFileWithMcu",
+          "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml)",
+          "group": "navigation@91"
+        },
+        {
+          "command": "micropython-ide.checkPythonSyntax",
+          "when": "resourceLangId == python && (resourceScheme == file || resourceScheme == mps-device)",
+          "group": "navigation@92"
         }
       ]
     },

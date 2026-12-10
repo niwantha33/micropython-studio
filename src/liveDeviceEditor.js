@@ -3,11 +3,11 @@
 const vscode = require('vscode');
 const { randomBytes } = require('crypto');
 const { samePort } = require('./devicePortSelection');
-const { validatePath, validateText, readRemote, saveRemote } = require('./liveDeviceProtocol');
+const { validatePath, validateText, readRemote } = require('./liveDeviceProtocol');
 
 const SCHEME = 'mps-device';
 
-function registerLiveDeviceEditor(context, { connection, queue, getSelection, refresh }) {
+function registerLiveDeviceEditor(context, { connection, queue, getSelection, refresh, writer }) {
     const entries = new Map();
     const events = new vscode.EventEmitter();
     let generation = 0;
@@ -66,7 +66,7 @@ function registerLiveDeviceEditor(context, { connection, queue, getSelection, re
                 await queue.run(async () => {
                     assertSession(e);
                     try {
-                        await saveRemote(connection, e.path, e.identity, e.bytes, next);
+                        await writer.write(e.path, e.identity, e.bytes, next);
                     } catch (error) {
                         // A lost acknowledgement may mean the write reached the board.
                         // Never retry automatically on an ambiguous outcome.

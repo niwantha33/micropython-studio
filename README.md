@@ -281,3 +281,7 @@ Questions, bugs, and ideas are welcome.
 MicroPython Studio is licensed under the [MIT License](LICENSE.md).
 
 XBee MicroPython type hints and libraries are sourced from [Digi International's xbee-micropython](https://github.com/digidotcom/xbee-micropython), also under the MIT License.
+
+## Studio feature hub and quick actions
+
+Open the **MicroPython Studio** activity-bar icon for Quick Actions and the grouped Feature Menu. Click the MPS version indicator or choose **MicroPython: Search Studio Features** to find commands by name. Set `micropython-ide.quickToolbarMode` to `full` to restore the extended status-bar shortcuts. Native VS Code view-title actions may appear in the overflow menu when space is limited.
