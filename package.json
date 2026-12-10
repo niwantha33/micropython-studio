@@ -152,6 +152,11 @@
           "icon": "$(circuit-board)"
         },
         {
+          "id": "micropython-ide-feature-menu",
+          "name": "Feature Menu",
+          "icon": "$(list-tree)"
+        },
+        {
           "id": "micropython-ide-ai-chat",
           "type": "webview",
           "name": "Private AI Assistance",
@@ -410,6 +415,18 @@
         "command": "micropython-ide.verifyDeviceMain",
         "title": "MicroPython: Check Device main.py Against Editor",
         "category": "MicroPython Studio"
+      },
+      {
+        "command": "micropython-ide.openFileManager",
+        "title": "MicroPython: Open File Manager",
+        "category": "MicroPython Studio",
+        "icon": "$(files)"
+      },
+      {
+        "command": "micropython-ide.editDeviceFile",
+        "title": "MicroPython: Edit Device File (USB)",
+        "category": "MicroPython Studio",
+        "icon": "$(edit)"
       }
     ],
     "menus": {
@@ -573,6 +590,16 @@
           "command": "micropython-ide.hardResetDevice",
           "when": "view == micropython-ide-device-files",
           "group": "navigation"
+        },
+        {
+          "command": "micropython-ide.newDeviceFolder",
+          "when": "view == micropython-ide-device-files",
+          "group": "navigation"
+        },
+        {
+          "command": "micropython-ide.editDeviceFile",
+          "when": "view == micropython-ide-device-files",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
@@ -610,10 +637,24 @@
           "command": "micropython-ide.newDeviceFolder",
           "when": "view == micropython-ide-device-files && viewItem == deviceFolder",
           "group": "micropython@3"
+        },
+        {
+          "command": "micropython-ide.editDeviceFile",
+          "when": "view == micropython-ide-device-files && viewItem == deviceFile",
+          "group": "micropython@0"
+        },
+        {
+          "command": "micropython-ide.readDeviceFile",
+          "when": "view == micropython-ide-device-files && viewItem == deviceFile",
+          "group": "micropython@1"
         }
       ]
     },
-    "breakpoints": [{ "language": "python" }],
+    "breakpoints": [
+      {
+        "language": "python"
+      }
+    ],
     "debuggers": [
       {
         "type": "micropython-studio",

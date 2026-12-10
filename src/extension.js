@@ -2007,6 +2007,18 @@ function activate(context) {
     });
     deviceFileExplorer.setTreeView(deviceFileTreeView);
     context.subscriptions.push(deviceFileTreeView);
+    require('./liveDeviceEditor').registerLiveDeviceEditor(context, {
+        connection: connectionManager,
+        queue: wsQueue,
+        getSelection: () => ({ port: gRemoteDevicePort, configPath: gDeviceConfigPath, firmware: gDeviceFirmware }),
+        refresh: () => deviceFileExplorer.refresh()
+    });
+    require('./featureMenu').registerFeatureMenu(context);
+    context.subscriptions.push(vscode.commands.registerCommand('micropython-ide.openFileManager', async () => {
+        await vscode.commands.executeCommand('workbench.view.explorer');
+        await vscode.commands.executeCommand('micropython-ide-device-files.focus');
+    }));
+
 
     // Refresh device files tree
     context.subscriptions.push(
@@ -2022,7 +2034,9 @@ function activate(context) {
     // Read a file from the device (triggered by clicking a file in tree)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.readDeviceFile', async (deviceFilePath) => {
-            await readDeviceFile(gRemoteDevicePort, deviceFilePath);
+            const target = typeof deviceFilePath === 'string' ? deviceFilePath : deviceFilePath?.devicePath;
+            if (target) await readDeviceFile(gRemoteDevicePort, target);
+            else vscode.window.showWarningMessage('Select a file in Device Files.');
         })
     );
 
