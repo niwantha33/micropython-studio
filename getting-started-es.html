@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Primeros pasos con MicroPython en VS Code | MicroPython Studio</title>
+<meta name="description" content="Instala MicroPython Studio, conecta una placa Pico o ESP32 por USB y ejecuta tu primer programa.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://niwantha33.github.io/micropython-studio/getting-started-es.html">
+<link rel="alternate" hreflang="en" href="https://niwantha33.github.io/micropython-studio/getting-started.html">
+<link rel="alternate" hreflang="es" href="https://niwantha33.github.io/micropython-studio/getting-started-es.html">
+<link rel="alternate" hreflang="de" href="https://niwantha33.github.io/micropython-studio/getting-started-de.html">
+<link rel="alternate" hreflang="fr" href="https://niwantha33.github.io/micropython-studio/getting-started-fr.html">
+<link rel="alternate" hreflang="pt-BR" href="https://niwantha33.github.io/micropython-studio/getting-started-pt-br.html">
+<link rel="alternate" hreflang="zh-CN" href="https://niwantha33.github.io/micropython-studio/getting-started-zh-cn.html">
+<link rel="alternate" hreflang="ja" href="https://niwantha33.github.io/micropython-studio/getting-started-ja.html">
+<link rel="alternate" hreflang="x-default" href="https://niwantha33.github.io/micropython-studio/getting-started.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Primeros pasos con MicroPython en VS Code | MicroPython Studio">
+<meta property="og:description" content="Instala MicroPython Studio, conecta una placa Pico o ESP32 por USB y ejecuta tu primer programa.">
+<meta property="og:url" content="https://niwantha33.github.io/micropython-studio/getting-started-es.html">
+<meta property="og:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Primeros pasos con MicroPython en VS Code | MicroPython Studio">
+<meta name="twitter:description" content="Instala MicroPython Studio, conecta una placa Pico o ESP32 por USB y ejecuta tu primer programa.">
+<meta name="twitter:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<link rel="stylesheet" href="./site-docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Saltar al contenido</a>
+<header class="header"><div class="container nav"><a class="brand" href="./">MicroPython Studio</a><nav class="navlinks" aria-label="Idiomas"><a href="./getting-started.html" lang="en" hreflang="en">English</a> · <a href="./getting-started-es.html" lang="es" hreflang="es">Español</a> · <a href="./getting-started-de.html" lang="de" hreflang="de">Deutsch</a> · <a href="./getting-started-fr.html" lang="fr" hreflang="fr">Français</a> · <a href="./getting-started-pt-br.html" lang="pt-BR" hreflang="pt-BR">Português (Brasil)</a> · <a href="./getting-started-zh-cn.html" lang="zh-CN" hreflang="zh-CN">简体中文</a> · <a href="./getting-started-ja.html" lang="ja" hreflang="ja">日本語</a></nav></div></header>
+<main id="main">
+<section class="hero"><div class="container"><div class="eyebrow">Español</div><h1>Primeros pasos con MicroPython en VS Code</h1><p class="lead">Instala MicroPython Studio, conecta una placa Pico o ESP32 por USB y ejecuta tu primer programa.</p><div class="cta-row"><a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=niwantha33.micropython-studio">Instalar extensión</a></div><p class="note">Esta es una guía de inicio traducida, no una traducción completa de la extensión ni una nueva validación de hardware. Los nombres de comandos se mantienen en inglés.</p></div></section>
+<section class="content"><div class="container"><h2>1. Instalación y conexión</h2><p>Instala VS Code, Python 3 en el ordenador y la extensión MicroPython Studio desde Marketplace. Conecta una placa compatible mediante un cable USB de datos. Usa el firmware MicroPython normal para el modelo exacto; si ya funciona, no es necesario actualizarlo. Haz una copia de seguridad antes de cambiar el firmware.</p></div></section>
+<section class="content"><div class="container"><h2>2. Crear un proyecto</h2><p>Abre la paleta de comandos (Ctrl+Mayús+P en Windows/Linux o Cmd+Mayús+P en macOS). Ejecuta los comandos siguientes en orden; espera a que termine la instalación de herramientas y selecciona el modelo de placa, una carpeta nueva y el puerto serie REPL correcto.</p><ol lang="en"><li><strong>MicroPython: Setup Development Environment</strong></li><li><strong>MicroPython: Create New Project</strong></li></ol></div></section>
+<section class="content"><div class="container"><h2>3. Ejecutar el primer programa</h2><p><strong lang="en">MicroPython: Open Device Shell</strong></p><p>Abre la consola del dispositivo y comprueba que aparece el indicador &gt;&gt;&gt;. Ejecuta el código de prueba en la consola. Después guarda el programa como hello.py en la carpeta de código del proyecto y ejecútalo con el archivo activo. Deben aparecer cinco mensajes numerados. Cierra otras aplicaciones que estén utilizando el puerto serie.</p><pre><code>import sys
+print(sys.implementation.name)
+print(sys.platform)</code></pre><pre><code>from time import sleep
+for i in range(1, 6):
+    print("Hello", i)
+    sleep(0.5)</code></pre><p><strong lang="en">MicroPython: Run Script on Device</strong></p></div></section>
+<section class="content"><div class="container"><h2>4. Archivos y depuración</h2><p>Puedes explorar y transferir archivos sin firmware especial. No sobrescribas boot.py ni main.py existentes durante las pruebas. La depuración con puntos de interrupción, variables y trazas requiere firmware compatible específico de la placa y puertos REPL y de depuración separados. Consulta la matriz de compatibilidad; no instales firmware experimental en producción.</p><p><strong lang="en">MicroPython: Refresh Device Files</strong></p><p><a href="./board-support.html">Placas y firmware (English)</a></p></div></section>
+<section class="content"><div class="container"><h2>Más información</h2><div class="link-grid"><a class="link-card" href="./getting-started.html"><strong>Guía completa en inglés (English)</strong></a><a class="link-card" href="./board-support.html"><strong>Placas y firmware (English)</strong></a><a class="link-card" href="./troubleshooting.html"><strong>Solución de problemas (English)</strong></a><a class="link-card" href="./micropython-live-debugger.html"><strong>Depuración en vivo (English)</strong></a></div></div></section>
+</main>
+<footer class="footer"><div class="container footgrid"><span>MicroPython Studio</span><a href="https://github.com/niwantha33/micropython-studio">GitHub</a></div></footer>
+</body>
+</html>

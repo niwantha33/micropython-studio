@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VS Code で MicroPython を始める | MicroPython Studio</title>
+<meta name="description" content="MicroPython Studio をインストールし、Pico または ESP32 を USB で接続して最初のプログラムを実行します。">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://niwantha33.github.io/micropython-studio/getting-started-ja.html">
+<link rel="alternate" hreflang="en" href="https://niwantha33.github.io/micropython-studio/getting-started.html">
+<link rel="alternate" hreflang="es" href="https://niwantha33.github.io/micropython-studio/getting-started-es.html">
+<link rel="alternate" hreflang="de" href="https://niwantha33.github.io/micropython-studio/getting-started-de.html">
+<link rel="alternate" hreflang="fr" href="https://niwantha33.github.io/micropython-studio/getting-started-fr.html">
+<link rel="alternate" hreflang="pt-BR" href="https://niwantha33.github.io/micropython-studio/getting-started-pt-br.html">
+<link rel="alternate" hreflang="zh-CN" href="https://niwantha33.github.io/micropython-studio/getting-started-zh-cn.html">
+<link rel="alternate" hreflang="ja" href="https://niwantha33.github.io/micropython-studio/getting-started-ja.html">
+<link rel="alternate" hreflang="x-default" href="https://niwantha33.github.io/micropython-studio/getting-started.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="VS Code で MicroPython を始める | MicroPython Studio">
+<meta property="og:description" content="MicroPython Studio をインストールし、Pico または ESP32 を USB で接続して最初のプログラムを実行します。">
+<meta property="og:url" content="https://niwantha33.github.io/micropython-studio/getting-started-ja.html">
+<meta property="og:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="VS Code で MicroPython を始める | MicroPython Studio">
+<meta name="twitter:description" content="MicroPython Studio をインストールし、Pico または ESP32 を USB で接続して最初のプログラムを実行します。">
+<meta name="twitter:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<link rel="stylesheet" href="./site-docs.css">
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="header"><div class="container nav"><a class="brand" href="./">MicroPython Studio</a><nav class="navlinks" aria-label="言語"><a href="./getting-started.html" lang="en" hreflang="en">English</a> · <a href="./getting-started-es.html" lang="es" hreflang="es">Español</a> · <a href="./getting-started-de.html" lang="de" hreflang="de">Deutsch</a> · <a href="./getting-started-fr.html" lang="fr" hreflang="fr">Français</a> · <a href="./getting-started-pt-br.html" lang="pt-BR" hreflang="pt-BR">Português (Brasil)</a> · <a href="./getting-started-zh-cn.html" lang="zh-CN" hreflang="zh-CN">简体中文</a> · <a href="./getting-started-ja.html" lang="ja" hreflang="ja">日本語</a></nav></div></header>
+<main id="main">
+<section class="hero"><div class="container"><div class="eyebrow">日本語</div><h1>VS Code で MicroPython を始める</h1><p class="lead">MicroPython Studio をインストールし、Pico または ESP32 を USB で接続して最初のプログラムを実行します。</p><div class="cta-row"><a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=niwantha33.micropython-studio">拡張機能をインストール</a></div><p class="note">本ページは入門ガイドの翻訳です。拡張機能全体の日本語化や新たな実機検証を意味するものではありません。コマンド名は英語のまま記載しています。</p></div></section>
+<section class="content"><div class="container"><h2>1. インストールと接続</h2><p>PC に VS Code、Python 3、Marketplace の MicroPython Studio 拡張機能をインストールします。データ通信対応の USB ケーブルで対応ボードを接続します。正確なボード型番に合った通常の MicroPython ファームウェアを使用してください。すでに動作していれば書き換えは不要です。ファームウェアを変更する前にファイルをバックアップします。</p></div></section>
+<section class="content"><div class="container"><h2>2. プロジェクトの作成</h2><p>コマンドパレット（Windows/Linux は Ctrl+Shift+P、macOS は Cmd+Shift+P）を開きます。以下のコマンドを順番に実行し、ツールのセットアップ完了後に正確なボード型番、新しいフォルダー、正しい REPL シリアルポートを選択します。</p><ol lang="en"><li><strong>MicroPython: Setup Development Environment</strong></li><li><strong>MicroPython: Create New Project</strong></li></ol></div></section>
+<section class="content"><div class="container"><h2>3. 最初のプログラムを実行</h2><p><strong lang="en">MicroPython: Open Device Shell</strong></p><p>デバイスのシェルを開き、&gt;&gt;&gt; プロンプトが表示されることを確認します。シェルでテストコードを実行してください。次にプロジェクトのコードフォルダーに hello.py としてサンプルを保存し、そのファイルを開いた状態で実行します。番号付きのメッセージが5行表示される想定です。同じシリアルポートを使用する他のアプリケーションは閉じてください。</p><pre><code>import sys
+print(sys.implementation.name)
+print(sys.platform)</code></pre><pre><code>from time import sleep
+for i in range(1, 6):
+    print("Hello", i)
+    sleep(0.5)</code></pre><p><strong lang="en">MicroPython: Run Script on Device</strong></p></div></section>
+<section class="content"><div class="container"><h2>4. ファイル管理とデバッグ</h2><p>ファイルの閲覧と転送には専用ファームウェアは不要です。テスト時に既存の boot.py や main.py を上書きしないでください。ブレークポイント、変数の確認、実行時トレースにはボード対応のデバッグ用ファームウェアと独立した REPL ポート・デバッグポートが必要です。対応表を確認し、実験用ファームウェアを本番環境で使用しないでください。</p><p><strong lang="en">MicroPython: Refresh Device Files</strong></p><p><a href="./board-support.html">ボードとファームウェア (English)</a></p></div></section>
+<section class="content"><div class="container"><h2>関連情報</h2><div class="link-grid"><a class="link-card" href="./getting-started.html"><strong>英語の完全版ガイド (English)</strong></a><a class="link-card" href="./board-support.html"><strong>ボードとファームウェア (English)</strong></a><a class="link-card" href="./troubleshooting.html"><strong>トラブルシューティング (English)</strong></a><a class="link-card" href="./micropython-live-debugger.html"><strong>実機デバッグ (English)</strong></a></div></div></section>
+</main>
+<footer class="footer"><div class="container footgrid"><span>MicroPython Studio</span><a href="https://github.com/niwantha33/micropython-studio">GitHub</a></div></footer>
+</body>
+</html>

@@ -8,6 +8,8 @@
 [![CircuitPython](https://img.shields.io/badge/CircuitPython-10.x-purple?logo=adafruit&logoColor=white)](https://circuitpython.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
 
+**Quick start languages:** [English](https://niwantha33.github.io/micropython-studio/getting-started.html) · [Español](https://niwantha33.github.io/micropython-studio/getting-started-es.html) · [Deutsch](https://niwantha33.github.io/micropython-studio/getting-started-de.html) · [Français](https://niwantha33.github.io/micropython-studio/getting-started-fr.html) · [Português (Brasil)](https://niwantha33.github.io/micropython-studio/getting-started-pt-br.html) · [简体中文](https://niwantha33.github.io/micropython-studio/getting-started-zh-cn.html) · [日本語](https://niwantha33.github.io/micropython-studio/getting-started-ja.html)
+
 ## Quick Start — blink an LED
 
 1. Install MicroPython Studio in VS Code and ensure host Python 3 is installed.

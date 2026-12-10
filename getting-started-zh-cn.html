@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>在 VS Code 中开始使用 MicroPython | MicroPython Studio</title>
+<meta name="description" content="安装 MicroPython Studio，通过 USB 连接 Pico 或 ESP32 开发板并运行第一个程序。">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://niwantha33.github.io/micropython-studio/getting-started-zh-cn.html">
+<link rel="alternate" hreflang="en" href="https://niwantha33.github.io/micropython-studio/getting-started.html">
+<link rel="alternate" hreflang="es" href="https://niwantha33.github.io/micropython-studio/getting-started-es.html">
+<link rel="alternate" hreflang="de" href="https://niwantha33.github.io/micropython-studio/getting-started-de.html">
+<link rel="alternate" hreflang="fr" href="https://niwantha33.github.io/micropython-studio/getting-started-fr.html">
+<link rel="alternate" hreflang="pt-BR" href="https://niwantha33.github.io/micropython-studio/getting-started-pt-br.html">
+<link rel="alternate" hreflang="zh-CN" href="https://niwantha33.github.io/micropython-studio/getting-started-zh-cn.html">
+<link rel="alternate" hreflang="ja" href="https://niwantha33.github.io/micropython-studio/getting-started-ja.html">
+<link rel="alternate" hreflang="x-default" href="https://niwantha33.github.io/micropython-studio/getting-started.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="在 VS Code 中开始使用 MicroPython | MicroPython Studio">
+<meta property="og:description" content="安装 MicroPython Studio，通过 USB 连接 Pico 或 ESP32 开发板并运行第一个程序。">
+<meta property="og:url" content="https://niwantha33.github.io/micropython-studio/getting-started-zh-cn.html">
+<meta property="og:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="在 VS Code 中开始使用 MicroPython | MicroPython Studio">
+<meta name="twitter:description" content="安装 MicroPython Studio，通过 USB 连接 Pico 或 ESP32 开发板并运行第一个程序。">
+<meta name="twitter:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<link rel="stylesheet" href="./site-docs.css">
+</head>
+<body>
+<a class="skip" href="#main">跳转到正文</a>
+<header class="header"><div class="container nav"><a class="brand" href="./">MicroPython Studio</a><nav class="navlinks" aria-label="语言"><a href="./getting-started.html" lang="en" hreflang="en">English</a> · <a href="./getting-started-es.html" lang="es" hreflang="es">Español</a> · <a href="./getting-started-de.html" lang="de" hreflang="de">Deutsch</a> · <a href="./getting-started-fr.html" lang="fr" hreflang="fr">Français</a> · <a href="./getting-started-pt-br.html" lang="pt-BR" hreflang="pt-BR">Português (Brasil)</a> · <a href="./getting-started-zh-cn.html" lang="zh-CN" hreflang="zh-CN">简体中文</a> · <a href="./getting-started-ja.html" lang="ja" hreflang="ja">日本語</a></nav></div></header>
+<main id="main">
+<section class="hero"><div class="container"><div class="eyebrow">简体中文</div><h1>在 VS Code 中开始使用 MicroPython</h1><p class="lead">安装 MicroPython Studio，通过 USB 连接 Pico 或 ESP32 开发板并运行第一个程序。</p><div class="cta-row"><a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=niwantha33.micropython-studio">安装扩展</a></div><p class="note">本页为入门指南的译文，不代表扩展界面已完整本地化，也不代表新增硬件验证。命令名称保留英文。</p></div></section>
+<section class="content"><div class="container"><h2>1. 安装与连接</h2><p>在电脑上安装 VS Code、Python 3 和 Marketplace 中的 MicroPython Studio 扩展。使用支持数据传输的 USB 线连接兼容开发板。选择与具体型号匹配的普通 MicroPython 固件；如果现有固件可以正常使用，则无需重新刷写。更换固件前请备份文件。</p></div></section>
+<section class="content"><div class="container"><h2>2. 创建项目</h2><p>打开命令面板（Windows/Linux 使用 Ctrl+Shift+P，macOS 使用 Cmd+Shift+P）。依次运行下方命令，等待开发工具安装成功，然后选择准确的开发板型号、新建项目目录以及正确的 REPL 串口。</p><ol lang="en"><li><strong>MicroPython: Setup Development Environment</strong></li><li><strong>MicroPython: Create New Project</strong></li></ol></div></section>
+<section class="content"><div class="container"><h2>3. 运行第一个程序</h2><p><strong lang="en">MicroPython: Open Device Shell</strong></p><p>打开设备终端，确认出现 &gt;&gt;&gt; 提示符。在终端中运行测试代码。随后在项目代码目录中将示例保存为 hello.py，打开该文件并执行运行命令。预期输出五条带编号的消息。请关闭其他占用该串口的程序。</p><pre><code>import sys
+print(sys.implementation.name)
+print(sys.platform)</code></pre><pre><code>from time import sleep
+for i in range(1, 6):
+    print("Hello", i)
+    sleep(0.5)</code></pre><p><strong lang="en">MicroPython: Run Script on Device</strong></p></div></section>
+<section class="content"><div class="container"><h2>4. 文件管理与调试</h2><p>浏览与传输设备文件不需要专用固件。测试时不要覆盖已有的 boot.py 或 main.py。断点、变量查看和运行时跟踪需要与开发板匹配的调试固件，并使用独立的 REPL 和调试端口。请查看兼容性列表，勿将实验性固件用于生产环境。</p><p><strong lang="en">MicroPython: Refresh Device Files</strong></p><p><a href="./board-support.html">开发板与固件 (English)</a></p></div></section>
+<section class="content"><div class="container"><h2>更多信息</h2><div class="link-grid"><a class="link-card" href="./getting-started.html"><strong>完整英文指南 (English)</strong></a><a class="link-card" href="./board-support.html"><strong>开发板与固件 (English)</strong></a><a class="link-card" href="./troubleshooting.html"><strong>故障排查 (English)</strong></a><a class="link-card" href="./micropython-live-debugger.html"><strong>实时调试 (English)</strong></a></div></div></section>
+</main>
+<footer class="footer"><div class="container footgrid"><span>MicroPython Studio</span><a href="https://github.com/niwantha33/micropython-studio">GitHub</a></div></footer>
+</body>
+</html>
