@@ -2,7 +2,7 @@
   "name": "micropython-studio",
   "displayName": "MicroPython Studio — Pico, ESP32 & CircuitPython IDE",
   "description": "Develop, run, upload and debug MicroPython and CircuitPython in VS Code. Raspberry Pi Pico, Pico W, Pico 2, Pico 2 W, ESP32, serial REPL and device file tools.",
-  "version": "2.7.1",
+  "version": "2.8.0",
   "publisher": "niwantha33",
   "license": "MIT",
   "author": {
@@ -561,6 +561,12 @@
         "title": "MicroPython: Quick Run Current Script",
         "category": "MicroPython Studio",
         "icon": "$(play)"
+      },
+      {
+        "command": "micropython-ide.showDeviceConnectionStatus",
+        "title": "MicroPython: Show Device Connection Status",
+        "category": "MicroPython Studio",
+        "icon": "$(pulse)"
       }
     ],
     "menus": {
@@ -968,7 +974,8 @@
     "qualify": "node test/qualification/launch.cjs",
     "qualify:quick": "node test/qualification/launch.cjs --quick",
     "qualify:hardware": "node test/qualification/launch-hardware.cjs",
-    "sandbox": "node test/qualification/launch-sandbox.cjs"
+    "sandbox": "node test/qualification/launch-sandbox.cjs",
+    "audit:features": "node test/qualification/feature-audit.cjs"
   },
   "devDependencies": {
     "@types/glob": "^8.1.0",

@@ -51,6 +51,19 @@ suite('IDE command qualification', function () {
         await openConfig();
     });
 
+    test('executed micropython-ide.openFileManager', async () => {
+        const before = fs.readFileSync(config);
+        await vscode.commands.executeCommand(id + 'openFileManager');
+        assert.deepStrictEqual(fs.readFileSync(config), before);
+    });
+
+    test('executed micropython-ide.openStudioHelp', async () => {
+        const extension = vscode.extensions.getExtension(manifest.publisher + '.' + manifest.name);
+        const readme = vscode.Uri.joinPath(extension.extensionUri, 'README.md');
+        await vscode.commands.executeCommand(id + 'openStudioHelp');
+        assert.ok(vscode.workspace.textDocuments.some(doc => doc.uri.toString() === readme.toString()));
+    });
+
     test('executed micropython-ide.configureNativeDebug', async () => {
         const launch = path.join(root, '.vscode', 'launch.json');
         assert.ok(!fs.existsSync(launch), 'Expected a clean fixture');

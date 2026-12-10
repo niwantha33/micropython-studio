@@ -125,6 +125,9 @@ details{padding:8px;border-bottom:1px solid #ddd}small{color:#4b5563}
                             "</td><td>"+e(c["host_command_status"])+"</td></tr>"
                             for c in data.get("ide_commands", []))
     page = page.removesuffix("</html>") + "<h2>IDE command evidence</h2><p>Host command execution is not physical or visual GUI qualification.</p><table><tr><th>Command</th><th>Registration</th><th>Host execution</th></tr>" + command_table + "</table></html>"
+    inventory = data.get("feature_inventory") or {}
+    if inventory:
+        page = page.removesuffix("</html>") + "<h2>Feature inventory</h2><p>" + e(inventory.get("status")) + " | " + e(inventory.get("command_count")) + " contributed commands | " + e(inventory.get("test_suite_count")) + " test suites</p><p>Uncovered feature groups: " + e(", ".join(inventory.get("uncovered_features", []))) + "</p><p>Desktop / physical hardware: NOT RUN by this host-only runner.</p></html>"
     (report_dir / "index.html").write_text(page, encoding="utf-8")
 
 
@@ -153,6 +156,7 @@ def main():
     except (OSError, RuntimeError):
         commit, dirty = "UNKNOWN", True
     results = {}
+    results["Feature inventory audit"] = run_job("Feature inventory audit", ["node", "test/qualification/feature-audit.cjs"], timeout=30)
     selected = ({p for f in features if f["critical"] for p in f["python"]}
                 if args.quick else set(python_files))
     for filename in sorted(selected):
@@ -182,7 +186,8 @@ def main():
                 commands = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["contributes"]["commands"]
                 command_rows = command_evidence(commands, records)
                 required = {"micropython-ide.refreshMcuSidebar", "micropython-ide.openMcuConfig",
-                            "micropython-ide.configureNativeDebug"}
+                            "micropython-ide.configureNativeDebug", "micropython-ide.openFileManager",
+                            "micropython-ide.openStudioHelp"}
                 if (any(c["registration_status"] != "PASS" for c in command_rows) or
                         any(c["host_command_status"] != "PASS" for c in command_rows if c["command"] in required) or
                         not required.issubset({c["command"] for c in command_rows})):
@@ -192,6 +197,18 @@ def main():
         if not js_results or any(r["status"] != "PASS" for r in js_results.values()):
             if results["VS Code suite"]["status"] == "PASS":
                 results["VS Code suite"]["status"] = "ERROR"
+    audit_data = None
+    try:
+        audit_data = json.loads(results["Feature inventory audit"]["log"])
+        if audit_data.get("status") != "PASS":
+            results["Feature inventory audit"]["status"] = "FAIL"
+        command_map = {row["command"]: row for row in command_rows}
+        for row in audit_data.get("commands", []):
+            evidence = command_map.get(row["command"], {})
+            row["registration"] = evidence.get("registration_status", "NOT RUN")
+            row["host_execution"] = evidence.get("host_command_status", "NOT RUN")
+    except (ValueError, TypeError, KeyError, AttributeError):
+        results["Feature inventory audit"]["status"] = "ERROR"
     rows = []
     for f in features:
         evidence = f["python"] + f["js"]
@@ -204,7 +221,8 @@ def main():
             "working_tree": "dirty" if dirty else "clean", "base": args.base,
             "changes": changes, "status": "FAIL" if failed else "AUTOMATED CHECKS PASS",
             "features": rows, "jobs": list(results.values()), "js_results": js_results,
-            "ide_commands": command_rows}
+            "ide_commands": command_rows, "feature_inventory": audit_data,
+            "desktop_qualification": "NOT RUN", "physical_hardware_qualification": "NOT RUN"}
     write_report(data, report_dir)
     print("Report:", report_dir / "index.html")
     return int(failed)

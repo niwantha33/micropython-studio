@@ -199,10 +199,11 @@ async function detectAndSelectDevice() {
  * Main entry point: create a new MicroPython project.
  * @param {vscode.ExtensionContext} context
  */
-async function createNewProject(context) {
+async function createNewProject(context, services = {}) {
     try {
-        const config = await selectMcuAndBoard();
+        const config = await (services.selectProject || selectMcuAndBoard)();
         if (!config) return;
+        if (resolveProjectDirectory(config.parentPath, config.projectName) !== config.projectDir) throw new Error('Invalid project directory.');
 
         if (config.projectExists) {
             vscode.window.showErrorMessage('Project folder already exists. Choose a new name or open the existing project.');
@@ -217,7 +218,7 @@ async function createNewProject(context) {
             return;
         }
         // Detect before creating files. Escape cancels; offline is explicit.
-        const device = await detectAndSelectDevice();
+        const device = await (services.selectDevice || detectAndSelectDevice)();
         if (!device) return;
 
         // Exclusive creation prevents overwriting existing projects.
@@ -235,7 +236,7 @@ async function createNewProject(context) {
         // and point deviceCodeDir there instead of creating a local main/ folder
         let cpDrive = null;
         if (isCircuitPython) {
-            cpDrive = device.port ? await findCircuitPythonDrive() : null;
+            cpDrive = device.port ? await (services.findDrive || findCircuitPythonDrive)() : null;
             if (cpDrive) {
                 const choice = await vscode.window.showWarningMessage(
                     'A CircuitPython-like drive was detected. Create a local project or use the displayed drive only if it is your intended board.',
@@ -377,7 +378,7 @@ async function createNewProject(context) {
         const stubsDir = path.join(getMicropythonStudioPath(), 'stubs', stubPackage);
 
         // Quietly install the stubs in the background if they don't exist
-        fs.access(stubsDir).catch(async () => {
+        const installMissingStubs = () => fs.access(stubsDir).catch(async () => {
             try {
                 const dummyChannel = { appendLine: () => { }, append: () => { } };
                 if (stubPackage === 'xbee-stubs') {
@@ -390,6 +391,9 @@ async function createNewProject(context) {
                 console.error(`Failed to install stubs ${stubPackage}:`, err);
             }
         });
+
+        if (services.installStubs) await services.installStubs(stubPackage, stubsDir);
+        else void installMissingStubs();
 
         // Create VS Code settings.json
         const settings = {
@@ -466,8 +470,10 @@ async function createNewProject(context) {
         }
 
         // Open the workspace
-        await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(workspacePath), true);
+        if (services.openWorkspace) await services.openWorkspace(workspacePath);
+        else await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(workspacePath), true);
         vscode.window.showInformationMessage(`${config.progLanguage} project "${config.projectName}" created successfully!`);
+        return true;
 
     } catch (error) {
         vscode.window.showErrorMessage(`Failed to create project: ${error.message}`);
@@ -475,4 +481,4 @@ async function createNewProject(context) {
     }
 }
 
-module.exports = { createNewProject };
+module.exports = { createNewProject, buildProjectConfig, getStubPackageForBoard };

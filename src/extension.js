@@ -506,21 +506,26 @@ function getOutputChannel() {
 /**
  * Update the device status bar indicator.
  */
+function currentDeviceStatus() {
+    return require('./deviceStatusModel').deriveDeviceStatus({
+        port: gRemoteDevicePort, firmware: gDeviceFirmware, connection: connectionManager,
+        queuePending: wsQueue.pending,
+        debugActive: vscode.debug.activeDebugSession?.type === 'micropython-studio'
+    });
+}
+
+let lastDeviceStatusKey = '';
 function updateDeviceStatusBar() {
     if (!deviceStatusBarItem) return;
-
-    if (gRemoteDevicePort) {
-        const wsMatch = gRemoteDevicePort.match(/^ws:([^,]+)/);
-        const portLabel = wsMatch ? `[OK] ${wsMatch[1]}` : gRemoteDevicePort;
-        deviceStatusBarItem.text = `${portLabel}`;
-        deviceStatusBarItem.tooltip = `Connected to ${redactDevicePort(gRemoteDevicePort)}`;
-        deviceStatusBarItem.backgroundColor = undefined;
-    } else {
-        deviceStatusBarItem.text = '[OK] No Device';
-        deviceStatusBarItem.tooltip = 'No device connected — click Refresh Device Files';
-        deviceStatusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
-    }
-
+    const state = currentDeviceStatus();
+    const key = JSON.stringify(state);
+    if (key === lastDeviceStatusKey) return;
+    lastDeviceStatusKey = key;
+    deviceStatusBarItem.text = '$(' + state.icon + ') ' + state.text;
+    deviceStatusBarItem.tooltip = state.detail + ' Click for connection actions.';
+    deviceStatusBarItem.backgroundColor = state.warning
+        ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+    deviceStatusBarItem.accessibilityInformation = { label: state.text };
 }
 
 /**
@@ -845,7 +850,7 @@ function activate(context) {
     // Run on Host (mpremote mount) or Run on MCU (using direct com)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.mountMainFolder', async (uri) => {
-            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+            if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('Run requires a local file. Save device edits with Ctrl+S and download a local copy first.');
                 return;
             }
@@ -1169,7 +1174,7 @@ function activate(context) {
     // Upload the selected local file to its mirrored device path.
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.uploadFileToDevice', async (uri) => {
-            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+            if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
                 return;
             }
@@ -1744,7 +1749,7 @@ function activate(context) {
     // Compile .py to .mpy bytecode using mpy_cross
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.compileToBytecode', async (uri) => {
-            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+            if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
                 return;
             }
@@ -1983,7 +1988,7 @@ function activate(context) {
     // Generate flowchart from .py file using code2flow
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.generateFlowchart', async (uri) => {
-            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+            if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
                 return;
             }
@@ -2221,10 +2226,39 @@ function createStatusBar(context) {
 
     // 1. Device connection indicator
     deviceStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 105);
-    deviceStatusBarItem.command = 'micropython-ide.chooseRunPort';
+    deviceStatusBarItem.command = 'micropython-ide.showDeviceConnectionStatus';
+    lastDeviceStatusKey = '';
     updateDeviceStatusBar();
     deviceStatusBarItem.show();
     context.subscriptions.push(deviceStatusBarItem);
+    // Local lifecycle sampling only: never opens a port or sends REPL traffic.
+    const statusEvents = ['connected', 'disconnected', 'run-started', 'run-finished'];
+    for (const event of statusEvents) connectionManager.on(event, updateDeviceStatusBar);
+    const statusTimer = setInterval(updateDeviceStatusBar, 300);
+    context.subscriptions.push(
+        vscode.debug.onDidStartDebugSession(updateDeviceStatusBar),
+        vscode.debug.onDidTerminateDebugSession(updateDeviceStatusBar),
+        { dispose() {
+            clearInterval(statusTimer);
+            for (const event of statusEvents) connectionManager.removeListener(event, updateDeviceStatusBar);
+            deviceStatusBarItem = null;
+            lastDeviceStatusKey = '';
+        } },
+        vscode.commands.registerCommand('micropython-ide.showDeviceConnectionStatus', async () => {
+            const state = currentDeviceStatus();
+            const actions = [
+                { label: 'Detect / Select Device', command: 'micropython-ide.refreshMcuFolder' },
+                { label: 'Set Device Port', command: 'micropython-ide.updateDevicePort' },
+                { label: 'Open Shell / REPL', command: 'micropython-ide.openShell' },
+                { label: 'Choose Run Transport', command: 'micropython-ide.chooseRunPort' },
+                { label: 'Open Device Dashboard', command: 'micropython-ide.openDeviceDashboard' }
+            ];
+            const choice = await vscode.window.showQuickPick(actions, {
+                title: state.text, placeHolder: state.detail
+            });
+            if (choice) await vscode.commands.executeCommand(choice.command);
+        })
+    );
 
     // 2. Open Shell button
     const shellButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 104);
