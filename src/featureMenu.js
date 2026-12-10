@@ -27,7 +27,10 @@ const groups = {
         "disableFileAutoSync",
         "stopAllFileAutoSync",
         "showFileSyncStatus",
-        "compareFileWithMcu"
+        "compareFileWithMcu",
+        "manageDeviceBackups",
+        "uploadFileCopies",
+        "downloadDeviceFileCopy"
     ],
     "Device & Firmware": [
         "refreshMcuFolder",
