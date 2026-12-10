@@ -60,6 +60,55 @@
   ],
   "main": "./src/extension.js",
   "contributes": {
+    "walkthroughs": [
+      {
+        "id": "micropythonStudio.getStarted",
+        "title": "Get Started with MicroPython Studio",
+        "description": "Set up Python, connect a board and run your first script.",
+        "steps": [
+          {
+            "id": "setup",
+            "title": "Prepare development tools",
+            "description": "Install host CPython 3 first, then [Set Up Environment](command:micropython-ide.setupEnvironment). Wait for the success notification before continuing.",
+            "media": {
+              "markdown": "resource/onboarding/setup.md"
+            }
+          },
+          {
+            "id": "project",
+            "title": "Create or open a project",
+            "description": "[Create New Project](command:micropython-ide.createNewProject) or [Open Existing Project](command:micropython-ide.openExistingProjectFolder). Choose the exact board and REPL/upload port; offline projects are supported.",
+            "media": {
+              "markdown": "resource/onboarding/project.md"
+            }
+          },
+          {
+            "id": "connect",
+            "title": "Connect your board",
+            "description": "Plug in a board with compatible firmware, then [Refresh Device Files](command:micropython-ide.refreshMcuFolder) or [Update Device Port](command:micropython-ide.updateDevicePort). Confirm the correct REPL interface.",
+            "media": {
+              "markdown": "resource/onboarding/connect.md"
+            }
+          },
+          {
+            "id": "run",
+            "title": "Run your first script",
+            "description": "Open your project Python file, then [Run Script on Device](command:micropython-ide.runThisScriptOnMcuConsole). Open the [Device Shell](command:micropython-ide.openShell) to interact with your board.",
+            "media": {
+              "markdown": "resource/onboarding/run.md"
+            }
+          },
+          {
+            "id": "more",
+            "title": "Explore development tools",
+            "description": "[Install Package](command:micropython-ide.installPackage), [Open Memory Analyzer](command:micropython-ide.openMemoryAnalyzer), or read the [board support matrix](https://niwantha33.github.io/micropython-studio/board-support.html) before using special debug firmware.",
+            "media": {
+              "markdown": "resource/onboarding/more.md"
+            }
+          }
+        ]
+      }
+    ],
     "configuration": {
       "title": "MicroPython Studio",
       "properties": {
