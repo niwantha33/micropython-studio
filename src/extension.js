@@ -841,6 +841,10 @@ function activate(context) {
     // Run on Host (mpremote mount) or Run on MCU (using direct com)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.mountMainFolder', async (uri) => {
+            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+                vscode.window.showWarningMessage('Run requires a local file. Save device edits with Ctrl+S and download a local copy first.');
+                return;
+            }
             const filePath = uri ? uri.fsPath : vscode.window.activeTextEditor?.document.fileName;
             if (!filePath) {
                 vscode.window.showWarningMessage('No file selected to run.');
