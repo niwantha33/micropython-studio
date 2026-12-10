@@ -174,6 +174,12 @@
           "id": "micropython-ide-device-files",
           "name": "Device Files (MicroPython)",
           "icon": "$(circuit-board)"
+        },
+        {
+          "id": "micropython-ide-local-transfers",
+          "name": "Local Transfers (MCU)",
+          "icon": "$(desktop-download)",
+          "visibility": "visible"
         }
       ]
     },
@@ -491,6 +497,24 @@
         "title": "MicroPython: Toggle Live Python Syntax Checking",
         "category": "MicroPython Studio",
         "icon": "$(pulse)"
+      },
+      {
+        "command": "micropython-ide.manageDeviceBackups",
+        "title": "MicroPython: Manage MCU File Backups",
+        "category": "MicroPython Studio",
+        "icon": "$(history)"
+      },
+      {
+        "command": "micropython-ide.uploadFileCopies",
+        "title": "MicroPython: Safe Upload File Copies",
+        "category": "MicroPython Studio",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "micropython-ide.downloadDeviceFileCopy",
+        "title": "MicroPython: Download MCU File Copy",
+        "category": "MicroPython Studio",
+        "icon": "$(cloud-download)"
       }
     ],
     "menus": {
@@ -684,6 +708,21 @@
           "command": "micropython-ide.editDeviceFile",
           "when": "view == micropython-ide-device-files",
           "group": "navigation"
+        },
+        {
+          "command": "micropython-ide.manageDeviceBackups",
+          "when": "view == micropython-ide-device-files",
+          "group": "navigation@95"
+        },
+        {
+          "command": "micropython-ide.uploadFileCopies",
+          "when": "view == micropython-ide-device-files",
+          "group": "navigation@96"
+        },
+        {
+          "command": "micropython-ide.downloadDeviceFileCopy",
+          "when": "view == micropython-ide-local-transfers",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
@@ -731,6 +770,16 @@
           "command": "micropython-ide.readDeviceFile",
           "when": "view == micropython-ide-device-files && viewItem == deviceFile",
           "group": "micropython@1"
+        },
+        {
+          "command": "micropython-ide.downloadDeviceFileCopy",
+          "when": "view == micropython-ide-device-files && viewItem == deviceFile",
+          "group": "micropython@4"
+        },
+        {
+          "command": "micropython-ide.uploadFileCopies",
+          "when": "view == micropython-ide-device-files && viewItem == deviceFolder",
+          "group": "micropython@4"
         }
       ],
       "editor/title": [

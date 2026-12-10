@@ -2,10 +2,10 @@
 
 const vscode = require('vscode');
 const { inspectLocal, keyFor, isBootFile, sameScope, SavePump } = require('./fileSyncCore');
-const { readRemote, saveRemote, createRemote } = require('./liveDeviceProtocol');
+const { readRemote } = require('./liveDeviceProtocol');
 const { samePort } = require('./devicePortSelection');
 
-function registerFileSync(context, { connection, queue, getSelection, refresh, output }) {
+function registerFileSync(context, { connection, queue, getSelection, refresh, output, writer }) {
     const entries = new Map();
     const uncertain = new Map();
     let generation = 0;
@@ -161,8 +161,7 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
                 const latest = localFor(session, local.local);
                 if (latest.remote !== local.remote || !latest.bytes.equals(now.bytes)) throw new Error('Local file changed during confirmation; save cancelled.');
                 try {
-                    if (remote.bytes === null) await createRemote(connection, local.remote, remote.identity, latest.bytes);
-                    else await saveRemote(connection, local.remote, remote.identity, remote.bytes, latest.bytes);
+                    await writer.write(local.remote, remote.identity, remote.bytes, latest.bytes);
                 } catch (error) {
                     rememberFailure(remote.identity, local.remote, error);
                     throw error;
@@ -188,7 +187,7 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
             if (entry.baseline.equals(latest.bytes)) return;
             // The protocol checks identity and baseline again on the device,
             // stages, verifies and replaces in one serialized REPL operation.
-            await saveRemote(connection, entry.remote, entry.identity, entry.baseline, latest.bytes);
+            await writer.write(entry.remote, entry.identity, entry.baseline, latest.bytes);
             entry.baseline = Buffer.from(latest.bytes);
             if (!disposed) {
                 refresh();
