@@ -581,6 +581,7 @@ async function sendCleanCommand(terminal, command) {
 }
 
 function activate(context) {
+    let fileSyncController = null;
     outputChannel = require('./studioOutput').getStudioOutputChannel();
     initializeSecretStorage(context);
     console.log('MicroPython Studio extension activated');
@@ -792,6 +793,7 @@ function activate(context) {
                     gDeviceCodeDir = comValues[1];
                     gDeviceFirmware = comValues[2];
                     gDeviceConfigPath = comValues[3] || null;
+                    fileSyncController?.selectionChanged();
                     await updateDebugAdapterStatusBar();
                     void offerDebugAdapterSetupOnDetection();
 
@@ -1419,6 +1421,7 @@ function activate(context) {
             const newPort = /** @type {any} */ (pick).port;
             try {
                 gRemoteDevicePort = await saveSelectedDevicePort(newPort);
+                fileSyncController?.selectionChanged();
             } catch (error) {
                 vscode.window.showErrorMessage('Cannot save selected run port: ' + error.message);
                 return;
@@ -1684,6 +1687,7 @@ function activate(context) {
             await startSimulator(context, outputChannel, async (newPort) => {
                 // Simulator ports are temporary. Never replace saved USB COM.
                 gRemoteDevicePort = newPort;
+                fileSyncController?.selectionChanged();
                 updateDeviceStatusBar();
                 if (deviceFileExplorer) {
                     const isCp = gDeviceFirmware === 'CircuitPython' || (gDeviceCodeDir && /^[A-Za-z]:[/\\]?$/.test(gDeviceCodeDir.replace(/[/\\]+$/, '') + '\\'));
@@ -1716,6 +1720,7 @@ function activate(context) {
             if (port) {
                 try {
                     gRemoteDevicePort = await saveSelectedDevicePort(port);
+                    fileSyncController?.selectionChanged();
                 } catch (error) {
                     vscode.window.showErrorMessage('Device port was not saved: ' + error.message);
                     return;
@@ -1907,6 +1912,7 @@ function activate(context) {
         vscode.commands.registerCommand('micropython-ide.openDeviceDashboard', async () => {
             await openDeviceDashboard(context, outputChannel, gRemoteDevicePort, async (newPort) => {
                 gRemoteDevicePort = await saveSelectedDevicePort(newPort);
+                fileSyncController?.selectionChanged();
 
                 updateDeviceStatusBar();
                 if (deviceFileExplorer) {
@@ -2029,7 +2035,7 @@ function activate(context) {
         getSelection: () => ({ port: gRemoteDevicePort, configPath: gDeviceConfigPath, firmware: gDeviceFirmware }),
         refresh: () => deviceFileExplorer.refresh()
     });
-    require('./fileSync').registerFileSync(context, {
+    fileSyncController = require('./fileSync').registerFileSync(context, {
         connection: connectionManager,
         queue: wsQueue,
         getSelection: () => ({

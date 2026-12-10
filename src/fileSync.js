@@ -11,10 +11,12 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
     let generation = 0;
     let setupBusy = false;
     let disposed = false;
+    let observedScope = { ...getSelection() };
     const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 48);
     status.command = 'micropython-ide.showFileSyncStatus';
 
     function updateStatus() {
+        if (disposed) return;
         status.text = entries.size ? '$(sync) MCU Sync: ' + entries.size : '$(circle-slash) MCU Sync: Off';
         status.tooltip = 'Opt-in local save → MCU. Click to view or stop mappings.';
         status.show();
@@ -30,6 +32,11 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
         generation++;
         for (const entry of entries.values()) remove(entry, reason);
         updateStatus();
+    }
+    function selectionChanged() {
+        const next = { ...getSelection() };
+        if (!sameScope(observedScope, next)) stopAll('Selected project or device changed.');
+        observedScope = next;
     }
     const disconnected = () => stopAll('Connection changed; re-enable explicitly.');
     const running = () => stopAll('Execution started; re-enable when idle.');
@@ -66,7 +73,7 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
     function uncertainKey(identity, remote) { return identity + ':' + remote.toLowerCase(); }
     function verifyUncertain(identity, remote) {
         const prior = uncertain.get(uncertainKey(identity, remote));
-        if (prior) throw new Error('A previous write outcome is uncertain. Inspect recovery files and reconnect/reload only after resolving it. ' + prior);
+        if (prior) throw new Error('A previous write outcome is uncertain. Inspect recovery files and reload the extension host only after resolving it. ' + prior);
     }
     function rememberFailure(identity, remote, error) {
         if (/uncertain|Unknown (save|creation) result/i.test(error.message)) {
@@ -87,6 +94,7 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
         setupBusy = true;
         try {
             const scope = assertSession();
+            observedScope = { ...scope };
             const session = { scope: { ...scope }, daemon: connection.daemonProcess, generation };
             const local = localFor(session, selectFile(uri));
             assertNoCompetingMapping(local);
@@ -182,8 +190,10 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
             // stages, verifies and replaces in one serialized REPL operation.
             await saveRemote(connection, entry.remote, entry.identity, entry.baseline, latest.bytes);
             entry.baseline = Buffer.from(latest.bytes);
-            refresh();
-            log('Verified auto sync: ' + entry.remote);
+            if (!disposed) {
+                refresh();
+                log('Verified auto sync: ' + entry.remote);
+            }
         }, 'Auto sync local save', true, entry.scope.port);
     }
     function register(id, handler) {
@@ -230,6 +240,7 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
             connection.removeListener('run-started', running);
         }));
     updateStatus();
+    return { selectionChanged };
 }
 
 module.exports = { registerFileSync };
