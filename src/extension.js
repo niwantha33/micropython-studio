@@ -582,6 +582,7 @@ async function sendCleanCommand(terminal, command) {
 
 function activate(context) {
     let fileSyncController = null;
+    let fileRecovery = null;
     outputChannel = require('./studioOutput').getStudioOutputChannel();
     initializeSecretStorage(context);
     console.log('MicroPython Studio extension activated');
@@ -794,6 +795,7 @@ function activate(context) {
                     gDeviceFirmware = comValues[2];
                     gDeviceConfigPath = comValues[3] || null;
                     fileSyncController?.selectionChanged();
+                    fileRecovery?.selectionChanged();
                     await updateDebugAdapterStatusBar();
                     void offerDebugAdapterSetupOnDetection();
 
@@ -1422,6 +1424,7 @@ function activate(context) {
             try {
                 gRemoteDevicePort = await saveSelectedDevicePort(newPort);
                 fileSyncController?.selectionChanged();
+                fileRecovery?.selectionChanged();
             } catch (error) {
                 vscode.window.showErrorMessage('Cannot save selected run port: ' + error.message);
                 return;
@@ -1688,6 +1691,7 @@ function activate(context) {
                 // Simulator ports are temporary. Never replace saved USB COM.
                 gRemoteDevicePort = newPort;
                 fileSyncController?.selectionChanged();
+                fileRecovery?.selectionChanged();
                 updateDeviceStatusBar();
                 if (deviceFileExplorer) {
                     const isCp = gDeviceFirmware === 'CircuitPython' || (gDeviceCodeDir && /^[A-Za-z]:[/\\]?$/.test(gDeviceCodeDir.replace(/[/\\]+$/, '') + '\\'));
@@ -1721,6 +1725,7 @@ function activate(context) {
                 try {
                     gRemoteDevicePort = await saveSelectedDevicePort(port);
                     fileSyncController?.selectionChanged();
+                    fileRecovery?.selectionChanged();
                 } catch (error) {
                     vscode.window.showErrorMessage('Device port was not saved: ' + error.message);
                     return;
@@ -1913,6 +1918,7 @@ function activate(context) {
             await openDeviceDashboard(context, outputChannel, gRemoteDevicePort, async (newPort) => {
                 gRemoteDevicePort = await saveSelectedDevicePort(newPort);
                 fileSyncController?.selectionChanged();
+                fileRecovery?.selectionChanged();
 
                 updateDeviceStatusBar();
                 if (deviceFileExplorer) {
@@ -2022,7 +2028,7 @@ function activate(context) {
     // ── Device File Explorer ─────────────────────────────────────────────
 
     deviceFileExplorer = new DeviceFileExplorerProvider();
-    const fileRecovery = require('./fileRecovery').registerFileRecovery(context, {
+    fileRecovery = require('./fileRecovery').registerFileRecovery(context, {
         connection: connectionManager,
         queue: wsQueue,
         getSelection: () => ({

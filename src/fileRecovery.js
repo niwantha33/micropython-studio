@@ -20,6 +20,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
     const store = new BackupStore(path.join(context.globalStorageUri.fsPath, 'mcu-file-backups-v1'));
     const writer = createGuardedWriter(connection, store);
     let generation = 0, disposed = false, busy = false;
+    let observedScope = { ...getSelection() };
     const invalidate = () => { generation++; };
     for (const event of ['connected', 'disconnected', 'run-started']) connection.on(event, invalidate);
     function assertSession(session) {
@@ -35,8 +36,14 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             !sameScope(session.scope, scope))) throw new Error('Selected device or project changed.');
         return scope;
     }
+    function selectionChanged() {
+        const next = { ...getSelection() };
+        if (!sameScope(observedScope, next)) invalidate();
+        observedScope = next;
+    }
     function capture() {
         const scope = assertSession();
+        observedScope = { ...scope };
         return { scope: { ...scope }, generation, daemon: connection.daemonProcess };
     }
     function run(session, label, operation) {
@@ -97,7 +104,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             assertSession(session);
             if (current.identity !== record.identity) throw new Error('Backup belongs to a different physical board.');
             if (current.bytes && current.bytes.equals(choice.bytes)) {
-                void vscode.window.showInformationMessage('MCU already contains the selected version. Inspect any remaining staging files manually.');
+                void vscode.window.showInformationMessage('MCU already contains the selected version. Inspect any remaining staging files manually; reload the extension host after resolving an uncertain write.');
                 return;
             }
             const confirm = await vscode.window.showWarningMessage(
@@ -121,7 +128,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             disposed = true;
             for (const event of ['connected', 'disconnected', 'run-started']) connection.removeListener(event, invalidate);
         }));
-    return { writer, capture, assertSession, run, connection };
+    return { writer, capture, assertSession, run, connection, selectionChanged };
 }
 
 module.exports = { registerFileRecovery, writeNewLocal };

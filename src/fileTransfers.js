@@ -39,9 +39,9 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         const remote = validatePath(target.devicePath);
         return validateFolder(path.posix.dirname(remote));
     }
-    async function upload(uris, folder, token) {
+    async function upload(uris, folder, session, token) {
         if (!uris?.length || token?.isCancellationRequested) return;
-        const session = recovery.capture();
+        recovery.assertSession(session);
         const files = uris.map(uri => {
             if (uri.scheme !== 'file' || uri.authority) throw new Error('Only local files may be uploaded.');
             checkDirty(uri);
@@ -125,6 +125,15 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
             return result;
         });
         recovery.assertSession(session);
+        // Preflight all destinations before any local copy is created. The
+        // exclusive open below still protects against a concurrent creator.
+        for (const name of names) {
+            const target = path.join(folder, name);
+            try {
+                fs.lstatSync(target);
+                throw new Error('Local destination already exists: ' + name);
+            } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        }
         let completed = 0;
         try {
             for (let i = 0; i < copies.length; i++) {
@@ -166,8 +175,10 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
             const item = dataTransfer.get(URI_LIST);
             if (!item) return;
             await exclusive(async () => {
+                const session = recovery.capture();
+                const folder = targetFolder(target);
                 const uris = parseUriList(await item.asString(), value => vscode.Uri.parse(value, true));
-                await upload(uris, targetFolder(target), token);
+                await upload(uris, folder, session, token);
             });
         }
     };
@@ -199,13 +210,14 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
     });
     context.subscriptions.push(localView,
         vscode.commands.registerCommand('micropython-ide.uploadFileCopies', item => exclusive(async () => {
+            const session = recovery.capture();
             const folder = item?.devicePath ? targetFolder(item) :
                 await vscode.window.showInputBox({ prompt: 'MCU destination folder (must exist)', value: '/' });
             if (!folder) return;
             validateFolder(folder);
             const files = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFiles: true,
                 canSelectFolders: false, openLabel: 'Select local text files' });
-            await upload(files, folder);
+            await upload(files, folder, session);
         })),
         vscode.commands.registerCommand('micropython-ide.downloadDeviceFileCopy', item => exclusive(async () => {
             const session = recovery.capture();

@@ -26,7 +26,7 @@ function decode(value) {
 }
 function validateRecord(raw, id) {
     if (!raw || raw.version !== 1 || raw.id !== id || !idPattern.test(id) ||
-        !identityPattern.test(raw.identity) || !Number.isFinite(Date.parse(raw.createdAt))) {
+        typeof raw.identity !== 'string' || !identityPattern.test(raw.identity) || !Number.isFinite(Date.parse(raw.createdAt))) {
         throw new Error('Invalid backup record.');
     }
     const before = decode(raw.before);
@@ -72,11 +72,12 @@ class BackupStore {
     }
     record(remote, identity, before, intended) {
         validatePath(remote);
-        if (!identityPattern.test(identity)) throw new Error('Invalid device identity.');
+        if (typeof identity !== 'string' || !identityPattern.test(identity)) throw new Error('Invalid device identity.');
         if (this.names().length >= this.limit) throw new Error('MCU backup history is full. Export and remove old records before writing.');
         const id = randomBytes(16).toString('hex');
         const raw = { version: 1, id, identity, remote, createdAt: new Date().toISOString(),
             before: encode(before), intended: encode(intended) };
+        if (raw.intended === null) throw new Error('Missing intended content.');
         const json = JSON.stringify(raw);
         if (Buffer.byteLength(json) > MAX_RECORD_BYTES) throw new Error('Backup record too large.');
         const file = this.filename(id);
