@@ -4,6 +4,23 @@ All notable changes to the "micropython-studio" extension will be documented in 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [2.8.0] — Release candidate (not yet published)
+
+### Added
+- Unified local/MCU file workflow: live device text editing, guarded direct save, opt-in per-file synchronization, read-only comparison, local syntax diagnostics, backup history and guarded copy transfers.
+- Searchable Studio feature hub, native quick-access actions, compact/full toolbar and device lifecycle status.
+- Integrated feature inventory audit, exact qualification-suite registry, offline production project creation tests and simulator asset safety tests.
+
+### Safety and scope
+- Guarded file workflow: supported UTF-8 text files up to 8 KiB, idle USB MicroPython, verified staged replacement and local recovery history. Auto-sync is opt-in; no automatic deletion or reset.
+- Host CPython syntax checks are not exact firmware compatibility checks. Host backup files are not encrypted. Legacy transfer paths are not covered by guarded backup history.
+- Serial status reflects acknowledged REPL state, not a physical heartbeat. Wi-Fi, simulator and CircuitPython liveness are unverified.
+- Simulator remains disabled until approved pinned artifacts have been qualified.
+
+### Validation
+- Candidate source and manifest prepared; no publication, firmware approval or hardware pass claimed.
+- Automated qualification, installed desktop workflow and physical Pico 2 W / ESP32-S3 acceptance remain release gates.
+
 ## [2.7.1] — Windows development environment hotfix
 
 ### Fixed

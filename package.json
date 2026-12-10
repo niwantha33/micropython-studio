@@ -2,7 +2,7 @@
   "name": "micropython-studio",
   "displayName": "MicroPython Studio — Pico, ESP32 & CircuitPython IDE",
   "description": "Develop, run, upload and debug MicroPython and CircuitPython in VS Code. Raspberry Pi Pico, Pico W, Pico 2, Pico 2 W, ESP32, serial REPL and device file tools.",
-  "version": "2.7.1",
+  "version": "2.8.0",
   "publisher": "niwantha33",
   "license": "MIT",
   "author": {
