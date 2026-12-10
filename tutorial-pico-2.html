@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raspberry Pi Pico 2 MicroPython tutorial for VS Code | MicroPython Studio</title>
+<meta name="description" content="Install MicroPython on Raspberry Pi Pico 2, configure MicroPython Studio, connect the USB REPL, run a first LED program and manage files.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://niwantha33.github.io/micropython-studio/tutorial-pico-2.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Raspberry Pi Pico 2 MicroPython tutorial for VS Code | MicroPython Studio">
+<meta property="og:description" content="Install MicroPython on Raspberry Pi Pico 2, configure MicroPython Studio, connect the USB REPL, run a first LED program and manage files.">
+<meta property="og:url" content="https://niwantha33.github.io/micropython-studio/tutorial-pico-2.html">
+<link rel="stylesheet" href="./site-docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="header"><div class="container nav">
+<a class="brand" href="./"><span class="brand-mark" aria-hidden="true">µP</span>MicroPython Studio</a>
+<nav class="navlinks" aria-label="Main navigation"><a href="./">Home</a><a href="./getting-started.html">Get started</a><a href="./board-tutorials.html">Board tutorials</a><a href="./board-support.html">Firmware</a><a href="./troubleshooting.html">Troubleshooting</a><a href="./micropython-live-debugger.html">Live debugger</a></nav>
+</div></header>
+<main id="main">
+<section class="hero"><div class="container"><div class="eyebrow">RP2350 / Beginner MicroPython</div><h1>Program Raspberry Pi Pico 2 with VS Code.</h1><p class="lead">Set up MicroPython Studio, choose the correct firmware, connect over USB and run your first LED program.</p><div class="cta-row"><a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=niwantha33.micropython-studio">Install extension</a><a class="btn btn-secondary" href="https://micropython.org/download/RPI_PICO2/">Official MicroPython firmware</a></div></div></section>
+<section class="content"><div class="container"><h2>1. Prepare your board</h2><p>If ordinary MicroPython already works, skip flashing. Otherwise back up board files, open the <a href="https://micropython.org/download/RPI_PICO2/">official Raspberry Pi Pico 2 firmware page</a>, select a stable UF2 for this exact board, hold BOOTSEL while connecting USB, then copy the UF2 to the mounted bootloader drive. Wait for the board to restart. Do not use an image for a different Pico model.</p><p>Use a USB data cable. On Windows inspect the COM port in Device Manager; on Linux/macOS identify the new serial device. Close other terminals that own the same port.</p></div></section>
+<section class="content"><div class="container"><h2>2. Create a project in Studio</h2><ol><li>Install host Python 3 and the extension. Open the VS Code Command Palette.</li><li>Run <strong>MicroPython: Setup Development Environment</strong> and wait for success.</li><li>Run <strong>MicroPython: Create New Project</strong>. Select MicroPython, family <code>RP2</code>, board <code>Raspberry Pi Pico 2</code>, a new folder and the correct REPL/upload port.</li><li>Run <strong>MicroPython: Open Device Shell</strong>. Verify the prompt:</li></ol><pre><code>import sys
+print(sys.implementation.name)
+print(sys.platform)</code></pre><p>Expect <code>micropython</code> and <code>rp2</code>. This identifies the runtime family, not the exact board. Close the shell before other tools need the port.</p></div></section>
+<section class="content"><div class="container"><h2>3. Run your first program</h2><p>Save <code>hello.py</code> in your project's code folder and choose <strong>MicroPython: Run Script on Device</strong> with the file active. Do not overwrite an existing boot.py or main.py to test this.</p><pre><code>from machine import Pin
+from time import sleep
+
+led = Pin(&quot;LED&quot;, Pin.OUT)
+for i in range(5):
+    led.on()
+    sleep(0.5)
+    led.off()
+    sleep(0.5)
+    print(&quot;Blink&quot;, i + 1)</code></pre><div class="callout good">Expected: five numbered messages and five onboard LED flashes on official MicroPython firmware. This is an expected result, not a recorded hardware pass.</div></div></section>
+<section class="content"><div class="container"><h2>4. Manage files and packages</h2><p>Choose <strong>MicroPython: Refresh Device Files</strong> to browse files. To try a transfer, upload a new, uniquely named disposable file using <strong>MicroPython: Upload Current File to Device</strong>. Download it and compare with the original. Do not overwrite existing files. Use <strong>MicroPython: Install Package</strong> only when you have selected a reviewed package compatible with the firmware.</p></div></section>
+
+<section class="content"><div class="container"><h2>5. Debugging and next steps</h2><p>The Pico 2 debugger image remains a test-only candidate. Do not substitute a Pico 2 W or RP2040 image. Ordinary firmware supports the REPL workflow without Studio's special debug firmware. <a href="./board-support.html">Check exact firmware and qualification status</a>.</p><div class="link-grid"><a class="link-card" href="./troubleshooting.html"><strong>Connection problems?</strong><span>USB, COM port and recovery advice.</span></a><a class="link-card" href="./board-tutorials.html"><strong>Other board guides</strong><span>Choose another target.</span></a></div></div></section>
+</main>
+<footer class="footer"><div class="container footgrid"><span>MicroPython Studio · Independent open-source extension</span><a href="https://github.com/niwantha33/micropython-studio/issues">Report a problem</a></div></footer>
+</body>
+</html>
