@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32 MicroPython tutorial for VS Code | MicroPython Studio</title>
+<meta name="description" content="Install MicroPython on ESP32, configure MicroPython Studio, connect the USB REPL, run a first serial program and manage files.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://niwantha33.github.io/micropython-studio/tutorial-esp32.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ESP32 MicroPython tutorial for VS Code | MicroPython Studio">
+<meta property="og:description" content="Install MicroPython on ESP32, configure MicroPython Studio, connect the USB REPL, run a first serial program and manage files.">
+<meta property="og:url" content="https://niwantha33.github.io/micropython-studio/tutorial-esp32.html">
+<link rel="stylesheet" href="./site-docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="header"><div class="container nav">
+<a class="brand" href="./"><span class="brand-mark" aria-hidden="true">µP</span>MicroPython Studio</a>
+<nav class="navlinks" aria-label="Main navigation"><a href="./">Home</a><a href="./getting-started.html">Get started</a><a href="./board-tutorials.html">Board tutorials</a><a href="./board-support.html">Firmware</a><a href="./troubleshooting.html">Troubleshooting</a><a href="./micropython-live-debugger.html">Live debugger</a></nav>
+</div></header>
+<main id="main">
+<section class="hero"><div class="container"><div class="eyebrow">ESP32 / Beginner MicroPython</div><h1>Program ESP32 with VS Code.</h1><p class="lead">Set up MicroPython Studio, choose the correct firmware, connect over USB and run your first serial program.</p><div class="cta-row"><a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=niwantha33.micropython-studio">Install extension</a><a class="btn btn-secondary" href="https://micropython.org/download/ESP32_GENERIC/">Official MicroPython firmware</a></div></div></section>
+<section class="content"><div class="container"><h2>1. Prepare your board</h2><p>If ordinary MicroPython already works, skip flashing. Otherwise back up the board (a flash erase destroys existing data), identify the exact module and flash/PSRAM configuration, and consult the <a href="https://micropython.org/download/ESP32_GENERIC/">official ESP32 firmware and installation instructions</a> or your board manufacturer's specific instructions. Select the explicit serial port and follow the matching bootloader procedure, image format and flash address; do not reuse a different ESP32 variant's commands.</p><p>Use a USB data cable. On Windows inspect the COM port in Device Manager; on Linux/macOS identify the new serial device. Close other terminals that own the same port. Check the manufacturer's documentation for USB-UART or native USB selection and drivers.</p></div></section>
+<section class="content"><div class="container"><h2>2. Create a project in Studio</h2><ol><li>Install host Python 3 and the extension. Open the VS Code Command Palette.</li><li>Run <strong>MicroPython: Setup Development Environment</strong> and wait for success.</li><li>Run <strong>MicroPython: Create New Project</strong>. Select MicroPython, family <code>ESP</code>, board <code>esp32</code>, a new folder and the correct REPL/upload port.</li><li>Run <strong>MicroPython: Open Device Shell</strong>. Verify the prompt:</li></ol><pre><code>import sys
+print(sys.implementation.name)
+print(sys.platform)</code></pre><p>Expect <code>micropython</code> and <code>esp32</code>. This identifies the runtime family, not the exact board. Close the shell before other tools need the port.</p></div></section>
+<section class="content"><div class="container"><h2>3. Run your first program</h2><p>Save <code>hello.py</code> in your project's code folder and choose <strong>MicroPython: Run Script on Device</strong> with the file active. Do not overwrite an existing boot.py or main.py to test this.</p><pre><code>from time import sleep
+
+for i in range(5):
+    print(&quot;Hello from MicroPython&quot;, i + 1)
+    sleep(0.5)</code></pre><div class="callout good">Expected: five numbered messages in the device output. No GPIO assumptions or external wiring are required. This is an expected result, not a recorded hardware pass.</div><p>ESP32 development boards have different LED types and pins (some use addressable RGB LEDs or no user LED). Consult your exact board's schematic before driving GPIOs.</p></div></section>
+<section class="content"><div class="container"><h2>4. Manage files and packages</h2><p>Choose <strong>MicroPython: Refresh Device Files</strong> to browse files. To try a transfer, upload a new, uniquely named disposable file using <strong>MicroPython: Upload Current File to Device</strong>. Download it and compare with the original. Do not overwrite existing files. Use <strong>MicroPython: Install Package</strong> only when you have selected a reviewed package compatible with the firmware.</p></div></section>
+<section class="content"><div class="container"><h2>Optional: check Wi-Fi availability</h2><p>Run this only on an idle board you own, where wireless scanning is allowed. It enables the station interface and prints only the number of networks; it does not connect, send credentials or display SSIDs.</p><pre><code>import network
+
+wlan = network.WLAN(network.STA_IF)
+wlan.active(True)
+print(&quot;Networks found:&quot;, len(wlan.scan()))</code></pre><p>For remote development see <a href="./troubleshooting.html">WebREPL troubleshooting</a>. Use an isolated trusted network; standard WebREPL is not encrypted.</p></div></section>
+<section class="content"><div class="container"><h2>5. Debugging and next steps</h2><p>Do not assume the ordinary ESP32 has a released Studio native debugger. This guide covers USB serial development only. Ordinary firmware supports the REPL workflow without Studio's special debug firmware. <a href="./board-support.html">Check exact firmware and qualification status</a>.</p><div class="link-grid"><a class="link-card" href="./troubleshooting.html"><strong>Connection problems?</strong><span>USB, COM port and recovery advice.</span></a><a class="link-card" href="./board-tutorials.html"><strong>Other board guides</strong><span>Choose another target.</span></a></div></div></section>
+</main>
+<footer class="footer"><div class="container footgrid"><span>MicroPython Studio · Independent open-source extension</span><a href="https://github.com/niwantha33/micropython-studio/issues">Report a problem</a></div></footer>
+</body>
+</html>
