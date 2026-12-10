@@ -9,8 +9,16 @@ const publishedPages = [
     'index.html', 'getting-started.html', 'board-support.html',
     'troubleshooting.html', 'micropython-live-debugger.html'
 ];
+const translatedPages = {
+    "getting-started-es.html": "es",
+    "getting-started-de.html": "de",
+    "getting-started-fr.html": "fr",
+    "getting-started-pt-br.html": "pt-BR",
+    "getting-started-zh-cn.html": "zh-CN",
+    "getting-started-ja.html": "ja"
+};
 const publishedAssets = [
-    ...publishedPages, 'site-docs.css', 'robots.txt', 'sitemap.xml'
+    ...publishedPages, ...Object.keys(translatedPages), 'site-docs.css', 'robots.txt', 'sitemap.xml'
 ];
 const content = (name) => fs.readFileSync(path.join(published, name), 'utf8');
 
@@ -49,7 +57,7 @@ suite('GitHub Pages public documentation', () => {
     });
 
     test('all relative HTML and stylesheet links resolve within the deployed site', () => {
-        for (const name of publishedPages) {
+        for (const name of [...publishedPages, ...Object.keys(translatedPages)]) {
             const page = content(name);
             for (const [, href] of page.matchAll(/href=["'](\.\/[^"'#?]*)["']/g)) {
                 const resolved = path.resolve(published, href === './' ? 'index.html' : href);
@@ -89,7 +97,7 @@ suite('GitHub Pages public documentation', () => {
         assert.ok(help.includes('without touching flash'));
     });
 
-    test('published sitemap contains all five public pages and the correct base URL', () => {
+    test('published sitemap contains public pages and translations with the correct base URL', () => {
         const xml = content('sitemap.xml');
         for (const name of publishedPages) {
             const expected = 'https://niwantha33.github.io/micropython-studio/' +
@@ -133,6 +141,31 @@ suite('GitHub Pages public documentation', () => {
         assert.strictEqual(app.name, 'MicroPython Studio');
         assert.strictEqual(app.offers.price, '0');
         assert.ok(!app.aggregateRating && !app.review);
+    });
+
+    test('localized quick starts have self-canonicals, reciprocal language links and registered commands', () => {
+        const pages = { 'getting-started.html': 'en', ...translatedPages };
+        const base = 'https://niwantha33.github.io/micropython-studio/';
+        const commands = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+            .contributes.commands.map(command => command.title);
+        const required = ['MicroPython: Setup Development Environment', 'MicroPython: Create New Project',
+            'MicroPython: Open Device Shell', 'MicroPython: Run Script on Device', 'MicroPython: Refresh Device Files'];
+        const sitemap = content('sitemap.xml');
+        for (const [name, lang] of Object.entries(pages)) {
+            const page = content(name);
+            assert.ok(page.includes('<html lang="' + lang + '">'), name);
+            assert.ok(page.includes('rel="canonical" href="' + base + name + '"'), name);
+            assert.ok(page.includes('<main id="main">') && page.includes('href="#main"'), name);
+            assert.ok(sitemap.includes('<loc>' + base + name + '</loc>'), name);
+            assert.ok(page.includes('hreflang="x-default" href="' + base + 'getting-started.html"'), name);
+            for (const [other, code] of Object.entries(pages)) {
+                assert.ok(page.includes('hreflang="' + code + '" href="' + base + other + '"'), name + ' -> ' + other);
+                assert.ok(page.includes('href="./' + other + '"'), name + ' missing language navigation');
+            }
+            for (const command of required) {
+                assert.ok(commands.includes(command) && page.includes(command), name + ': ' + command);
+            }
+        }
     });
 
     test('help pages include readable links, keyboard focus and reduced-motion styling', () => {
