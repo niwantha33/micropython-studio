@@ -15,9 +15,9 @@ suite('FM05/FM06 comparison and syntax checks', () => {
         const text = 'raise RuntimeError("must not execute")';
         const execute = (program, args, options, done) => {
             assert.strictEqual(program, '/studio/python');
-            assert.deepStrictEqual(args.slice(0, 4), ['-I', '-S', '-B', '-c']);
-            assert.ok(args[4].includes('compile(source,'));
-            assert.ok(!args[4].includes(text));
+            assert.deepStrictEqual(args.slice(0, 6), ['-I', '-S', '-B', '-W', 'ignore', '-c']);
+            assert.ok(args[6].includes('compile(source,'));
+            assert.ok(!args[6].includes(text));
             assert.strictEqual(options.shell, false);
             assert.strictEqual(options.timeout, 5000);
             const stdin = new EventEmitter();

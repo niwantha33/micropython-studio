@@ -8,7 +8,7 @@ const SCRIPT = [
     'try:',
     '    compile(source, "<studio-editor>", "exec", dont_inherit=True)',
     'except SyntaxError as e:',
-    '    print(json.dumps({"kind":"syntax","message":e.msg,"line":e.lineno,"column":e.offset,"endLine":getattr(e,"end_lineno",None),"endColumn":getattr(e,"end_offset",None)}))',
+    '    print(json.dumps({"kind":"syntax","message":e.msg,"line":e.lineno or 1,"column":e.offset or 1,"endLine":getattr(e,"end_lineno",None),"endColumn":getattr(e,"end_offset",None)}))',
     'else:',
     '    print(json.dumps({"kind":"ok"}))'
 ].join('\n');
@@ -28,7 +28,7 @@ function checkSource(python, text, execute = execFile) {
     return new Promise((resolve, reject) => {
         // Isolated interpreter, no site imports, no bytecode output, no shell.
         // The editor buffer is stdin data only; never import or execute it.
-        const child = execute(python, ['-I', '-S', '-B', '-c', SCRIPT], {
+        const child = execute(python, ['-I', '-S', '-B', '-W', 'ignore', '-c', SCRIPT], {
             timeout: 5000, maxBuffer: 64 * 1024, windowsHide: true, shell: false
         }, (error, stdout, stderr) => {
             if (error || String(stderr || '').trim()) {

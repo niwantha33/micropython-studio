@@ -45,7 +45,7 @@ function registerLiveSyntax(context, { getPython, output }) {
         const doc = vscode.window.activeTextEditor?.document;
         if (!supported(doc)) { status.hide(); return; }
         const current = results.get(doc.uri.toString());
-        const state = !enabled() ? 'Off' : current?.version === doc.version ? current.label : 'Waiting';
+        const state = current?.version === doc.version ? current.label + (enabled() ? '' : ' (manual)') : !enabled() ? 'Off' : 'Waiting';
         status.text = '$(checklist) MCU Syntax: ' + state;
         status.tooltip = 'Host CPython syntax check only; click to check now. Does not run code or establish firmware compatibility.';
         status.show();
@@ -131,7 +131,15 @@ function registerLiveSyntax(context, { getPython, output }) {
     context.subscriptions.push(diagnostics, status,
         vscode.workspace.onDidOpenTextDocument(doc => enqueue(doc)),
         vscode.workspace.onDidChangeTextDocument(event => {
-            if (event.contentChanges.length) enqueue(event.document);
+            if (!event.contentChanges.length) return;
+            if (!enabled()) {
+                pending.delete(event.document.uri.toString());
+                results.delete(event.document.uri.toString());
+                diagnostics.delete(event.document.uri);
+                updateStatus();
+                return;
+            }
+            enqueue(event.document);
         }),
         vscode.workspace.onDidSaveTextDocument(doc => enqueue(doc)),
         vscode.workspace.onDidCloseTextDocument(doc => {
@@ -162,8 +170,9 @@ function registerLiveSyntax(context, { getPython, output }) {
             const config = vscode.workspace.getConfiguration(CONFIG);
             const next = !config.get(KEY, true);
             try {
-                await config.update(KEY, next, vscode.ConfigurationTarget.Global);
-                void vscode.window.showInformationMessage('Global live syntax checking ' + (next ? 'enabled' : 'disabled') + '. Workspace overrides may take precedence.');
+                const target = vscode.workspace.workspaceFolders?.length ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+                await config.update(KEY, next, target);
+                void vscode.window.showInformationMessage('Live syntax checking ' + (next ? 'enabled' : 'disabled') + '.');
             } catch (error) { void vscode.window.showErrorMessage('Cannot change syntax setting: ' + error.message); }
         }),
         new vscode.Disposable(() => {
