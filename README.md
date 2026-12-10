@@ -61,6 +61,8 @@ Check the [board and firmware support matrix](https://niwantha33.github.io/micro
 
 ## Tutorials and examples
 
+[Board-specific tutorials for Pico, Pico W, Pico 2, Pico 2 W, ESP32 and ESP32-S3](https://niwantha33.github.io/micropython-studio/board-tutorials.html).
+
 - [Nine educational projects: GPIO, periodic tasks, asyncio, files, Wi-Fi, memory, debugging and CircuitPython](https://github.com/niwantha33/micropython-studio/tree/main/examples/education).
 
 - Start with the LED example above using ordinary MicroPython firmware.

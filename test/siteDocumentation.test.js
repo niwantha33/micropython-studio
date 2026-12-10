@@ -7,7 +7,8 @@ const root = path.join(__dirname, '..');
 const published = path.join(root, 'docs');
 const publishedPages = [
     'index.html', 'getting-started.html', 'board-support.html',
-    'troubleshooting.html', 'micropython-live-debugger.html'
+    'troubleshooting.html', 'micropython-live-debugger.html',
+    'board-tutorials.html', 'tutorial-pico.html', 'tutorial-pico-w.html', 'tutorial-pico-2.html', 'tutorial-pico-2-w.html', 'tutorial-esp32.html', 'tutorial-esp32-s3.html'
 ];
 const publishedAssets = [
     ...publishedPages, 'site-docs.css', 'robots.txt', 'sitemap.xml'
@@ -89,7 +90,7 @@ suite('GitHub Pages public documentation', () => {
         assert.ok(help.includes('without touching flash'));
     });
 
-    test('published sitemap contains all five public pages and the correct base URL', () => {
+    test('published sitemap contains all public pages and the correct base URL', () => {
         const xml = content('sitemap.xml');
         for (const name of publishedPages) {
             const expected = 'https://niwantha33.github.io/micropython-studio/' +
@@ -133,6 +134,25 @@ suite('GitHub Pages public documentation', () => {
         assert.strictEqual(app.name, 'MicroPython Studio');
         assert.strictEqual(app.offers.price, '0');
         assert.ok(!app.aggregateRating && !app.review);
+    });
+
+    test('board tutorials keep firmware and debugger support separate', () => {
+        const boards = {
+            'pico': 'RPI_PICO', 'pico-w': 'RPI_PICO_W',
+            'pico-2': 'RPI_PICO2', 'pico-2-w': 'RPI_PICO2_W',
+            'esp32': 'ESP32_GENERIC', 'esp32-s3': 'ESP32_GENERIC_S3'
+        };
+        for (const [slug, firmware] of Object.entries(boards)) {
+            const name = 'tutorial-' + slug + '.html';
+            const page = content(name);
+            assert.ok(content('board-tutorials.html').includes('./' + name), name);
+            assert.ok(page.includes('https://micropython.org/download/' + firmware + '/'), name);
+            assert.ok(page.includes('MicroPython: Run Script on Device'), name);
+            assert.ok(page.includes('expected result, not a recorded hardware pass'), name);
+            assert.ok(page.includes('./board-support.html'), name);
+            if (slug.startsWith('esp32')) assert.ok(!page.includes('Pin("LED"'), name);
+        }
+        assert.ok(content('tutorial-esp32-s3.html').includes('preview, not a stable release'));
     });
 
     test('help pages include readable links, keyboard focus and reduced-motion styling', () => {

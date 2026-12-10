@@ -77,9 +77,9 @@ class EducationalExamples(unittest.TestCase):
         async def sleep_ms(_):
             await asyncio.sleep(0)
 
-        fake_asyncio = types.SimpleNamespace(
-            sleep_ms=sleep_ms, gather=asyncio.gather, run=asyncio.run)
-        output = run_example("04-asyncio/async_tasks.py", {"asyncio": fake_asyncio})
+        # Keep the real asyncio module available to the host event-loop policy.
+        with patch.object(asyncio, "sleep_ms", sleep_ms, create=True):
+            output = run_example("04-asyncio/async_tasks.py")
         lines = output.splitlines()
         self.assertEqual([x for x in lines if x.startswith("fast ")],
                          [f"fast {i}" for i in range(1, 6)])
