@@ -39,6 +39,7 @@ const groups = {
         "openWebReplTerminal",
         "openDeviceDashboard",
         "refreshMcuSidebar",
+        "showDeviceConnectionStatus",
         "hardResetDevice",
         "flashFirmware",
         "downloadFirmware"
