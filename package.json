@@ -427,6 +427,16 @@
         "title": "MicroPython: Edit Device File (USB)",
         "category": "MicroPython Studio",
         "icon": "$(edit)"
+      },
+      {
+        "command": "micropython-ide.chooseRunPort",
+        "title": "MicroPython: Choose Run Transport",
+        "category": "MicroPython Studio"
+      },
+      {
+        "command": "micropython-ide.openWebReplTerminal",
+        "title": "MicroPython: Open WebREPL Terminal",
+        "category": "MicroPython Studio"
       }
     ],
     "menus": {

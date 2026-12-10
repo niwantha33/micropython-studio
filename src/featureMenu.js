@@ -27,6 +27,7 @@ const groups = {
         "refreshMcuFolder",
         "updateDevicePort",
         "openShell",
+        "openWebReplTerminal",
         "openDeviceDashboard",
         "openMcuConfig",
         "refreshMcuSidebar",
@@ -36,6 +37,7 @@ const groups = {
     ],
     "Run & Simulation": [
         "chooseRunTarget",
+        "chooseRunPort",
         "mountMainFolder",
         "runThisScriptOnMcuConsole",
         "stopRun",
@@ -64,7 +66,8 @@ const contextual = {
     "renameDeviceFile": "device",
     "deleteDeviceFile": "device",
     "deleteDeviceFolder": "device",
-    "uploadFolderToDevice": "local"
+    "uploadFolderToDevice": "local",
+    "openMcuRuntimeTool": "runtime"
 };
 
 function registerFeatureMenu(context) {
@@ -80,9 +83,9 @@ function registerFeatureMenu(context) {
             const item = new vscode.TreeItem(command.title.replace(/^MicroPython: /, ''));
             const scope = contextual[node.id];
             if (scope) {
-                item.description = scope === 'device' ? 'Device Files context' : 'Local Explorer context';
-                item.tooltip = 'Use the context menu on the corresponding file or folder.';
-                item.command = { command: prefix + 'openFileManager', title: 'Open File Manager' };
+                item.description = scope === 'device' ? 'Device Files context' : scope === 'runtime' ? 'MCU Runtime context' : 'Local Explorer context';
+                item.tooltip = scope === 'runtime' ? 'Choose a tool in the MCU Runtime view.' : 'Use the context menu on the corresponding file or folder.';
+                item.command = scope === 'runtime' ? { command: 'workbench.view.debug', title: 'Open MCU Runtime' } : scope === 'local' ? { command: 'workbench.view.explorer', title: 'Open Local Explorer' } : { command: prefix + 'openFileManager', title: 'Open File Manager' };
             } else {
                 item.command = { command: command.command, title: command.title };
             }

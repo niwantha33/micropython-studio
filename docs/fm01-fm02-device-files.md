@@ -10,7 +10,7 @@
 
 ## Feature visibility audit
 
-All 44 manifest-contributed commands map exactly once to five Feature Menu headings. Context-dependent actions are linked to their appropriate Explorer context rather than invoked without a file/folder. Existing command palette, Explorer, Debug and welcome entries remain intact. Internal commands (e.g. runCodeSnippet, chooseRunPort, openWebReplTerminal) are outside this contributed-command count; audit their owning UI separately before claiming full discoverability. A manifest coverage test enforces exact membership, not correctness of every handler or live GUI operation.
+All 46 manifest-contributed commands map exactly once to five Feature Menu headings. Context-dependent actions are linked to their appropriate Explorer context rather than invoked without a file/folder. Existing command palette, Explorer, Debug and welcome entries remain intact. The previously internal transport selection and WebREPL commands are now publicly contributed; runCodeSnippet remains an AI-internal argument-taking command. The MCU runtime dispatcher is context-only and opens Debug rather than silently invoking without an argument. Other internal command references and non-command webview controls need GUI qualification before claiming full discoverability. A manifest coverage test enforces exact membership, not correctness of every handler or live GUI operation.
 
 ### Project & Files
 
@@ -37,6 +37,7 @@ All 44 manifest-contributed commands map exactly once to five Feature Menu headi
 - refreshMcuFolder
 - updateDevicePort
 - openShell
+- openWebReplTerminal
 - openDeviceDashboard
 - openMcuConfig
 - refreshMcuSidebar
@@ -47,6 +48,7 @@ All 44 manifest-contributed commands map exactly once to five Feature Menu headi
 ### Run & Simulation
 
 - chooseRunTarget
+- chooseRunPort
 - mountMainFolder
 - runThisScriptOnMcuConsole
 - stopRun
@@ -61,7 +63,7 @@ All 44 manifest-contributed commands map exactly once to five Feature Menu headi
 - flashDebugFirmware
 - showDebuggerDetails
 - openLegacyDebugPanel
-- openMcuRuntimeTool
+- openMcuRuntimeTool — runtime context
 - openMemoryAnalyzer
 
 ### Tools & AI
