@@ -64,6 +64,22 @@ suite('FM07/FM08 backup and transfer safety', () => {
             assert.strictEqual(store.list().records.length, 1);
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
+    test('unexpected creation status retains backup and blocks automatic retries', async () => {
+        const dir = temp();
+        try {
+            const store = new BackupStore(dir);
+            let calls = 0;
+            const writer = createGuardedWriter({ runCodeSilently: async script => {
+                calls++;
+                return { stdout: script.match(/MPS_[0-9a-f]+:/)[0] + 'UNKNOWN' };
+            } }, store);
+            const args = ['/new.py', 'aa', null, Buffer.from('new')];
+            await assert.rejects(writer.write(...args), /uncertain.*Host backup/);
+            await assert.rejects(writer.write(...args), /Prior write outcome/);
+            assert.strictEqual(calls, 1);
+            assert.strictEqual(store.list().records.length, 1);
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
     test('transfer destinations reject escapes, unsupported files and duplicate names', () => {
         assert.strictEqual(destination('/lib', 'main.py'), '/lib/main.py');
         assert.strictEqual(destination('/', 'main.py'), '/main.py');
