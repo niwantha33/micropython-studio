@@ -73,6 +73,16 @@ class HardwareSandboxTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 sandbox.generate_project(project, "Pico", "COM6")
 
+    def test_project_upload_verifies_exact_bytes_not_terminal_newlines(self):
+        for expected in (b"print(42)\n", b"print(42)\r\n", b"print(42)  \r\n"):
+            session = SimpleNamespace(code=lambda source: expected.hex() + "\r\n")
+            sandbox.verify_uploaded_bytes(session, "/fixture.py", expected)
+            with self.assertRaisesRegex(RuntimeError, "content mismatch"):
+                sandbox.verify_uploaded_bytes(session, "/fixture.py", expected + b" ")
+        session = SimpleNamespace(code=lambda source: "not-hex\r\n")
+        with self.assertRaisesRegex(RuntimeError, "Invalid uploaded file hex"):
+            sandbox.verify_uploaded_bytes(session, "/fixture.py", b"abc")
+
     def test_flash_hash_board_and_offset_guards(self):
         with tempfile.TemporaryDirectory() as root:
             image = Path(root) / "firmware with space.bin"

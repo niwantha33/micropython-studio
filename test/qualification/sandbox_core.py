@@ -176,6 +176,19 @@ def node_request(op, **fields):
     return json.loads(result.stdout)
 
 
+def verify_uploaded_bytes(session, remote_path, expected):
+    """Compare file bytes, not REPL terminal line endings or stripped text."""
+    raw = session.code("import binascii; print(binascii.hexlify(open(" +
+                       repr(remote_path) + ", 'rb').read()).decode())").strip()
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{2})*", raw):
+        raise RuntimeError("Invalid uploaded file hex evidence")
+    actual = bytes.fromhex(raw)
+    if actual != expected:
+        raise RuntimeError("Uploaded code content mismatch: expected %d bytes SHA256 %s; actual %d bytes SHA256 %s" %
+                           (len(expected), hashlib.sha256(expected).hexdigest(),
+                            len(actual), hashlib.sha256(actual).hexdigest()))
+
+
 def generate_project(directory, profile, port, debug_port=""):
     directory.mkdir(parents=True, exist_ok=False)
     main = directory / "main"
@@ -649,9 +662,7 @@ def run_sandbox(config, emit):
                     reopen()
                 path = remote + "/renamed.py"
                 expected = (main / "main.py").read_text(encoding="utf-8")
-                result = session.code("print(open(" + repr(path) + ").read())").rstrip()
-                if result != expected.rstrip():
-                    raise RuntimeError("Uploaded code content mismatch")
+                verify_uploaded_bytes(session, path, (main / "main.py").read_bytes())
                 if session.code("exec(open(" + repr(path) + ").read())").strip() != "42":
                     raise RuntimeError("Uploaded code execution mismatch")
                 changed = expected.replace("worker(41)", "worker(99)")
@@ -665,6 +676,7 @@ def run_sandbox(config, emit):
                     reopen()
                 session.code("import os; os.remove(" + repr(path) + "); os.rename(" +
                              repr(remote + "/main.py") + "," + repr(path) + ")")
+                verify_uploaded_bytes(session, path, (main / "main.py").read_bytes())
                 if session.code("exec(open(" + repr(path) + ").read())").strip() != "100":
                     raise RuntimeError("Updated code execution mismatch")
                 session.code("import os; os.mkdir(" + repr(remote + "/empty") + "); os.rmdir(" +
