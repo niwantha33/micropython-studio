@@ -26,7 +26,8 @@ const groups = {
         "enableFileAutoSync",
         "disableFileAutoSync",
         "stopAllFileAutoSync",
-        "showFileSyncStatus"
+        "showFileSyncStatus",
+        "compareFileWithMcu"
     ],
     "Device & Firmware": [
         "refreshMcuFolder",
@@ -63,6 +64,8 @@ const groups = {
         "installPackage",
         "compileToBytecode",
         "generateFlowchart",
+        "checkPythonSyntax",
+        "togglePythonSyntax",
         "enterAiAssistance"
     ]
 };
