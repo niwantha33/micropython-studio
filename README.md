@@ -26,7 +26,7 @@ for _ in range(10):
     sleep(0.5)
 ```
 
-5. With the file active, run **MicroPython: Run Script on Device**. The onboard LED should blink ten times at half-second intervals (five on/off cycles).
+5. With the file active, run **MicroPython: Run Script on Device**. The onboard LED should toggle every half second for five on/off cycles.
 
 The example uses the named LED on Pico 2 W; other boards may require a different GPIO or API. Ordinary editing, running and USB file transfer do not require special debugger firmware. To explore board files, run **MicroPython: Refresh Device Files**. For an interactive prompt, run **MicroPython: Open Device Shell**.
 
@@ -69,7 +69,7 @@ Check the [board and firmware support matrix](https://niwantha33.github.io/micro
 
 ---
 
-## Real debugging on real hardware — 2.7.0
+## Live hardware debugging — 2.7.0 evidence
 
 ![MicroPython Studio native VS Code debugging on Pico 2 W, paused at a source breakpoint with locals, call stack, MCU Project, MCU Runtime and REPL output](resource/mps_v270_debugger_main.png)
 
@@ -92,7 +92,7 @@ Physical hardware qualification passed on a dedicated RP2350 test board with com
 ### Start native debugging
 
 1. Check the [board-specific debugger firmware matrix](https://niwantha33.github.io/micropython-studio/board-support.html) and ensure compatible firmware is already installed on the exact board.
-2. Connect the board's **REPL/upload COM port** normally. Select **Start Debug**, or use F5 and choose **MicroPython Studio — Native Debugger**.
+2. Connect the board's **REPL/upload COM port** normally. Select **Start Debug Session**, or use F5 and choose **MicroPython Studio — Native Debugger**.
 3. When prompted, select the **separate debugger CDC/COM port**. The native debugger only attaches to the frozen debugger; it never uploads Python helper files, overwrites `boot.py`, or flashes firmware.
 4. Set a source breakpoint in a `.py` function. When the firmware confirms its slot, the native Breakpoints pane marks it verified. Use VS Code stepping and inspect Variables/Call Stack. Unmapped source locations remain labelled as such instead of being guessed.
 5. To use the classic debugger/RTA panel by itself, run `MicroPython: Open Legacy Debug & RTA Panel`. Close any existing debug connection before switching modes.
