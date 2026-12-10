@@ -117,6 +117,12 @@
           "default": "",
           "scope": "machine",
           "description": "Absolute path to the host CPython executable used to create the Studio virtual environment. Leave empty for automatic detection. Existing virtual environments are reused."
+        },
+        "micropython-ide.liveSyntaxChecking": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Check open MicroPython project Python buffers with the Studio host CPython compiler, without executing user code. Not a MicroPython firmware or API compatibility check."
         }
       }
     },
@@ -467,6 +473,24 @@
         "title": "MicroPython: Show File Sync Status",
         "category": "MicroPython Studio",
         "icon": "$(list-tree)"
+      },
+      {
+        "command": "micropython-ide.compareFileWithMcu",
+        "title": "MicroPython: Compare Local File with MCU",
+        "category": "MicroPython Studio",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "micropython-ide.checkPythonSyntax",
+        "title": "MicroPython: Check Python Syntax Now",
+        "category": "MicroPython Studio",
+        "icon": "$(check)"
+      },
+      {
+        "command": "micropython-ide.togglePythonSyntax",
+        "title": "MicroPython: Toggle Live Python Syntax Checking",
+        "category": "MicroPython Studio",
+        "icon": "$(pulse)"
       }
     ],
     "menus": {
@@ -603,6 +627,11 @@
           "command": "micropython-ide.disableFileAutoSync",
           "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml) && !explorerResourceIsFolder",
           "group": "micropythonSync"
+        },
+        {
+          "command": "micropython-ide.compareFileWithMcu",
+          "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml) && !explorerResourceIsFolder",
+          "group": "micropythonSync"
         }
       ],
       "view/title": [
@@ -709,6 +738,16 @@
           "command": "micropython-ide.saveLocalToDevice",
           "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml)",
           "group": "navigation@90"
+        },
+        {
+          "command": "micropython-ide.compareFileWithMcu",
+          "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml)",
+          "group": "navigation@91"
+        },
+        {
+          "command": "micropython-ide.checkPythonSyntax",
+          "when": "resourceLangId == python && (resourceScheme == file || resourceScheme == mps-device)",
+          "group": "navigation@92"
         }
       ]
     },

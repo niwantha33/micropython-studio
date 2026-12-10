@@ -2046,6 +2046,19 @@ function activate(context) {
         refresh: () => deviceFileExplorer.refresh(),
         output: outputChannel
     });
+    require('./fileCompare').registerFileCompare(context, {
+        connection: connectionManager,
+        queue: wsQueue,
+        getSelection: () => ({
+            port: gRemoteDevicePort, configPath: gDeviceConfigPath,
+            codeDir: gDeviceCodeDir, firmware: gDeviceFirmware,
+            deviceRoot: isXBeeDevice() ? '/flash' : '/'
+        })
+    });
+    require('./liveSyntax').registerLiveSyntax(context, {
+        getPython: () => getVenvPythonPath(getVenvPythonPathFolder()),
+        output: outputChannel
+    });
     require('./featureMenu').registerFeatureMenu(context);
     context.subscriptions.push(vscode.commands.registerCommand('micropython-ide.openFileManager', async () => {
         await vscode.commands.executeCommand('workbench.view.explorer');
