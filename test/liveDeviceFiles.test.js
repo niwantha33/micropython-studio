@@ -51,6 +51,7 @@ suite('FM01/FM02 device file management', () => {
         await assert.rejects(readRemote(fake('aabb:6'), '/main.py'), /Invalid/);
         const args = ['/main.py', 'aabb', Buffer.from('hi'), Buffer.from('bye')];
         await saveRemote(fake('OK'), ...args);
+        await assert.rejects(saveRemote(fake('unexpected status'), ...args), /uncertain.*\.bak.*\.tmp/);
         await assert.rejects(saveRemote(fake('CONFLICT'), ...args), /changed/);
         await assert.rejects(saveRemote(fake('IDENTITY'), ...args), /physical device/);
         await assert.rejects(saveRemote({ runCodeSilently: async () => { throw Error('lost'); } }, ...args), /uncertain.*Recovery files/);

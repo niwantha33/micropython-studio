@@ -52,7 +52,8 @@ suite('FM03/FM04 guarded file save and synchronization', () => {
         await createRemote(fake('OK'), '/a.py', 'aabb', Buffer.from('abc'));
         await assert.rejects(createRemote(fake('CONFLICT'), '/a.py', 'aabb', Buffer.from('abc')), /appeared/);
         await assert.rejects(createRemote(fake('IDENTITY'), '/a.py', 'aabb', Buffer.from('abc')), /physical device/);
-        await assert.rejects(createRemote(fake('no acknowledgement'), '/a.py', 'aabb', Buffer.from('abc')), /uncertain/);
+        await assert.rejects(createRemote(fake('no acknowledgement'), '/a.py', 'aabb', Buffer.from('abc')), /uncertain.*\.mps-.*\.tmp/);
+        await assert.rejects(createRemote({ runCodeSilently: async () => ({ stdout: '' }) }, '/a.py', 'aabb', Buffer.from('abc')), /uncertain.*\.tmp/);
     });
     test('coalesces rapid saves and never overlaps workers', async () => {
         let release, calls = 0, active = 0, max = 0;

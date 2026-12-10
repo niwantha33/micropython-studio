@@ -143,7 +143,7 @@ async function saveRemote(connection, path, identity, baseline, next) {
     if (status === 'CONFLICT') throw new Error('Device file changed or disappeared. Save blocked; keep your edits and reopen the device copy for comparison.');
     if (status === 'IDENTITY') throw new Error('Different physical device detected. Save blocked.');
     if (status === 'COLLISION') throw new Error('Recovery filename already exists. Save blocked.');
-    throw new Error('Unknown save result. Inspect device and recovery files before retrying: ' + op.backup + ' and ' + op.stage);
+    throw new Error('Unknown save result; outcome is uncertain. Inspect device and recovery files before retrying: ' + op.backup + ' and ' + op.stage);
 }
 
 
@@ -197,7 +197,7 @@ async function createRemote(connection, path, identity, next) {
     if (status === 'IDENTITY') throw new Error('Different physical device detected. Creation blocked.');
     if (status === 'CONFLICT') throw new Error('Device file appeared since inspection. Creation blocked.');
     if (status === 'COLLISION') throw new Error('Staging filename already exists. Creation blocked.');
-    throw new Error('Unknown creation result. Inspect device and staging file: ' + op.stage);
+    throw new Error('Unknown creation result; outcome is uncertain. Inspect device and staging file before retrying: ' + op.stage);
 }
 
 module.exports = { MAX_BYTES, validatePath, validateText, responseLine, buildSave, readRemote, saveRemote, buildCreate, createRemote };
