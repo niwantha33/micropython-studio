@@ -2214,8 +2214,8 @@ function createStatusBar(context) {
     const version = context.extension.packageJSON.version;
     const versionItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 106);
     versionItem.text = `$(circuit-board) MPS v${version}`;
-    versionItem.tooltip = `MicroPython Studio v${version} — Click to create new project`;
-    versionItem.command = 'micropython-ide.createNewProject';
+    versionItem.tooltip = `MicroPython Studio v${version} — Search all Studio features`;
+    versionItem.command = 'micropython-ide.searchStudioFeatures';
     versionItem.show();
     context.subscriptions.push(versionItem);
 
@@ -2324,6 +2324,25 @@ function createStatusBar(context) {
     simulatorButton.command = 'micropython-ide.startSimulator';
     simulatorButton.show();
     context.subscriptions.push(simulatorButton);
+
+    // Keep core development controls visible; secondary actions are in
+    // Quick Actions and the searchable feature catalog. Full mode preserves
+    // the original status bar layout without recreating items.
+    const secondaryToolbar = [flashButton, sourceCheckButton, debugAdapterStatusBarItem,
+        memoryButton, dashboardButton, webReplButton, simulatorButton];
+    const applyToolbarMode = () => {
+        const mode = vscode.workspace.getConfiguration('micropython-ide').get('quickToolbarMode', 'compact');
+        const full = require('./featureMenuModel').isFullToolbar(mode);
+        for (const item of secondaryToolbar) {
+            if (full) item.show();
+            else item.hide();
+        }
+    };
+    applyToolbarMode();
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+        if (event.affectsConfiguration('micropython-ide.quickToolbarMode')) applyToolbarMode();
+    }));
+
 
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.enterAiAssistance', () => {
