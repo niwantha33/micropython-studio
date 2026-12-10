@@ -296,6 +296,28 @@
         "test/qualification/launch.cjs"
       ],
       "critical": true
+    },
+    {
+      "id": "EDU",
+      "name": "Educational examples (host-only)",
+      "python": [
+        "test_educational_examples.py"
+      ],
+      "js": [],
+      "paths": [
+        "examples/education/README.md",
+        "examples/education/01-hello/hello.py",
+        "examples/education/02-pico-led/blink.py",
+        "examples/education/03-periodic-task/periodic.py",
+        "examples/education/04-asyncio/async_tasks.py",
+        "examples/education/05-file-logging/log_demo.py",
+        "examples/education/06-wifi-scan/scan.py",
+        "examples/education/07-memory-gc/heap_demo.py",
+        "examples/education/08-debugger/debug_demo.py",
+        "examples/education/09-circuitpython/code.py",
+        "test/test_educational_examples.py"
+      ],
+      "critical": true
     }
   ]
 }
