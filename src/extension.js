@@ -850,7 +850,7 @@ function activate(context) {
     // Run on Host (mpremote mount) or Run on MCU (using direct com)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.mountMainFolder', async (uri) => {
-            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+            if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('Run requires a local file. Save device edits with Ctrl+S and download a local copy first.');
                 return;
             }
@@ -1174,7 +1174,7 @@ function activate(context) {
     // Upload the selected local file to its mirrored device path.
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.uploadFileToDevice', async (uri) => {
-            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+            if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
                 return;
             }
@@ -1749,7 +1749,7 @@ function activate(context) {
     // Compile .py to .mpy bytecode using mpy_cross
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.compileToBytecode', async (uri) => {
-            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+            if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
                 return;
             }
@@ -1988,7 +1988,7 @@ function activate(context) {
     // Generate flowchart from .py file using code2flow
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.generateFlowchart', async (uri) => {
-            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+            if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
                 return;
             }

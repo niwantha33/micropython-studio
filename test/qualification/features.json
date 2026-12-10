@@ -266,23 +266,31 @@
     },
     {
       "id": "PROJECT",
-      "name": "Project creation / bytecode / flowchart",
+      "name": "Offline project creation / host scaffolding (bytecode and flowchart execution not covered)",
       "python": [],
-      "js": [],
-      "paths": [
-        "src/extension.js"
+      "js": [
+        "projectCreation.test.js"
       ],
-      "critical": false
+      "paths": [
+        "src/extension.js",
+        "src/createNewProject.js",
+        "src/pathSafety.js"
+      ],
+      "critical": true
     },
     {
       "id": "SIM",
-      "name": "User-facing simulator",
+      "name": "Simulator safety / artifact verification (emulation execution not covered)",
       "python": [],
-      "js": [],
-      "paths": [
-        "src/extension.js"
+      "js": [
+        "simulatorQualification.test.js"
       ],
-      "critical": false
+      "paths": [
+        "src/extension.js",
+        "src/simulator.js",
+        "resource/simulator-manifest.json"
+      ],
+      "critical": true
     },
     {
       "id": "QUAL",
