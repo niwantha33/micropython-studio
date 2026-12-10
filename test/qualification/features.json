@@ -76,14 +76,17 @@
       "name": "Host Python / development environment setup",
       "python": [],
       "js": [
-        "pythonCommand.test.js"
+        "pythonCommand.test.js",
+        "onboardingPorts.test.js"
       ],
       "paths": [
         "src/pythonCommand.js",
         "src/setupEnv.js",
         "src/runCommand.js",
         "src/extension.js",
-        "package.json"
+        "package.json",
+        "src/onboardingPorts.js",
+        "src/createNewProject.js"
       ],
       "critical": true
     },
