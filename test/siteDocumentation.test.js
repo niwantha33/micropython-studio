@@ -100,6 +100,42 @@ suite('GitHub Pages public documentation', () => {
         assert.ok(content('robots.txt').includes('/micropython-studio/sitemap.xml'));
     });
 
+    test('search and social metadata is unique, canonical and points to published assets', () => {
+        const titles = new Set();
+        const descriptions = new Set();
+        const base = 'https://niwantha33.github.io/micropython-studio/';
+        for (const name of publishedPages) {
+            const page = content(name);
+            const title = /<title>([^<]+)<\/title>/.exec(page);
+            const description = /<meta name="description" content="([^"]+)">/.exec(page);
+            assert.ok(title && description, name);
+            assert.ok(!titles.has(title[1]) && !descriptions.has(description[1]), name);
+            titles.add(title[1]);
+            descriptions.add(description[1]);
+            const url = base + (name === 'index.html' ? '' : name);
+            assert.ok(page.includes('rel="canonical" href="' + url + '"'), name);
+            assert.ok(page.includes('property="og:url" content="' + url + '"'), name);
+            assert.ok(page.includes('name="twitter:card" content="summary_large_image"'), name);
+            const image = /<meta property="og:image" content="([^"]+)">/.exec(page);
+            assert.ok(image && image[1].startsWith(base), name);
+            assert.ok(fs.existsSync(path.join(published, image[1].slice(base.length))), name);
+        }
+    });
+
+    test('home provides honest IDE positioning and a no-JavaScript installation path', () => {
+        const home = content('index.html');
+        assert.ok(home.includes('children:["MicroPython IDE"'));
+        const fallback = /<noscript>([\s\S]*?)<\/noscript>/.exec(home);
+        assert.ok(fallback && fallback[1].includes('itemName=niwantha33.micropython-studio'));
+        assert.ok(fallback[1].includes('compatible board-specific firmware'));
+        const json = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(home);
+        const app = JSON.parse(json[1]);
+        assert.strictEqual(app['@type'], 'SoftwareApplication');
+        assert.strictEqual(app.name, 'MicroPython Studio');
+        assert.strictEqual(app.offers.price, '0');
+        assert.ok(!app.aggregateRating && !app.review);
+    });
+
     test('board tutorials keep firmware and debugger support separate', () => {
         const boards = {
             'pico': 'RPI_PICO', 'pico-w': 'RPI_PICO_W',
