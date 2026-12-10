@@ -318,6 +318,105 @@
         "test/test_educational_examples.py"
       ],
       "critical": true
+    },
+    {
+      "id": "FM01_02",
+      "name": "Device file manager / live editor",
+      "python": [],
+      "js": [
+        "liveDeviceFiles.test.js"
+      ],
+      "paths": [
+        "src/deviceFileExplorer.js",
+        "src/liveDeviceEditor.js",
+        "src/liveDeviceProtocol.js"
+      ],
+      "critical": true
+    },
+    {
+      "id": "FM03_04",
+      "name": "Guarded MCU save / automatic sync",
+      "python": [],
+      "js": [
+        "fileSync.test.js"
+      ],
+      "paths": [
+        "src/fileSync.js",
+        "src/fileSyncCore.js",
+        "src/liveDeviceProtocol.js"
+      ],
+      "critical": true
+    },
+    {
+      "id": "FM05_06",
+      "name": "File comparison / host syntax checking",
+      "python": [],
+      "js": [
+        "fileCompareSyntax.test.js"
+      ],
+      "paths": [
+        "src/fileCompare.js",
+        "src/liveSyntax.js",
+        "src/liveSyntaxCore.js"
+      ],
+      "critical": true
+    },
+    {
+      "id": "FM07_08",
+      "name": "Backups / guarded drag-drop transfers",
+      "python": [],
+      "js": [
+        "fileBackupTransfer.test.js"
+      ],
+      "paths": [
+        "src/fileBackupStore.js",
+        "src/fileRecovery.js",
+        "src/fileTransferCore.js",
+        "src/fileTransfers.js"
+      ],
+      "critical": true
+    },
+    {
+      "id": "UI01_02",
+      "name": "Feature hub / toolbar",
+      "python": [],
+      "js": [
+        "featureHub.test.js"
+      ],
+      "paths": [
+        "src/featureMenu.js",
+        "src/featureMenuModel.js",
+        "package.json"
+      ],
+      "critical": true
+    },
+    {
+      "id": "UI03",
+      "name": "Device connection lifecycle status",
+      "python": [],
+      "js": [
+        "deviceStatus.test.js"
+      ],
+      "paths": [
+        "src/deviceStatusModel.js",
+        "src/extension.js",
+        "src/connectionManager.js"
+      ],
+      "critical": true
+    },
+    {
+      "id": "QA01_02",
+      "name": "Feature audit / qualification evidence",
+      "python": [],
+      "js": [
+        "featureAudit.test.js"
+      ],
+      "paths": [
+        "test/qualification/feature-audit.cjs",
+        "test/qualification/features.json",
+        "test/qualification/qualify.py"
+      ],
+      "critical": true
     }
   ]
 }
