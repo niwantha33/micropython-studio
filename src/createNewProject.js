@@ -235,7 +235,7 @@ async function createNewProject(context) {
         // and point deviceCodeDir there instead of creating a local main/ folder
         let cpDrive = null;
         if (isCircuitPython) {
-            cpDrive = await findCircuitPythonDrive();
+            cpDrive = device.port ? await findCircuitPythonDrive() : null;
             if (cpDrive) {
                 const choice = await vscode.window.showWarningMessage(
                     'A CircuitPython-like drive was detected. Create a local project or use the displayed drive only if it is your intended board.',
@@ -245,12 +245,13 @@ async function createNewProject(context) {
                 if (choice !== 'Use Detected Drive') cpDrive = null;
             }
             if (cpDrive) {
-                const existing = await fs.access(path.join(cpDrive, 'code.py')).then(() => true, error => {
-                    if (error.code === 'ENOENT') return false;
-                    throw error;
-                });
+                const existing = (await Promise.all(['code.py', '.mcu'].map(name =>
+                    fs.access(path.join(cpDrive, name)).then(() => true, error => {
+                        if (error.code === 'ENOENT') return false;
+                        throw error;
+                    })))).some(Boolean);
                 if (existing) {
-                    vscode.window.showWarningMessage('Device already contains code.py. Creating a local project instead; device files are preserved.');
+                    vscode.window.showWarningMessage('Device already contains code.py or .mcu. Creating a local project instead; device files are preserved.');
                     cpDrive = null;
                 }
             }
@@ -279,7 +280,7 @@ async function createNewProject(context) {
                     `print("Hello from ${config.projectName}!")\n`
                 );
                 vscode.window.showWarningMessage(
-                    'CircuitPython device not found. Plug in your board and the project folder will point to it automatically on next open.'
+                    'CircuitPython project created locally. Connect the intended board before syncing files.'
                 );
             }
         } else {
@@ -299,7 +300,7 @@ async function createNewProject(context) {
         await fs.writeFile(
             path.join(config.deviceCodeDir, '.mcu'),
             config.selectedMcuTarget,
-            'utf8'
+            { encoding: 'utf8', flag: 'wx' }
         );
 
         // Create pylint configuration
