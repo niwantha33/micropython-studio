@@ -100,7 +100,7 @@ const quickActions = [
     },
     {
         "id": "refreshMcuFolder",
-        "label": "Detect / Connect Device",
+        "label": "Detect / Select Device",
         "icon": "plug"
     },
     {
