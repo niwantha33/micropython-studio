@@ -111,6 +111,43 @@ def verify_step(bridge, fun, initial_ip, expected_local):
     raise RuntimeError("Step did not execute the expected increment: " + repr(evidence))
 
 
+def collect_rta_calls(bridge, target, python_id, expected=5, timeout=10):
+    """Require paired events for the breakpoint-confirmed function, never other VM traffic."""
+    entries, durations = [], []
+    observed = {"target_entries": 0, "target_exits": 0, "other_events": 0}
+    deadline = time.monotonic() + timeout
+    try:
+        while len(durations) < expected:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "RTA collection deadline expired")
+            event = bridge.wait(lambda e: e["evt"] in ("rta_entry", "rta_exit"),
+                                timeout=remaining)
+            if event.get("fun") != target:
+                observed["other_events"] += 1
+                continue
+            timestamp = event.get("ts")
+            require(type(timestamp) is int and 0 <= timestamp <= 0xffffffff,
+                    "Invalid target RTA timestamp")
+            if event["evt"] == "rta_entry":
+                observed["target_entries"] += 1
+                entries.append(timestamp)
+            else:
+                observed["target_exits"] += 1
+                require(bool(entries), "Target RTA exit without matching entry")
+                duration = (timestamp - entries.pop()) & 0xffffffff
+                require(duration < 1000000, "Invalid fixture duration")
+                durations.append(duration)
+        require(not entries and observed["target_entries"] == expected and
+                observed["target_exits"] == expected, "Unbalanced target RTA events")
+    except (RuntimeError, TimeoutError) as exc:
+        raise RuntimeError("RTA target evidence incomplete: " + repr({
+            "breakpoint_function": target, "python_id": python_id,
+            "expected_calls": expected, "completed_calls": len(durations),
+            **observed}) + "; " + str(exc)) from exc
+    return {"function": target, "python_id": python_id, "completed_calls": len(durations),
+            "durations_us": durations, **observed}
+
+
 def finish_fixture(bridge, session, slot, running):
     """Clear owned breakpoint, resume finite code and await completion.
     No concurrent Ctrl+C: the two USB interfaces have independent ordering.
@@ -210,31 +247,31 @@ def exercise(root, port, session, check):
 
         def rta():
             nonlocal running
-            fun = int(session.code("print(id("+module+".worker))").strip())
+            # The successful breakpoint registration and hit establish the
+            # actual VM function identity. Record Python id separately.
+            target = fun
+            python_id = int(session.code("print(id("+module+".worker))").strip())
+            require(type(target) is int and target > 0, "Missing confirmed breakpoint identity")
             bridge.reply("rta_on", "RTA trace enabled")
             try:
                 running = True
                 session.output.clear()
-                session.send(action="run_in_terminal", code="for _ in range(5):\n "+module+".worker(17321)\nprint('HIL_RTA_DONE')")
+                # Allow transport startup traffic to drain, then pace a finite
+                # workload to avoid a burst of target calls before CDC service.
+                code = ("import time as _hil_time\n"
+                        "_hil_time.sleep_ms(200)\n"
+                        "for _ in range(5):\n"
+                        " assert "+module+".worker(17321) == 17324\n"
+                        " _hil_time.sleep_ms(100)\n"
+                        "print('HIL_RTA_DONE')")
+                session.send(action="run_in_terminal", code=code)
                 session.event("terminal_run_started")
-                entries, durations = [], []
-                deadline = time.monotonic()+10
-                while len(durations) < 5:
-                    event = bridge.wait(lambda e: e["evt"] in ("rta_entry", "rta_exit")
-                                        and e.get("fun") == fun,
-                                        timeout=max(.001, deadline-time.monotonic()))
-                    if event["evt"] == "rta_entry":
-                        entries.append(event["ts"])
-                    elif entries:
-                        duration = (event["ts"] - entries.pop()) & 0xffffffff
-                        require(0 <= duration < 1000000, "Invalid fixture duration")
-                        durations.append(duration)
+                evidence = collect_rta_calls(bridge, target, python_id)
                 result = session.event("terminal_run_finished")
                 running = False
                 require(result.get("success") and b"HIL_RTA_DONE" in session.output,
                         "RTA fixture did not finish")
-                return {"function": fun, "completed_calls": len(durations),
-                        "durations_us": durations}
+                return evidence
             finally:
                 bridge.reply("rta_off", "RTA trace disabled")
         check("HIL-015 physical RTA events", rta)
