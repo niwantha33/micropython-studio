@@ -2029,6 +2029,17 @@ function activate(context) {
         getSelection: () => ({ port: gRemoteDevicePort, configPath: gDeviceConfigPath, firmware: gDeviceFirmware }),
         refresh: () => deviceFileExplorer.refresh()
     });
+    require('./fileSync').registerFileSync(context, {
+        connection: connectionManager,
+        queue: wsQueue,
+        getSelection: () => ({
+            port: gRemoteDevicePort, configPath: gDeviceConfigPath,
+            codeDir: gDeviceCodeDir, firmware: gDeviceFirmware,
+            deviceRoot: isXBeeDevice() ? '/flash' : '/'
+        }),
+        refresh: () => deviceFileExplorer.refresh(),
+        output: outputChannel
+    });
     require('./featureMenu').registerFeatureMenu(context);
     context.subscriptions.push(vscode.commands.registerCommand('micropython-ide.openFileManager', async () => {
         await vscode.commands.executeCommand('workbench.view.explorer');

@@ -21,7 +21,12 @@ const groups = {
         "uploadToDeviceFolder",
         "uploadProjectToDevice",
         "downloadFromDevice",
-        "verifyDeviceMain"
+        "verifyDeviceMain",
+        "saveLocalToDevice",
+        "enableFileAutoSync",
+        "disableFileAutoSync",
+        "stopAllFileAutoSync",
+        "showFileSyncStatus"
     ],
     "Device & Firmware": [
         "refreshMcuFolder",

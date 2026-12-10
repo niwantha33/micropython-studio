@@ -437,6 +437,36 @@
         "command": "micropython-ide.openWebReplTerminal",
         "title": "MicroPython: Open WebREPL Terminal",
         "category": "MicroPython Studio"
+      },
+      {
+        "command": "micropython-ide.saveLocalToDevice",
+        "title": "MicroPython: Save Local File to MCU",
+        "category": "MicroPython Studio",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "micropython-ide.enableFileAutoSync",
+        "title": "MicroPython: Enable Auto Sync for File",
+        "category": "MicroPython Studio",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "micropython-ide.disableFileAutoSync",
+        "title": "MicroPython: Disable Auto Sync for File",
+        "category": "MicroPython Studio",
+        "icon": "$(circle-slash)"
+      },
+      {
+        "command": "micropython-ide.stopAllFileAutoSync",
+        "title": "MicroPython: Stop All File Auto Sync",
+        "category": "MicroPython Studio",
+        "icon": "$(stop-circle)"
+      },
+      {
+        "command": "micropython-ide.showFileSyncStatus",
+        "title": "MicroPython: Show File Sync Status",
+        "category": "MicroPython Studio",
+        "icon": "$(list-tree)"
       }
     ],
     "menus": {
@@ -558,6 +588,21 @@
           "command": "micropython-ide.generateFlowchart",
           "when": "resourceExtname == .py",
           "group": "micropython@4"
+        },
+        {
+          "command": "micropython-ide.saveLocalToDevice",
+          "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml) && !explorerResourceIsFolder",
+          "group": "micropythonSync"
+        },
+        {
+          "command": "micropython-ide.enableFileAutoSync",
+          "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml) && !explorerResourceIsFolder",
+          "group": "micropythonSync"
+        },
+        {
+          "command": "micropython-ide.disableFileAutoSync",
+          "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml) && !explorerResourceIsFolder",
+          "group": "micropythonSync"
         }
       ],
       "view/title": [
@@ -657,6 +702,13 @@
           "command": "micropython-ide.readDeviceFile",
           "when": "view == micropython-ide-device-files && viewItem == deviceFile",
           "group": "micropython@1"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "micropython-ide.saveLocalToDevice",
+          "when": "resourceScheme == file && (resourceExtname == .py || resourceExtname == .txt || resourceExtname == .json || resourceExtname == .csv || resourceExtname == .ini || resourceExtname == .cfg || resourceExtname == .md || resourceExtname == .log || resourceExtname == .toml || resourceExtname == .yaml || resourceExtname == .yml)",
+          "group": "navigation@90"
         }
       ]
     },
