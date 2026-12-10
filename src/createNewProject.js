@@ -12,6 +12,7 @@ const fs = require('fs').promises;
 const { execFile } = require('child_process');
 const { getVenvPythonPathFolder, getVenvPythonPath, getMicropythonStudioPath } = require('./commonFxn');
 const { runCommand } = require('./runCommand');
+const { parseOnboardingPorts } = require('./onboardingPorts');
 const { isSafeProjectName, resolveProjectDirectory } = require('./pathSafety');
 const {
     languageOption, mcuOptions_MP,
@@ -148,63 +149,50 @@ async function selectMcuAndBoard() {
 
 /**
  * Detect connected devices and let the user pick one.
- * @param {object} config - Project config dict
- * @returns {Promise<{port: string|null, vidpid: string|null}>}
+ * @returns {Promise<{port: string|null, vidpid: string|null}|undefined>}
  */
-async function detectAndSelectDevice(config) {
-    const vscodeConfig = vscode.workspace.getConfiguration('micropython-studio');
-    const customPython = vscodeConfig.get('pythonPath');
-    const venvFolder = getVenvPythonPathFolder();
-    const venvPython = customPython || getVenvPythonPath(venvFolder);
-
-    return new Promise((resolve) => {
-        execFile(venvPython, ['-m', 'mpremote', 'connect', 'list'],
-            { timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true }, async (error, stdout) => {
-            if (error) {
-                vscode.window.showWarningMessage(
-                    'Could not detect devices. You can configure the port later in device.cfg.'
-                );
-                resolve({ port: null, vidpid: null });
-                return;
-            }
-
-            const lines = stdout.trim().split('\n').filter(Boolean);
-            const devices = lines.map(line => {
-                const parts = line.trim().split(/\s+/);
-                const port = parts[0];
-                const vidpid = parts[2] || '0000:0000';
-
-                let mcuType = 'Unknown';
-                if (vidpid === '2e8a:0005') mcuType = config.selectedMcuTarget;
-                else if (vidpid.includes('0403')) mcuType = 'FTDI Serial';
-                else if (vidpid.includes('10c4')) mcuType = 'CP210x Serial';
-                else if (vidpid.includes('1a86')) mcuType = 'CH340 Serial';
-                else if (vidpid.includes('303a')) mcuType = 'Espressif USB';
-                else if (vidpid.includes('0483')) mcuType = 'STM32';
-                else if (vidpid.includes('239a')) mcuType = 'Adafruit';
-
-                return { label: port, description: mcuType, vidpid };
+async function detectAndSelectDevice() {
+    const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
+    for (;;) {
+        let devices = [];
+        let scanFailed = false;
+        try {
+            const stdout = await new Promise((resolve, reject) => {
+                execFile(venvPython, ['-m', 'mpremote', 'connect', 'list'],
+                    { timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true, shell: false },
+                    (error, output) => error ? reject(error) : resolve(output));
             });
+            devices = parseOnboardingPorts(stdout);
+        } catch (_) {
+            scanFailed = true;
+        }
 
-            if (devices.length === 0) {
-                vscode.window.showInformationMessage(
-                    'No devices detected. You can configure the port later in device.cfg.'
-                );
-                resolve({ port: null, vidpid: null });
-                return;
-            }
-
-            const selected = await vscode.window.showQuickPick(devices, {
-                placeHolder: 'Select your device (or press Escape to skip)'
-            });
-
-            if (selected) {
-                resolve({ port: selected.label, vidpid: selected.vidpid });
-            } else {
-                resolve({ port: null, vidpid: null });
-            }
+        const options = devices.map(device => ({
+            label: device.port, description: device.description,
+            detail: 'Confirm this is the REPL/upload interface, not the debugger CDC.',
+            device
+        }));
+        if (scanFailed) options.push({ label: 'Set up development environment', action: 'setup' });
+        options.push({ label: 'Rescan connected devices', action: 'rescan' },
+            { label: 'Continue offline', description: 'Configure the port later', action: 'offline' });
+        const selected = await vscode.window.showQuickPick(options, {
+            title: 'Connect your board (USB)',
+            placeHolder: scanFailed ? 'Device tools unavailable. Set up the environment or continue offline.'
+                : devices.length ? 'Select the REPL/upload port; exact board is not verified.'
+                    : 'No serial ports found. Connect a data-capable USB cable and rescan.',
+            ignoreFocusOut: true
         });
-    });
+        if (!selected) return undefined;
+        if (selected.device) return { port: selected.device.port, vidpid: selected.device.vidpid };
+        if (selected.action === 'offline') return { port: null, vidpid: null };
+        if (selected.action === 'setup') {
+            try {
+                await vscode.commands.executeCommand('micropython-ide.setupEnvironment');
+            } catch (_) {
+                // Setup reports the actual error; the user can retry or continue offline.
+            }
+        }
+    }
 }
 
 /**
@@ -216,24 +204,56 @@ async function createNewProject(context) {
         const config = await selectMcuAndBoard();
         if (!config) return;
 
-        // Create project directories
-        await fs.mkdir(config.projectDir, { recursive: true });
+        if (config.projectExists) {
+            vscode.window.showErrorMessage('Project folder already exists. Choose a new name or open the existing project.');
+            return;
+        }
+        const workspacePath = path.join(config.parentPath, `${config.projectName}.code-workspace`);
+        if (await fs.access(workspacePath).then(() => true, error => {
+            if (error.code === 'ENOENT') return false;
+            throw error;
+        })) {
+            vscode.window.showErrorMessage('Workspace file already exists. Choose a new project name.');
+            return;
+        }
+        // Detect before creating files. Escape cancels; offline is explicit.
+        const device = await detectAndSelectDevice();
+        if (!device) return;
+
+        // Exclusive creation prevents overwriting existing projects.
+        await fs.mkdir(config.projectDir);
         await fs.mkdir(config.deviceCodeDir, { recursive: true });
         await fs.mkdir(config.settingsDir, { recursive: true });
 
         const isCircuitPython = config.progLanguage === 'CircuitPython';
 
         // Get virtual environment paths
-        const configSettings = vscode.workspace.getConfiguration('micropython-studio');
-        const customPython = configSettings.get('pythonPath');
         const venvFolder = getVenvPythonPathFolder();
-        const venvPython = customPython || getVenvPythonPath(venvFolder);
+        const venvPython = getVenvPythonPath(venvFolder);
 
         // For CircuitPython: find the device drive (has boot_out.txt in root)
         // and point deviceCodeDir there instead of creating a local main/ folder
         let cpDrive = null;
         if (isCircuitPython) {
             cpDrive = await findCircuitPythonDrive();
+            if (cpDrive) {
+                const choice = await vscode.window.showWarningMessage(
+                    'A CircuitPython-like drive was detected. Create a local project or use the displayed drive only if it is your intended board.',
+                    { modal: true, detail: cpDrive },
+                    'Create Local Project', 'Use Detected Drive'
+                );
+                if (choice !== 'Use Detected Drive') cpDrive = null;
+            }
+            if (cpDrive) {
+                const existing = await fs.access(path.join(cpDrive, 'code.py')).then(() => true, error => {
+                    if (error.code === 'ENOENT') return false;
+                    throw error;
+                });
+                if (existing) {
+                    vscode.window.showWarningMessage('Device already contains code.py. Creating a local project instead; device files are preserved.');
+                    cpDrive = null;
+                }
+            }
             if (cpDrive) {
                 config.deviceCodeDir = cpDrive;
                 // Create lib folder (ignore error if it exists or drive is locked)
@@ -244,7 +264,8 @@ async function createNewProject(context) {
                     `# CircuitPython Project: ${config.projectName}\n` +
                     `# Target: ${config.selectedMcuTarget}\n\n` +
                     `import board\n\n` +
-                    `print("Hello from ${config.projectName}!")\n`
+                    `print("Hello from ${config.projectName}!")\n`,
+                    { flag: 'wx' }
                 );
             } else {
                 // Device not connected — create local folder as fallback
@@ -302,9 +323,6 @@ async function createNewProject(context) {
             'reports=no'
         ].join('\n');
         await fs.writeFile(path.join(config.projectDir, '.pylintrc'), pylintrc);
-
-        // Detect connected devices
-        const device = await detectAndSelectDevice(config);
 
         const now = new Date().toISOString();
 
@@ -424,7 +442,6 @@ async function createNewProject(context) {
         }
 
         // Create .code-workspace file
-        const workspacePath = path.join(config.parentPath, `${config.projectName}.code-workspace`);
         const studioLabel = isCircuitPython ? 'CircuitPython' : 'MicroPython';
         const workspaceFolders = [
             {
@@ -440,7 +457,7 @@ async function createNewProject(context) {
                 'micropythonStudio.language': config.progLanguage
             }
         };
-        await fs.writeFile(workspacePath, JSON.stringify(workspaceContent, null, 2));
+        await fs.writeFile(workspacePath, JSON.stringify(workspaceContent, null, 2), { flag: 'wx' });
 
         // Store device selection in global state
         if (device.port) {
