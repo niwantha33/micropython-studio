@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Démarrer avec MicroPython dans VS Code | MicroPython Studio</title>
+<meta name="description" content="Installez MicroPython Studio, connectez une carte Pico ou ESP32 en USB et lancez votre premier programme.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://niwantha33.github.io/micropython-studio/getting-started-fr.html">
+<link rel="alternate" hreflang="en" href="https://niwantha33.github.io/micropython-studio/getting-started.html">
+<link rel="alternate" hreflang="es" href="https://niwantha33.github.io/micropython-studio/getting-started-es.html">
+<link rel="alternate" hreflang="de" href="https://niwantha33.github.io/micropython-studio/getting-started-de.html">
+<link rel="alternate" hreflang="fr" href="https://niwantha33.github.io/micropython-studio/getting-started-fr.html">
+<link rel="alternate" hreflang="pt-BR" href="https://niwantha33.github.io/micropython-studio/getting-started-pt-br.html">
+<link rel="alternate" hreflang="zh-CN" href="https://niwantha33.github.io/micropython-studio/getting-started-zh-cn.html">
+<link rel="alternate" hreflang="ja" href="https://niwantha33.github.io/micropython-studio/getting-started-ja.html">
+<link rel="alternate" hreflang="x-default" href="https://niwantha33.github.io/micropython-studio/getting-started.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Démarrer avec MicroPython dans VS Code | MicroPython Studio">
+<meta property="og:description" content="Installez MicroPython Studio, connectez une carte Pico ou ESP32 en USB et lancez votre premier programme.">
+<meta property="og:url" content="https://niwantha33.github.io/micropython-studio/getting-started-fr.html">
+<meta property="og:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Démarrer avec MicroPython dans VS Code | MicroPython Studio">
+<meta name="twitter:description" content="Installez MicroPython Studio, connectez une carte Pico ou ESP32 en USB et lancez votre premier programme.">
+<meta name="twitter:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<link rel="stylesheet" href="./site-docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Aller au contenu</a>
+<header class="header"><div class="container nav"><a class="brand" href="./">MicroPython Studio</a><nav class="navlinks" aria-label="Langues"><a href="./getting-started.html" lang="en" hreflang="en">English</a> · <a href="./getting-started-es.html" lang="es" hreflang="es">Español</a> · <a href="./getting-started-de.html" lang="de" hreflang="de">Deutsch</a> · <a href="./getting-started-fr.html" lang="fr" hreflang="fr">Français</a> · <a href="./getting-started-pt-br.html" lang="pt-BR" hreflang="pt-BR">Português (Brasil)</a> · <a href="./getting-started-zh-cn.html" lang="zh-CN" hreflang="zh-CN">简体中文</a> · <a href="./getting-started-ja.html" lang="ja" hreflang="ja">日本語</a></nav></div></header>
+<main id="main">
+<section class="hero"><div class="container"><div class="eyebrow">Français</div><h1>Démarrer avec MicroPython dans VS Code</h1><p class="lead">Installez MicroPython Studio, connectez une carte Pico ou ESP32 en USB et lancez votre premier programme.</p><div class="cta-row"><a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=niwantha33.micropython-studio">Installer l’extension</a></div><p class="note">Ce guide de démarrage traduit ne constitue ni une traduction complète de l’extension ni une nouvelle qualification matérielle. Les noms des commandes restent en anglais.</p></div></section>
+<section class="content"><div class="container"><h2>1. Installation et connexion</h2><p>Installez VS Code, Python 3 sur votre ordinateur et l’extension MicroPython Studio depuis le Marketplace. Connectez une carte compatible avec un câble USB de données. Utilisez le micrologiciel MicroPython standard correspondant au modèle exact ; si celui-ci fonctionne déjà, inutile de le remplacer. Sauvegardez vos fichiers avant toute modification du micrologiciel.</p></div></section>
+<section class="content"><div class="container"><h2>2. Créer un projet</h2><p>Ouvrez la palette de commandes (Ctrl+Maj+P sous Windows/Linux ou Cmd+Maj+P sous macOS). Exécutez les commandes suivantes dans l’ordre. Attendez la fin de l’installation des outils, puis choisissez le modèle exact, un nouveau dossier et le bon port série REPL.</p><ol lang="en"><li><strong>MicroPython: Setup Development Environment</strong></li><li><strong>MicroPython: Create New Project</strong></li></ol></div></section>
+<section class="content"><div class="container"><h2>3. Exécuter le premier programme</h2><p><strong lang="en">MicroPython: Open Device Shell</strong></p><p>Ouvrez la console de la carte et vérifiez que l’invite &gt;&gt;&gt; apparaît. Exécutez le code de test dans la console. Enregistrez ensuite le programme sous hello.py dans le dossier de code du projet, puis lancez-le avec le fichier actif. Cinq messages numérotés sont attendus. Fermez les autres applications utilisant le port série.</p><pre><code>import sys
+print(sys.implementation.name)
+print(sys.platform)</code></pre><pre><code>from time import sleep
+for i in range(1, 6):
+    print("Hello", i)
+    sleep(0.5)</code></pre><p><strong lang="en">MicroPython: Run Script on Device</strong></p></div></section>
+<section class="content"><div class="container"><h2>4. Fichiers et débogage</h2><p>Vous pouvez parcourir et transférer les fichiers sans micrologiciel spécial. N’écrasez pas les fichiers boot.py ou main.py existants lors des essais. Les points d’arrêt, les variables et les traces nécessitent un micrologiciel de débogage compatible avec la carte et des ports REPL et débogueur distincts. Consultez la matrice de compatibilité ; n’utilisez pas de micrologiciel expérimental en production.</p><p><strong lang="en">MicroPython: Refresh Device Files</strong></p><p><a href="./board-support.html">Cartes et micrologiciels (English)</a></p></div></section>
+<section class="content"><div class="container"><h2>En savoir plus</h2><div class="link-grid"><a class="link-card" href="./getting-started.html"><strong>Guide complet en anglais (English)</strong></a><a class="link-card" href="./board-support.html"><strong>Cartes et micrologiciels (English)</strong></a><a class="link-card" href="./troubleshooting.html"><strong>Dépannage (English)</strong></a><a class="link-card" href="./micropython-live-debugger.html"><strong>Débogage en direct (English)</strong></a></div></div></section>
+</main>
+<footer class="footer"><div class="container footgrid"><span>MicroPython Studio</span><a href="https://github.com/niwantha33/micropython-studio">GitHub</a></div></footer>
+</body>
+</html>
