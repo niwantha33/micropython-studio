@@ -7,7 +7,8 @@ const root = path.join(__dirname, '..');
 const published = path.join(root, 'docs');
 const publishedPages = [
     'index.html', 'getting-started.html', 'board-support.html',
-    'troubleshooting.html', 'micropython-live-debugger.html'
+    'troubleshooting.html', 'micropython-live-debugger.html',
+    'board-tutorials.html', 'tutorial-pico.html', 'tutorial-pico-w.html', 'tutorial-pico-2.html', 'tutorial-pico-2-w.html', 'tutorial-esp32.html', 'tutorial-esp32-s3.html'
 ];
 const translatedPages = {
     "getting-started-es.html": "es",
@@ -17,8 +18,9 @@ const translatedPages = {
     "getting-started-zh-cn.html": "zh-CN",
     "getting-started-ja.html": "ja"
 };
+const allPublishedPages = [...publishedPages, ...Object.keys(translatedPages)];
 const publishedAssets = [
-    ...publishedPages, ...Object.keys(translatedPages), 'site-docs.css', 'robots.txt', 'sitemap.xml'
+    ...allPublishedPages, 'site-docs.css', 'robots.txt', 'sitemap.xml'
 ];
 const content = (name) => fs.readFileSync(path.join(published, name), 'utf8');
 
@@ -57,7 +59,7 @@ suite('GitHub Pages public documentation', () => {
     });
 
     test('all relative HTML and stylesheet links resolve within the deployed site', () => {
-        for (const name of [...publishedPages, ...Object.keys(translatedPages)]) {
+        for (const name of allPublishedPages) {
             const page = content(name);
             for (const [, href] of page.matchAll(/href=["'](\.\/[^"'#?]*)["']/g)) {
                 const resolved = path.resolve(published, href === './' ? 'index.html' : href);
@@ -99,7 +101,7 @@ suite('GitHub Pages public documentation', () => {
 
     test('published sitemap contains public pages and translations with the correct base URL', () => {
         const xml = content('sitemap.xml');
-        for (const name of publishedPages) {
+        for (const name of allPublishedPages) {
             const expected = 'https://niwantha33.github.io/micropython-studio/' +
                 (name === 'index.html' ? '' : name);
             assert.ok(xml.includes('<loc>' + expected + '</loc>'), name);
@@ -111,7 +113,7 @@ suite('GitHub Pages public documentation', () => {
         const titles = new Set();
         const descriptions = new Set();
         const base = 'https://niwantha33.github.io/micropython-studio/';
-        for (const name of publishedPages) {
+        for (const name of allPublishedPages) {
             const page = content(name);
             const title = /<title>([^<]+)<\/title>/.exec(page);
             const description = /<meta name="description" content="([^"]+)">/.exec(page);
@@ -141,6 +143,25 @@ suite('GitHub Pages public documentation', () => {
         assert.strictEqual(app.name, 'MicroPython Studio');
         assert.strictEqual(app.offers.price, '0');
         assert.ok(!app.aggregateRating && !app.review);
+    });
+
+    test('board tutorials keep firmware and debugger support separate', () => {
+        const boards = {
+            'pico': 'RPI_PICO', 'pico-w': 'RPI_PICO_W',
+            'pico-2': 'RPI_PICO2', 'pico-2-w': 'RPI_PICO2_W',
+            'esp32': 'ESP32_GENERIC', 'esp32-s3': 'ESP32_GENERIC_S3'
+        };
+        for (const [slug, firmware] of Object.entries(boards)) {
+            const name = 'tutorial-' + slug + '.html';
+            const page = content(name);
+            assert.ok(content('board-tutorials.html').includes('./' + name), name);
+            assert.ok(page.includes('https://micropython.org/download/' + firmware + '/'), name);
+            assert.ok(page.includes('MicroPython: Run Script on Device'), name);
+            assert.ok(page.includes('expected result, not a recorded hardware pass'), name);
+            assert.ok(page.includes('./board-support.html'), name);
+            if (slug.startsWith('esp32')) assert.ok(!page.includes('Pin("LED"'), name);
+        }
+        assert.ok(content('tutorial-esp32-s3.html').includes('preview, not a stable release'));
     });
 
     test('localized quick starts have self-canonicals, reciprocal language links and registered commands', () => {
