@@ -841,6 +841,10 @@ function activate(context) {
     // Run on Host (mpremote mount) or Run on MCU (using direct com)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.mountMainFolder', async (uri) => {
+            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+                vscode.window.showWarningMessage('Run requires a local file. Save device edits with Ctrl+S and download a local copy first.');
+                return;
+            }
             const filePath = uri ? uri.fsPath : vscode.window.activeTextEditor?.document.fileName;
             if (!filePath) {
                 vscode.window.showWarningMessage('No file selected to run.');
@@ -1161,6 +1165,10 @@ function activate(context) {
     // Upload the selected local file to its mirrored device path.
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.uploadFileToDevice', async (uri) => {
+            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+                vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
+                return;
+            }
             const filePath = uri ? uri.fsPath : vscode.window.activeTextEditor?.document.fileName;
             if (!filePath) {
                 vscode.window.showWarningMessage('No file selected to upload.');
@@ -1726,6 +1734,10 @@ function activate(context) {
     // Compile .py to .mpy bytecode using mpy_cross
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.compileToBytecode', async (uri) => {
+            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+                vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
+                return;
+            }
             // Accept file from right-click (uri) or from the active editor
             const filePath = uri ? uri.fsPath : vscode.window.activeTextEditor?.document.fileName;
             if (!filePath) {
@@ -1959,6 +1971,10 @@ function activate(context) {
     // Generate flowchart from .py file using code2flow
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.generateFlowchart', async (uri) => {
+            if ((uri || vscode.window.activeTextEditor?.document.uri)?.scheme === 'mps-device') {
+                vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
+                return;
+            }
             const filePath = uri ? uri.fsPath : vscode.window.activeTextEditor?.document.fileName;
             if (!filePath) {
                 vscode.window.showWarningMessage('No Python file selected.');
@@ -2007,6 +2023,18 @@ function activate(context) {
     });
     deviceFileExplorer.setTreeView(deviceFileTreeView);
     context.subscriptions.push(deviceFileTreeView);
+    require('./liveDeviceEditor').registerLiveDeviceEditor(context, {
+        connection: connectionManager,
+        queue: wsQueue,
+        getSelection: () => ({ port: gRemoteDevicePort, configPath: gDeviceConfigPath, firmware: gDeviceFirmware }),
+        refresh: () => deviceFileExplorer.refresh()
+    });
+    require('./featureMenu').registerFeatureMenu(context);
+    context.subscriptions.push(vscode.commands.registerCommand('micropython-ide.openFileManager', async () => {
+        await vscode.commands.executeCommand('workbench.view.explorer');
+        await vscode.commands.executeCommand('micropython-ide-device-files.focus');
+    }));
+
 
     // Refresh device files tree
     context.subscriptions.push(
@@ -2022,7 +2050,9 @@ function activate(context) {
     // Read a file from the device (triggered by clicking a file in tree)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.readDeviceFile', async (deviceFilePath) => {
-            await readDeviceFile(gRemoteDevicePort, deviceFilePath);
+            const target = typeof deviceFilePath === 'string' ? deviceFilePath : deviceFilePath?.devicePath;
+            if (target) await readDeviceFile(gRemoteDevicePort, target);
+            else vscode.window.showWarningMessage('Select a file in Device Files.');
         })
     );
 
