@@ -1,6 +1,6 @@
-# MicroPython Studio — Live MicroPython Debugger for VS Code
+# MicroPython Studio — MicroPython & CircuitPython IDE for VS Code
 
-**Set breakpoints on a real Raspberry Pi Pico 2 W, step through MicroPython code, inspect locals and call stacks, and capture live runtime traces.** MicroPython Studio also provides a REPL, device file manager, firmware tools, CircuitPython support and an optional local AI assistant.
+**Write, run, upload and debug embedded Python on Raspberry Pi Pico, ESP32 and compatible boards — directly from Visual Studio Code.** Start with a simple LED example, manage your device files, install libraries and use the interactive REPL. When you need more, explore real-device debugging and memory diagnostics on supported firmware.
 
 [**Install from VS Code Marketplace**](https://marketplace.visualstudio.com/items?itemName=niwantha33.micropython-studio) · [**Watch the real-device debugger demo**](https://www.youtube.com/watch?v=or_aG-Rhnb8) · [**Read the debugger guide**](https://niwantha33.github.io/micropython-studio/micropython-live-debugger.html)
 
@@ -8,7 +8,68 @@
 [![CircuitPython](https://img.shields.io/badge/CircuitPython-10.x-purple?logo=adafruit&logoColor=white)](https://circuitpython.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
 
-## Real debugging on real hardware — 2.7.0
+## Quick Start — blink an LED
+
+1. Install MicroPython Studio in VS Code and ensure host Python 3 is installed.
+2. Connect a Raspberry Pi Pico 2 W running ordinary MicroPython firmware over USB using a data cable. If firmware is missing, follow the [board support guide](https://niwantha33.github.io/micropython-studio/board-support.html).
+3. Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) and run **MicroPython: Setup Development Environment**.
+4. Run **MicroPython: Create New Project**, select your board and COM/serial port, and save this example in a Python file.
+
+```python
+from machine import Pin
+from time import sleep
+
+led = Pin("LED", Pin.OUT)
+
+for _ in range(10):
+    led.toggle()
+    sleep(0.5)
+```
+
+5. With the file active, run **MicroPython: Run Script on Device**. The onboard LED should toggle every half second for five on/off cycles.
+
+The example uses the named LED on Pico 2 W; other boards may require a different GPIO or API. Ordinary editing, running and USB file transfer do not require special debugger firmware. To explore board files, run **MicroPython: Refresh Device Files**. For an interactive prompt, run **MicroPython: Open Device Shell**.
+
+## Supported boards and workflows
+
+| Target | Everyday development | Live debugging |
+|---|---|---|
+| Raspberry Pi Pico family (Pico, Pico W, Pico 2, Pico 2 W) | MicroPython project, USB REPL and file tools on compatible firmware | Pico 2 W workflow exercised on hardware; other firmware candidates require qualification |
+| ESP32 / ESP32-S3 | MicroPython serial tools and supported firmware workflows | ESP32-S3 candidate under qualification; ESP32-C3 debugger not released |
+| CircuitPython-compatible boards | CIRCUITPY drive, libraries and Web Workflow where supported | Limited; not equivalent to the MicroPython native debugger |
+| Digi XBee | Device-dependent project and library tools | Device dependent |
+
+Check the [board and firmware support matrix](https://niwantha33.github.io/micropython-studio/board-support.html) before choosing firmware. Board-specific capabilities vary.
+
+## Development features
+
+| Feature | What you can do |
+|---|---|
+| Project setup and code editing | Create or open projects, configure a board, edit Python in VS Code and use templates |
+| Device file management | Browse, read, upload, download, rename and delete files; create folders |
+| Run and upload | Run the active script, mount and run a project, upload files or entire projects |
+| Interactive serial REPL | Execute commands, inspect output and stop a running script |
+| Library management | Install MicroPython packages with mip and manage CircuitPython libraries with circup |
+| Firmware tools | Download firmware and flash supported targets; follow separate instructions for debug firmware |
+| Wi-Fi and remote development | Connect through MicroPython WebREPL or CircuitPython Web Workflow on trusted networks |
+| Code tools | Compile to .mpy bytecode and generate code flowcharts |
+| Device diagnostics | Use the device dashboard, MCU project/runtime views and memory/GC analyzer |
+| Native VS Code debugger | Breakpoints, stepping, variables and call stacks with compatible debugger-enabled firmware |
+| Runtime analysis | Observe function timing and RTA trace events on compatible firmware |
+| Private AI assistance | Optional local Ollama-based code and error assistance |
+| QEMU simulator | Temporarily disabled pending security qualification |
+
+## Tutorials and examples
+
+- Start with the LED example above using ordinary MicroPython firmware.
+- [Watch the real-device debugger demonstration](https://www.youtube.com/watch?v=or_aG-Rhnb8).
+- [Native debugger and memory analyzer guide](https://github.com/niwantha33/micropython-studio/blob/main/docs/native-dap-memory.md).
+- [MicroPython documentation and board examples](https://docs.micropython.org/).
+- [CircuitPython documentation](https://docs.circuitpython.org/).
+
+---
+
+## Live hardware debugging — 2.7.0 evidence
 
 ![MicroPython Studio native VS Code debugging on Pico 2 W, paused at a source breakpoint with locals, call stack, MCU Project, MCU Runtime and REPL output](resource/mps_v270_debugger_main.png)
 
@@ -31,7 +92,7 @@ Physical hardware qualification passed on a dedicated RP2350 test board with com
 ### Start native debugging
 
 1. Check the [board-specific debugger firmware matrix](https://niwantha33.github.io/micropython-studio/board-support.html) and ensure compatible firmware is already installed on the exact board.
-2. Connect the board's **REPL/upload COM port** normally. Select **Start Debug**, or use F5 and choose **MicroPython Studio — Native Debugger**.
+2. Connect the board's **REPL/upload COM port** normally. Select **Start Debug Session**, or use F5 and choose **MicroPython Studio — Native Debugger**.
 3. When prompted, select the **separate debugger CDC/COM port**. The native debugger only attaches to the frozen debugger; it never uploads Python helper files, overwrites `boot.py`, or flashes firmware.
 4. Set a source breakpoint in a `.py` function. When the firmware confirms its slot, the native Breakpoints pane marks it verified. Use VS Code stepping and inspect Variables/Call Stack. Unmapped source locations remain labelled as such instead of being guessed.
 5. To use the classic debugger/RTA panel by itself, run `MicroPython: Open Legacy Debug & RTA Panel`. Close any existing debug connection before switching modes.
@@ -48,58 +109,6 @@ On compatible **debugger-enabled firmware**, MicroPython Studio provides source 
 
 > **Experimental debugger firmware — for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE.** This warning applies to unvalidated firmware in the [TestBuilds download directory](https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds), not to an approved, board-specific stable release. A successful CI build does not mean the image is hardware-approved. Verify the exact board model, back up your files and follow the matching firmware instructions before flashing. **Download Debug Firmware** opens the file or download page; Studio does **not** automatically flash the board or overwrite `boot.py`.
 
-## Why Use It?
-
-| Need | MicroPython Studio Helps With |
-|------|-------------------------------|
-| Start quickly | Project wizard, environment setup, board config, templates |
-| Work with real boards | Serial REPL, file explorer, upload/download, package install |
-| Debug harder problems | Breakpoints, stepping, locals, call stack, debug firmware flow |
-| Test without hardware | QEMU-based simulator for fast prototype runs |
-| Use wireless workflows | MicroPython WebREPL and CircuitPython Web Workflow support |
-| Keep code private | Optional local AI assistant powered by Ollama |
-
----
-
-## Main Features
-
-- **Device File Explorer**
-  Browse, upload, download, rename, delete, and create files on your board.
-
-- **One-Click Run and Shell**
-  Run the active Python file or open an interactive REPL from VS Code.
-
-- **Live Debugger**
-  Set breakpoints, step through code, inspect locals, and view call stack data.
-
-- **CircuitPython Support**
-  Detect CIRCUITPY drives, install libraries, sync files, and use Web Workflow.
-
-- **MicroPython WebREPL**
-  Configure Wi-Fi access and connect to supported boards over the network.
-
-- **Firmware Tools**
-  Download and flash firmware for supported targets, including debug firmware.
-
-- **QEMU Simulator (temporarily disabled in security-hardening preview)**
-  Requires verified, SHA-256-pinned QEMU and firmware artifacts before running on the host.
-
-- **Private AI Assistant**
-  Use local Ollama models for code help and device-error investigation.
-
----
-
-## Quick Start
-
-1. Install the extension in VS Code.
-2. Run **MicroPython: Setup Development Environment**.
-3. Connect your board by USB.
-4. Run **MicroPython: Refresh Device Files**.
-5. Create or open a project.
-6. Press **Run** to execute your active Python file.
-
-That is the normal daily loop: connect, edit, run, inspect files, repeat.
-
 ---
 
 ## Common Commands
@@ -112,10 +121,10 @@ That is the normal daily loop: connect, edit, run, inspect files, repeat.
 | `MicroPython: Refresh Device Files` | Connects to the board and refreshes the device file tree |
 | `MicroPython: Run Script on Device` | Runs the active Python file |
 | `MicroPython: Open Device Shell` | Opens an interactive REPL |
-| `MicroPython: Upload File to Device` | Copies one file to the board |
+| `MicroPython: Upload Current File to Device` | Copies one file to the board |
 | `MicroPython: Upload Project to Device` | Copies the project to the board |
-| `MicroPython: Start Debug` | Starts the live debugger setup/connect flow |
-| `MicroPython: Flash Firmware` | Opens firmware flashing tools |
+| `MicroPython: Start Debug Session` | Starts the live debugger setup/connect flow |
+| `MicroPython: Flash Firmware to Device` | Opens firmware flashing tools |
 
 ---
 
