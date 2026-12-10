@@ -1,12 +1,20 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Troubleshooting USB, debugger and WebREPL | MicroPython Studio</title>
-<meta name="description" content="Fix common MicroPython Studio connection problems safely: missing or busy USB REPL, separate debugger COM, frozen firmware, WebREPL port 8266 and network reachability.">
+<title>MicroPython USB, COM Port &amp; WebREPL Troubleshooting</title>
+<meta name="description" content="Fix MicroPython Studio USB REPL, busy COM ports, separate debugger interfaces and WebREPL connections without overwriting board files.">
 <meta name="robots" content="index,follow">
 <link rel="canonical" href="https://niwantha33.github.io/micropython-studio/troubleshooting.html">
-<meta property="og:title" content="MicroPython Studio connection troubleshooting">
-<meta property="og:description" content="Practical USB REPL, live debugger and optional WebREPL diagnostics without overwriting boot.py.">
+  <meta property="og:url" content="https://niwantha33.github.io/micropython-studio/troubleshooting.html">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+  <meta property="og:image:alt" content="MicroPython Studio native debugger on Pico 2 W">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="MicroPython USB, COM Port &amp; WebREPL Troubleshooting">
+  <meta name="twitter:description" content="Fix MicroPython Studio USB REPL, busy COM ports, separate debugger interfaces and WebREPL connections without overwriting board files.">
+  <meta name="twitter:image" content="https://niwantha33.github.io/micropython-studio/resource/mps_v270_debugger_main.png">
+<meta property="og:title" content="MicroPython USB, COM Port &amp; WebREPL Troubleshooting">
+<meta property="og:description" content="Fix MicroPython Studio USB REPL, busy COM ports, separate debugger interfaces and WebREPL connections without overwriting board files.">
 <link rel="stylesheet" href="./site-docs.css">
 </head>
 <body>
@@ -18,7 +26,7 @@
 <main id="main">
 <section class="hero"><div class="container">
 <div class="eyebrow">Connection diagnostics / No board files changed</div>
-<h1>Get connected. Keep the working setup.</h1>
+<h1>Troubleshoot USB, COM ports and WebREPL.</h1>
 <p class="lead">Separate the three paths—USB serial REPL, the dedicated debugger transport and optional wireless WebREPL—before changing firmware or boot scripts. They fail for different reasons.</p>
 <div class="cta-row"><a class="btn btn-primary" href="#diagnose">Choose a symptom ↓</a><a class="btn btn-secondary" href="./getting-started.html">USB first-run guide →</a></div>
 </div></section>
