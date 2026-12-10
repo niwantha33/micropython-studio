@@ -68,6 +68,41 @@ class QualificationReportTests(unittest.TestCase):
         rows = module.verify_step(Bridge([(8, 17321), (9, 17322)]), 42, 7, 17322)
         self.assertEqual(len(rows), 2)
 
+    def test_rta_requires_exact_target_pairs_and_reports_missing_identity(self):
+        source = SOURCE.parent / "hardware_execution.py"
+        spec = importlib.util.spec_from_file_location("hardware_rta_test", source)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        class Bridge:
+            def __init__(self, events):
+                self.events = iter(events)
+
+            def wait(self, predicate, timeout):
+                for event in self.events:
+                    if predicate(event):
+                        return event
+                raise TimeoutError("No matching event")
+
+        def event(kind, fun, timestamp):
+            return dict(evt=kind, fun=fun, ts=timestamp)
+
+        other = [event("rta_entry", 9, 10), event("rta_exit", 9, 11)]
+        target = [event("rta_entry", 42, 0xfffffffe), event("rta_exit", 42, 2)]
+        evidence = module.collect_rta_calls(Bridge(other + target), 42, 43, expected=1)
+        self.assertEqual(evidence["function"], 42)
+        self.assertEqual(evidence["python_id"], 43)
+        self.assertEqual(evidence["durations_us"], [4])
+        self.assertEqual(evidence["other_events"], 2)
+        with self.assertRaisesRegex(RuntimeError, r"breakpoint_function.*42.*completed_calls.*0"):
+            module.collect_rta_calls(Bridge(other), 42, 43, expected=1)
+        with self.assertRaisesRegex(RuntimeError, "exit without matching entry"):
+            module.collect_rta_calls(Bridge(target[1:]), 42, 43, expected=1)
+        with self.assertRaisesRegex(RuntimeError, "Invalid fixture duration"):
+            module.collect_rta_calls(Bridge([event("rta_entry", 42, 0),
+                                             event("rta_exit", 42, 1000000)]),
+                                     42, 43, expected=1)
+
     def test_status_never_invents_pass(self):
         self.assertEqual(runner.feature_status([], {}), "NOT COVERED")
         self.assertEqual(runner.feature_status(["a"], {}), "NOT RUN")
