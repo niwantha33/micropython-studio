@@ -34,19 +34,31 @@ function responseLine(response, prefix) {
     return matches[0].slice(prefix.length);
 }
 
-async function readRemote(connection, path) {
+async function readRemote(connection, path, { allowMissing = false } = {}) {
     validatePath(path);
     const tag = marker() + ':';
     const script = [
         'import os as _os, machine as _m, binascii as _b',
         '_p = ' + JSON.stringify(path),
-        'if _os.stat(_p)[6] > ' + MAX_BYTES + ': raise ValueError("File too large")',
-        'with open(_p, "rb") as _f:',
-        '    _d = _f.read(' + (MAX_BYTES + 1) + ')',
-        'if len(_d) > ' + MAX_BYTES + ': raise ValueError("File too large")',
-        'print(' + JSON.stringify(tag) + ' + _b.hexlify(_m.unique_id()).decode() + ":" + _b.hexlify(_d).decode())'
+        '_identity = _b.hexlify(_m.unique_id()).decode()',
+        'def _read():',
+        '    try: _size = _os.stat(_p)[6]',
+        '    except OSError as _e:',
+        '        if _e.args and _e.args[0] == 2: return "MISSING"',
+        '        raise',
+        '    if _size > ' + MAX_BYTES + ': raise ValueError("File too large")',
+        '    with open(_p, "rb") as _f:',
+        '        _d = _f.read(' + (MAX_BYTES + 1) + ')',
+        '    if len(_d) > ' + MAX_BYTES + ': raise ValueError("File too large")',
+        '    return _b.hexlify(_d).decode()',
+        'print(' + JSON.stringify(tag) + ' + _identity + ":" + _read())'
     ].join('\n');
     const payload = responseLine(await connection.runCodeSilently(script), tag);
+    const missing = /^((?:[0-9a-f]{2})+):MISSING$/.exec(payload);
+    if (missing) {
+        if (!allowMissing) throw new Error('Device file does not exist.');
+        return { identity: missing[1], bytes: null };
+    }
     const match = /^([0-9a-f]+):((?:[0-9a-f]{2})*)$/.exec(payload);
     if (!match || match[1].length % 2 || match[2].length > MAX_BYTES * 2) throw new Error('Invalid device read response.');
     return { identity: match[1], bytes: validateText(Buffer.from(match[2], 'hex')) };
@@ -134,4 +146,58 @@ async function saveRemote(connection, path, identity, baseline, next) {
     throw new Error('Unknown save result. Inspect device and recovery files before retrying: ' + op.backup + ' and ' + op.stage);
 }
 
-module.exports = { MAX_BYTES, validatePath, validateText, responseLine, buildSave, readRemote, saveRemote };
+
+// Missing files are created only by an explicit manual action. No parent
+// directories are created, and a file that appeared since the read is a conflict.
+function buildCreate(path, identity, next, token) {
+    validatePath(path);
+    const bytes = validateText(next);
+    if (!/^(?:[0-9a-f]{2})+$/.test(identity) || !/^[0-9a-f]{24}$/.test(token)) throw new Error('Invalid editing session.');
+    const stage = path.slice(0, path.lastIndexOf('/') + 1) + '.mps-' + token + '.tmp';
+    const tag = 'MPS_' + token + ':';
+    const script = [
+        'import os as _os, machine as _m, binascii as _b',
+        '_p = ' + JSON.stringify(path),
+        '_stage = ' + JSON.stringify(stage),
+        'def _absent(_name):',
+        '    try: _os.stat(_name)',
+        '    except OSError as _e:',
+        '        if _e.args and _e.args[0] == 2: return True',
+        '        raise',
+        '    return False',
+        ...compareFunction('_new_matches', bytes),
+        'def _create():',
+        '    if _b.hexlify(_m.unique_id()).decode() != ' + JSON.stringify(identity) + ': return "IDENTITY"',
+        '    if not _absent(_p): return "CONFLICT"',
+        '    if not _absent(_stage): return "COLLISION"',
+        '    with open(_stage, "wb") as _f:',
+        ...chunkLines(bytes, '        ', hex => '_f.write(_b.unhexlify(' + hex + '))'),
+        '        pass',
+        '    if not _new_matches(_stage): raise OSError("Stage verification failed")',
+        '    if not _absent(_p):',
+        '        _os.remove(_stage)',
+        '        return "CONFLICT"',
+        '    _os.rename(_stage, _p)',
+        '    if not _new_matches(_p): raise OSError("Creation verification failed")',
+        '    return "OK"',
+        'print(' + JSON.stringify(tag) + ' + _create())'
+    ].join('\n');
+    return { script, tag, stage };
+}
+
+async function createRemote(connection, path, identity, next) {
+    const op = buildCreate(path, identity, next, randomBytes(12).toString('hex'));
+    let status;
+    try {
+        status = responseLine(await connection.runCodeSilently(op.script), op.tag);
+    } catch (_) {
+        throw new Error('Creation outcome is uncertain. Inspect target and staging file before retrying: ' + op.stage);
+    }
+    if (status === 'OK') return;
+    if (status === 'IDENTITY') throw new Error('Different physical device detected. Creation blocked.');
+    if (status === 'CONFLICT') throw new Error('Device file appeared since inspection. Creation blocked.');
+    if (status === 'COLLISION') throw new Error('Staging filename already exists. Creation blocked.');
+    throw new Error('Unknown creation result. Inspect device and staging file: ' + op.stage);
+}
+
+module.exports = { MAX_BYTES, validatePath, validateText, responseLine, buildSave, readRemote, saveRemote, buildCreate, createRemote };
