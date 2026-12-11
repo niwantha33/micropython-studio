@@ -1458,7 +1458,7 @@ function activate(context) {
     }
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('micropython-ide.flashDebugFirmware', async () => {
+        vscode.commands.registerCommand('micropython-ide.flashDebugFirmware', async (channel) => {
             const boards = loadDebugFirmwareConfig();
             if (!boards.length) return;
             // The published firmware repository is the only distribution
@@ -1468,8 +1468,10 @@ function activate(context) {
                 board.download_page &&
                 board.id !== 'esp32-c3' && board.id !== 'esp32-s2'
             );
+            const filtered = available.filter(board => channel === 'debug' ? board.ready_for_release === true :
+                channel === 'experimental' ? board.ready_for_release !== true : true);
             const pick = await vscode.window.showQuickPick(
-                available.map(board => ({ label: board.label, description: board.status, board })),
+                filtered.map(board => ({ label: board.label, description: board.status, board })),
                 { placeHolder: 'Select exact debugger board — approved release or experimental documentation' }
             );
             if (!pick) return;
@@ -1495,7 +1497,7 @@ function activate(context) {
                     const destination = path.join(folder, artifact.filename);
                     await saveVerifiedArtifact(board, destination);
                     const action = await vscode.window.showInformationMessage(
-                        board.label + ' firmware SHA-256 verified and saved locally. Physical board and runtime not verified. No flashing performed.',
+                        board.label + ' firmware SHA-256 and UF2 structure verified and saved locally. Physical board and runtime not verified. No flashing performed.',
                         'Show Download');
                     if (action === 'Show Download') await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(destination));
                 } catch (error) {
@@ -1889,32 +1891,53 @@ function activate(context) {
         })
     );
 
-    // Flash firmware to device via mpflash or esptool
+    // The firmware manager is the single discoverable entry point.
+    // Existing download commands remain available for compatibility.
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.flashFirmware', async () => {
             const pick = await vscode.window.showQuickPick([
                 {
-                    label: '$(circuit-board) Raspberry Pi Pico / STM32 / Standard Board',
-                    description: 'Install standard MicroPython (not debugger firmware) via mpflash',
+                    label: '$(cloud-download) Standard MicroPython — download only',
+                    description: 'Official firmware via mpflash; image not independently verified',
+                    type: 'download'
+                },
+                {
+                    label: '$(debug) Approved debugger firmware — verified download',
+                    description: 'Exact board and version; pinned SHA-256 and UF2 validation',
+                    type: 'debug'
+                },
+                {
+                    label: '$(beaker) Experimental debugger firmware — documentation only',
+                    description: 'Unvalidated candidates; no direct download or automatic flash',
+                    type: 'experimental'
+                },
+                {
+                    label: '$(warning) Expert: Standard MicroPython flash (unverified image)',
+                    description: 'Legacy mpflash workflow; not a managed verified install',
                     type: 'standard'
                 },
                 {
-                    label: '$(chip) ESP32 / ESP8266 (Espressif Board)',
-                    description: 'Manual ESP binary flashing (expert mode; not verified firmware)',
+                    label: '$(warning) Expert: ESP binary flash (unverified image)',
+                    description: 'Limited structural preflight; not a managed verified install',
                     type: 'esp'
                 }
-            ], {
-                placeHolder: 'Select your microcontroller type for flashing'
-            });
-
+            ], { placeHolder: 'Firmware Manager — choose firmware channel and operation' });
             if (!pick) return;
-
-            if (pick.type === 'standard') {
-                await flashFirmware(outputChannel);
-                // No device.cfg or status-bar update without post-flash runtime identity.
+            if (pick.type === 'download') {
+                await downloadFirmware(outputChannel, true);
+            } else if (pick.type === 'debug' || pick.type === 'experimental') {
+                await vscode.commands.executeCommand('micropython-ide.flashDebugFirmware', pick.type);
             } else {
-                const { openEspFlashTool } = require('./espFlashTool');
-                openEspFlashTool(context, outputChannel, gRemoteDevicePort);
+                const answer = await vscode.window.showWarningMessage(
+                    'Managed firmware flashing is not yet qualified. This expert operation cannot prove the exact firmware image and physical board match. Back up files and follow the publisher instructions.',
+                    { modal: true }, 'Continue to Expert Tool');
+                if (answer !== 'Continue to Expert Tool') return;
+                if (pick.type === 'standard') {
+                    await flashFirmware(outputChannel);
+                } else if (pick.type === 'esp') {
+                    const { openEspFlashTool } = require('./espFlashTool');
+                    openEspFlashTool(context, outputChannel, gRemoteDevicePort);
+                }
             }
         })
     );
