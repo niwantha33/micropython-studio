@@ -12,6 +12,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const { createBackup, journal } = require('./firmwareBackup');
 const { scanUsb, usbIdentity, sameUsbIdentity } = require('./firmwareIdentity');
 const { probeRuntime, runtimeMatchesBoard, verifyRuntime } = require('./firmwareRuntime');
 const { verifyEspBin } = require('./firmwareBinary');
@@ -176,7 +177,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 const confirm = await vscode.window.showWarningMessage(
                     'Manual UNVERIFIED firmware flash on ' + settings.port + ' (' + settings.chipType + ')\n' +
                     layout + '\nVerify exact board, firmware type, image checksum and offsets against the publisher instructions. Raw REPL can interrupt running code; use an idle board. ' +
-                    'This can replace debugger firmware and affect device files. Back up files first.',
+                    'This can replace debugger firmware and affect device files. Studio requires a verified unencrypted host filesystem backup that may contain credentials.',
                     { modal: true }, 'Flash Unverified Binary');
                 if (confirm === 'Flash Unverified Binary') await runEsptool(settings, 'flash');
                 break;
@@ -184,7 +185,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
 
             case 'eraseFlash':
                 const confirm = await vscode.window.showWarningMessage(
-                    `Erase flash on device at ${message.settings.port}? This will erase all firmware and files on the chip.`,
+                    `Erase flash on device at ${message.settings.port}? This will erase all firmware and files on the chip. Studio requires a readable idle runtime and verified unencrypted filesystem backup first; firmware image itself is not backed up.`,
                     { modal: true },
                     'Erase Now'
                 );
@@ -229,6 +230,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         activeOperation = operation;
         let staged;
         let writeStarted = false;
+        let backup;
         const guard = () => {
             if (operation.cancelled || activePanel !== panel) throw new Error('Firmware operation cancelled');
             if (connectionManager.isConnected || vscode.debug.activeDebugSession) throw new Error('Studio REPL or debugger became active');
@@ -276,14 +278,28 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 if (!sameUsbIdentity(original, usbIdentity(settings.port, await scanUsb()))) throw new Error('USB interface changed');
                 guard();
             };
+            async function preserve(before, intent) {
+                if (!runtimeMatchesBoard(before, settings.chipType)) throw new Error('Pre-flash runtime chip mismatch');
+                progress(8, 'Backing up device files twice');
+                backup = await createBackup({root:path.join(context.globalStorageUri.fsPath,'firmware-backups'),
+                    port:settings.port,usb:original,before,board:settings.chipType,intent,guard});
+                log('Verified filesystem backup: ' + backup.file + '\n');
+                const finalBefore = await probeRuntime(settings.port, original, guard);
+                if (finalBefore.deviceId !== before.deviceId || !runtimeMatchesBoard(finalBefore, settings.chipType)) throw new Error('Target changed after backup');
+            }
             const base = ['-m', 'esptool', '--chip', settings.chipType, '--port', settings.port];
             if (settings.baudRate && /^\d{4,7}$/.test(String(settings.baudRate))) base.push('--baud', String(settings.baudRate));
             if (action === 'erase') {
+                const before = await probeRuntime(settings.port, original, guard);
+                await preserve(before,{action:'erase'});
                 await checkUsb();
                 await phase([...base, 'flash_id'], 90000);
                 await checkUsb();
+                await journal(backup,'write-started');
+                guard();
                 writeStarted = true;
                 await phase([...base, 'erase_flash'], 300000);
+                await journal(backup,'write-observed');
                 progress(100, 'Erase complete — firmware absent/unverified');
                 return;
             }
@@ -300,12 +316,14 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
             progress(5, 'Checking runtime and chip');
             const before = await probeRuntime(settings.port, original, guard);
-            if (!runtimeMatchesBoard(before, settings.chipType)) throw new Error('Pre-flash runtime chip mismatch');
+            await preserve(before,{action:'esp-flash',localImageSha256:digest,offset:row.offset});
             await checkUsb();
             await phase([...base, 'flash_id'], 90000);
             await checkUsb();
             if (crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest) throw new Error('Staged image changed');
             progress(20, 'Writing firmware');
+            await journal(backup,'write-started');
+            guard();
             writeStarted = true;
             await phase([...base, 'write_flash', '-z', '--flash_size', 'detect', row.offset, file], 600000);
             await checkUsb();
@@ -317,11 +335,14 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             const after = await probeRuntime(settings.port, original, guard);
             const receipt = verifyRuntime({ before, after, board: settings.chipType });
             guard();
+            await journal(backup,'write-observed');
             log('Flash observation: ' + JSON.stringify({ ...receipt, writeReadbackVerified: true,
                 localImageSha256: digest, approvedImage: false, offset: row.offset }) + '\n');
             progress(100, 'Readback and runtime observed — image approval unverified');
             log('[NOTICE] Same MCU and flash readback observed. Exact board/module, firmware channel and approved image remain UNVERIFIED.\n');
         } catch (error) {
+            if (backup && writeStarted) await journal(backup,'write-unknown').catch(() => {});
+            if (backup) log('Recovery backup retained: ' + backup.file + '\n');
             progress(0, writeStarted ? 'Failed — device state unknown' : 'Blocked');
             log('[ERROR] ' + error.message + (writeStarted ? '; device state unknown, use recovery instructions' : '; no write started') + '\n');
         } finally {
