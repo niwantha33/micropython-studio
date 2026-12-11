@@ -37,6 +37,7 @@ suite('Firmware backup and recovery',()=>{
             assert.throws(()=>parseSnapshot(stream([['START',uid],['D',name],['DONE',1,0,uid]]),deviceId));
         }
         assert.throws(()=>parseSnapshot(stream([['START',uid],['D','/Lib'],['D','/lib'],['DONE',2,0,uid]]),deviceId));
+        assert.throws(()=>parseSnapshot(stream([['START',uid],['D','/Lib'],['F','/lib/x',0],['E'],['DONE',2,0,uid]]),deviceId));
     });
     test('modified contents or board metadata invalidate the record',()=>{
         const a=record(); a.board='RPI_PICO2_W';
