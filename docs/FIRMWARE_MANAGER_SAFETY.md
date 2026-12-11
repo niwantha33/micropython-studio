@@ -2,7 +2,7 @@
 
 **Not release qualified.** Managed installation remains unavailable until the exact
 artifact can be bound to physical bootloader identity, verified writes and runtime
-receipt. This document describes the draft FW-01 through FW-07 increments.
+receipt. This document describes the draft FW-01 through FW-08 increments.
 
 | Channel | Operation | Evidence |
 | --- | --- | --- |
@@ -99,3 +99,22 @@ References: [UF2 format](https://github.com/microsoft/uf2),
   unavailable. Recovery of a blank or non-MicroPython target, raw flash
   backup, authenticated prior-image selection and verified restoration
   require additional board-specific implementation and hardware acceptance.
+
+
+## FW-08 automated firmware qualification
+
+Run `npm run qualify:firmware` from the repository root. This standalone Node
+runner requires neither a connected board nor a VS Code download. It executes
+the registered firmware tests, including production command handlers with
+injected UI, process, network and USB fixtures. It writes a fresh
+`reports/qualification/firmware-host.json` report and exits nonzero on failure.
+Full and quick qualification both include the firmware job. Reports state
+host-mock-only scope, Git revision and dirty state; physical hardware and
+desktop qualification are not implied.
+
+Fault coverage includes board/USB swaps, mismatched or corrupt images,
+untrusted redirects and interrupted downloads, backup/storage failure,
+wrong write/readback results, cancellation, runtime mismatch, filesystem
+changes and recovery path collisions. No simulated successful write is
+a hardware result. FW-09 must establish actual device behavior and the
+remaining exact-image/rollback gates before managed release approval.
