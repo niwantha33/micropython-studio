@@ -172,6 +172,76 @@ class WebReplDownloadTests(unittest.TestCase):
                 self.assertEqual(sock.sent, ["secret\r"])
             conn.close()
 
+    def test_raw_execution_checks_complete_response_and_restores_prompt(self):
+        from unittest.mock import patch
+        conn = self.connection(["\r\n>>> ", "raw REPL; CTRL-B to exit\r\n", ">",
+                                "O", "K", "verified\r\n", "\x04", "\x04", ">",
+                                "\r\nMicroPython\r\n>>", "> "])
+        sock = conn.ws
+        sock.send = sock.sent.append
+        websocket = types.SimpleNamespace(WebSocketTimeoutException=TimeoutError)
+        with patch.dict(sys.modules, {"websocket": websocket}):
+            self.assertEqual(conn.exec_code("print('verified')", stream_stdout=False),
+                             (0, b"verified\r\n", b""))
+        self.assertEqual(sock.sent, ["\x03\x03\x01", "print('verified')", "\x04", "\x02"])
+        self.assertFalse(sock.closed)
+
+    def test_raw_execution_rejects_incomplete_or_invalid_response(self):
+        from unittest.mock import patch
+        websocket = types.SimpleNamespace(WebSocketTimeoutException=TimeoutError)
+        for response in (["OKpartial\x04"], ["NOpartial\x04\x04>"], ["OKpartial", b"WB\0\0"]):
+            conn = self.connection(["raw REPL; CTRL-B to exit\r\n>"] + response)
+            sock = conn.ws
+            sock.send = sock.sent.append
+            with patch.dict(sys.modules, {"websocket": websocket}):
+                rc, _, _ = conn.exec_code("print('test')", stream_stdout=False)
+            self.assertEqual(rc, 1)
+            self.assertTrue(sock.closed)
+            self.assertIsNone(conn.ws)
+
+    def test_binary_upload_requires_both_acks_and_preserves_absolute_path(self):
+        import struct
+        from unittest.mock import patch
+        source = self.root / 'upload.bin'
+        for payload, frames in ((bytes(range(256))*2, [b'W', b'B\0\0', b'WB', b'\0\0']),
+                                (b'', [b'WB\0\0WB\0\0'])):
+            source.write_bytes(payload)
+            conn = self.connection(frames)
+            with patch.object(self.backend.time, 'sleep'):
+                self.assertEqual(conn.upload_file(source, '/nested/test.bin'), 0)
+            magic, operation, reserved, timestamp, size, length, name = struct.unpack(
+                '<2sBBQLH64s', conn.ws.sent[0])
+            self.assertEqual((magic, operation, reserved, timestamp, size),
+                             (b'WA', 1, 0, 0, len(payload)))
+            self.assertEqual(name[:length], b'/nested/test.bin')
+            self.assertEqual(b''.join(conn.ws.sent[1:]), payload)
+
+    def test_binary_upload_failure_closes_without_unsafe_raw_fallback(self):
+        from unittest.mock import patch
+        source = self.root / 'upload.bin'
+        source.write_bytes(b'abc')
+        for frames, phase in (([b'W'], 'PUT_HEADER_FAILED'),
+                              (['WB\0\0'], 'PUT_HEADER_FAILED'),
+                              ([b'WB\1\0'], 'PUT_HEADER_FAILED'),
+                              ([b'WB\0\0'], 'PUT_FINAL_ACK_FAILED'),
+                              ([b'WB\0\0', b'WB\0\0extra'], 'PUT_FINAL_ACK_FAILED')):
+            conn = self.connection(frames)
+            sock = conn.ws
+            with patch.object(self.backend.time, 'sleep'):
+                self.assertEqual(conn.upload_file(source, '/test.bin'), 1)
+            self.assertEqual(conn.last_error, phase)
+            self.assertTrue(sock.closed)
+            self.assertIsNone(conn.ws)
+            self.assertEqual(len(sock.sent), 1 if phase == 'PUT_HEADER_FAILED' else 2)
+
+    def test_binary_upload_rejects_truncated_filenames(self):
+        source = self.root / 'upload.bin'
+        source.write_bytes(b'abc')
+        for path in ('/', '/' + 'a'*63, '/bad\0name'):
+            conn = self.connection([])
+            self.assertEqual(conn.upload_file(source, path), 1)
+            self.assertEqual(conn.ws.sent, [])
+
     def test_binary_download_preserves_fragmented_and_coalesced_frames(self):
         import struct
         payload = bytes(range(256)) * 2
@@ -186,7 +256,7 @@ class WebReplDownloadTests(unittest.TestCase):
             '<2sBBQLH64s', connection.ws.sent[0])
         self.assertEqual((magic, operation, reserved, timestamp, size),
                          (b'WA', 2, 0, 0, 0))
-        self.assertEqual(name[:length], b'nested/test.bin')
+        self.assertEqual(name[:length], b'/nested/test.bin')
         self.assertEqual(connection.ws.sent[1:], [b'\0'] * 3)
         self.assertEqual(list(self.root.iterdir()), [self.target])
 

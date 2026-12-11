@@ -224,13 +224,32 @@ def run(root, session, check, *, allow_join=False, reconnects=5, restart_listene
 
     sample = bytes(range(256)) * 8
 
+    def backend_failure(conn, phase):
+        # Only fixed backend codes, never the device output or credentials.
+        import re
+        code = getattr(conn, "last_error", None)
+        if isinstance(code, str) and re.fullmatch(
+                r"(?:RAW_(?:ENTRY|EXIT|EXECUTION)_(?:TIMEOUT|INVALID_TEXT|OUTPUT_LIMIT|PROTOCOL)|RAW_INVALID_SOURCE|RAW_TRANSPORT_ERROR|RAW_DEVICE_ERROR|PUT_(?:HEADER|DATA|FINAL_ACK)_FAILED|PUT_INVALID_PATH_OR_CONNECTION)", code):
+            return phase + ": " + code
+        return phase
+
     def with_connection(action):
         conn = WebReplConnection(ip, password)
         try:
-            conn.connect()
+            try:
+                conn.connect()
+            except ImportError:
+                raise CheckFailure("Python WebREPL dependency missing: install websocket-client in qualification Python") from None
+            except Exception as exc:
+                reason = str(exc)
+                allowed = {"WebREPL password rejected", "WebREPL password prompt timeout",
+                           "WebREPL authentication reply timeout", "WebREPL login response exceeded limit"}
+                raise CheckFailure("Python WebREPL connect: " +
+                                   (reason if reason in allowed else "transport failure")) from None
             rc, data, stderr = conn.exec_code("with open(" + repr(identity_path) + ",'r') as f: print(f.read())",
                                               stream_stdout=False)
-            require(rc == 0 and not stderr and data.strip() == token.encode(), "Wrong remote board")
+            require(rc == 0 and not stderr, backend_failure(conn, "Python identity execution failed"))
+            require(data.strip() == token.encode(), "Python connection board identity mismatch")
             return action(conn)
         finally:
             conn.close()
@@ -241,20 +260,21 @@ def run(root, session, check, *, allow_join=False, reconnects=5, restart_listene
             source = Path(directory) / "payload.bin"
             source.write_bytes(sample)
             def transfer(conn):
-                require(conn.upload_file(source, payload_path) == 0, "Production upload failed")
+                require(conn.upload_file(source, payload_path) == 0, backend_failure(conn, "Production upload failed"))
                 rc, data, stderr = conn.exec_code("import binascii; print(binascii.hexlify(open(" +
                     repr(payload_path) + ",'rb').read()).decode())", stream_stdout=False)
-                require(rc == 0 and not stderr and data.strip() == sample.hex().encode(), "Remote bytes differ")
+                require(rc == 0 and not stderr, backend_failure(conn, "Uploaded file verification failed"))
+                require(data.strip() == sample.hex().encode(), "Remote bytes differ")
             with_connection(transfer)
         return {"bytes": len(sample), "sha256": hashlib.sha256(sample).hexdigest(),
-                "method": "production upload (binary or supported fallback)"}
+                "method": "production binary upload with initial and final ACK"}
 
     def download():
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "download.bin"
             def transfer(conn):
-                require(conn.get_file(payload_path, target) == 0 and target.read_bytes() == sample,
-                        "Production binary download differs")
+                require(conn.get_file(payload_path, target) == 0, "Production binary download failed")
+                require(target.read_bytes() == sample, "Production binary download differs")
             with_connection(transfer)
         return {"bytes": len(sample), "sha256": hashlib.sha256(sample).hexdigest(),
                 "method": "production binary download with final ACK"}
