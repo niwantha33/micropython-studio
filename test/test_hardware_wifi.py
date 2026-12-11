@@ -1,0 +1,128 @@
+"""QA-05 host regression: no real USB, Wi-Fi or credentials required."""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).parent / "qualification"))
+import hardware_wifi as wifi
+
+
+class FakeSession:
+    def __init__(self):
+        self.commands = []
+        self.actions = []
+        self.active = 1
+        self.connected = 1
+        self.service = "STOPPED"
+        self.token = None
+        self.files = {}
+    def code(self, source):
+        self.commands.append(source)
+        if "unique_id()" in source:
+            return "0123456789abcdef"
+        if "int(_qa_sta.active()),int(_qa_sta.isconnected())" in source:
+            return f"{self.active} {self.connected}"
+        if "ifconfig()[0]" in source:
+            return "192.168.4.10" if self.connected else ""
+        if source == "SCAN":
+            return "SCAN_RESULT"
+        if source == "STATUS":
+            return self.service
+        if "hasattr(webrepl,'stop')" in source:
+            return "1"
+        if source == "START":
+            self.service = "RUNNING"
+            return "STARTED"
+        if "webrepl.stop()" in source:
+            self.service = "STOPPED"
+        if "os.mkdir(" in source:
+            self.created = True
+        if "with open(" in source and "f.write(" in source:
+            import ast
+            self.token = ast.literal_eval(source.split("f.write(", 1)[1][:-1])
+        if "os.rmdir(" in source:
+            self.created = False
+        if "disconnect()" in source:
+            self.connected = 0
+        if "active(False)" in source:
+            self.active = 0
+        if source.startswith("print('"):
+            return source[7:-2]
+        return ""
+    def send(self, **msg):
+        self.actions.append(msg["action"])
+    def event(self, name):
+        return {"type": name}
+
+
+class WifiTests(unittest.TestCase):
+    def test_invalid_address_rejected(self):
+        for address in ("", "127.0.0.1", "0.0.0.0", "999.1.1.1", "169.254.1.2", "224.0.0.1", "255.255.255.255"):
+            self.assertIsNone(wifi.valid_ip(address))
+        self.assertEqual(wifi.valid_ip("192.168.4.10"), "192.168.4.10")
+
+    def test_sensitive_error_never_escapes(self):
+        def fail():
+            raise RuntimeError("private-network-password")
+        with self.assertRaisesRegex(RuntimeError, "^sanitized$"):
+            wifi.private_call(fail, "sanitized")
+        with self.assertRaisesRegex(wifi.CheckFailure, "fixed diagnostic"):
+            wifi.private_call(lambda: wifi.require(False, "fixed diagnostic"), "sanitized")
+
+    def test_success_and_wrong_remote_identity_cleanup(self):
+        for bad_identity in (False, True):
+            session = FakeSession()
+            results = {}
+            connections = []
+            def node(op, **fields):
+                if op == "scan-script": return {"script": "SCAN"}
+                if op == "parse-scan": return {"count": 4}
+                if op == "status-script": return {"script": "STATUS"}
+                if op == "parse-status": return {"state": fields["raw"], "ip": "192.168.4.10"}
+                if op == "start-script": return {"script": "START"}
+                if op == "parse-start": return {"ip": "192.168.4.10"}
+                if op == "remote-run":
+                    return {"ok": not bad_identity}
+                if op == "reject-password": return {"rejected": True}
+                raise AssertionError(op)
+            class Connection:
+                def __init__(self, host, password):
+                    connections.append(self)
+                    self.closed = False
+                def connect(self): pass
+                def close(self): self.closed = True
+                def exec_code(self, source, **kwargs):
+                    if "hexlify" in source:
+                        return 0, session.files["payload"].hex().encode(), b""
+                    return 0, session.token.encode(), b""
+                def upload_file(self, source, dest):
+                    session.files["payload"] = source.read_bytes()
+                    return 0
+                def get_file(self, source, target):
+                    target.write_bytes(session.files["payload"])
+                    return 0
+            def check(name, fn):
+                results[name] = fn()
+            with patch.object(wifi, "node_request", node), patch.object(wifi.time, "sleep"), patch.dict(
+                    sys.modules, {"mps_backend": SimpleNamespace(WebReplConnection=Connection)}):
+                if bad_identity:
+                    with self.assertRaisesRegex(wifi.CheckFailure, "Remote board identity"):
+                        wifi.run(None, session, check)
+                    self.assertEqual(connections, [])
+                else:
+                    wifi.run(None, session, check, reconnects=3)
+                    self.assertEqual(len(results), 8)
+                    self.assertEqual(results["HIL-034 WebREPL reconnect"]["cycles"], 3)
+                    self.assertEqual(results["HIL-035 WebREPL upload"]["sha256"],
+                                     results["HIL-036 WebREPL download"]["sha256"])
+                    self.assertTrue(all(conn.closed for conn in connections))
+            self.assertFalse(session.created)
+            self.assertEqual(session.service, "STOPPED")
+            self.assertEqual(session.actions, ["suspend", "resume"])
+            self.assertTrue(results["HIL-037 wireless cleanup and USB recovery"]["usb_reusable"])
+
+
+if __name__ == "__main__":
+    unittest.main()
