@@ -12,6 +12,21 @@ spec.loader.exec_module(runner)
 
 
 class QualificationReportTests(unittest.TestCase):
+
+    def test_desktop_workflow_evidence_requires_exact_real_host_results(self):
+        rows = runner.desktop_workflow_evidence([])
+        self.assertEqual(len(rows), 8)
+        self.assertTrue(all(row["status"] == "NOT RUN" for row in rows))
+        records = [{"file": "extension.test.js", "title": "IDE command qualification " + title,
+                    "status": "pass"} for _, title in runner.DESKTOP_WORKFLOWS.values()]
+        self.assertTrue(all(row["status"] == "PASS" for row in runner.desktop_workflow_evidence(records)))
+        duplicate = records + [dict(records[0])]
+        self.assertEqual(runner.desktop_workflow_evidence(duplicate)[0]["status"], "FAIL")
+        wrong_suite = [dict(records[0], file="mock.test.js")]
+        self.assertEqual(runner.desktop_workflow_evidence(wrong_suite)[0]["status"], "NOT RUN")
+        self.assertEqual(runner.desktop_workflow_evidence([dict(records[0], status="fail")])[0]["status"], "FAIL")
+        self.assertEqual(runner.desktop_workflow_evidence([dict(records[0], status="pending")])[0]["status"], "NOT RUN")
+
     def test_debug_fixture_cleanup_waits_for_completion_before_probe(self):
         source = SOURCE.parent / "hardware_execution.py"
         spec = importlib.util.spec_from_file_location("hardware_execution_test", source)
