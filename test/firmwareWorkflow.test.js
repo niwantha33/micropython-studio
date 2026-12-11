@@ -24,11 +24,11 @@ const output=()=>({show(){},appendLine(){}});
 function pico(failure) {
     const events=[];
     const usb={...rootUsb};
-    let scans=0,probes=0,picks=0;
+    let scans=0,probes=0;
     const warnings=[];
     const mock={
         vscode:{debug:{activeDebugSession:null},window:{
-            showQuickPick:async items=>items[picks++===0?0:0],
+            showQuickPick:async items=>items[0],
             showWarningMessage:async (message,_options,button)=>{warnings.push(message);return button;},
             showErrorMessage:message=>events.push('error:'+message)
         }},
