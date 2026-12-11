@@ -1,5 +1,5 @@
 {
-  "_comment": "Firmware discovery ONLY. Downloads served exclusively from micropython_live_dbg_firmware. Stable releases are immutable; unvalidated Monday TestBuilds are browse-only. No automatic flash/upload.",
+  "_comment": "Firmware discovery and pinned verified download only. No automatic flash/upload. Weekly candidates remain browse-only.",
   "release_base": "https://github.com/niwantha33/micropython_live_dbg_firmware",
   "boards": [
     {
@@ -30,7 +30,13 @@
       "artifact_name": null,
       "ready_for_release": true,
       "notes": "Pinned hardware-tested release: CDC0 REPL/upload, CDC1 debugger. Monday candidates cannot overwrite this release.",
-      "download_url": "https://github.com/niwantha33/micropython_live_dbg_firmware/releases/download/v2.6.0/micropython-studio-picow-debugger-v2.6.0.uf2"
+      "download_url": "https://github.com/niwantha33/micropython_live_dbg_firmware/releases/download/v2.6.0/micropython-studio-picow-debugger-v2.6.0.uf2",
+      "board_id": "RPI_PICO_W",
+      "version": "v2.6.0",
+      "channel": "debug-release",
+      "sha256": "f60599ccbb1e5ede74a87349b21e10a013d80e7b869aa1ee3072b7cdfa072630",
+      "source_commit": "fa76d1d54fa6dfcfd390c43e363d1a343d5e6825",
+      "digest_source": "https://github.com/niwantha33/micropython_live_dbg_firmware/blob/main/.github/workflows/release-v260-picow-once.yml"
     },
     {
       "id": "pico",
