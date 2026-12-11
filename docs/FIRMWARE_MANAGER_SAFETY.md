@@ -2,7 +2,7 @@
 
 **Not release qualified.** Managed installation remains unavailable until the exact
 artifact can be bound to physical bootloader identity, verified writes and runtime
-receipt. This document describes the draft FW-01 through FW-05 increments.
+receipt. This document describes the draft FW-01 through FW-06 increments.
 
 | Channel | Operation | Evidence |
 | --- | --- | --- |
@@ -47,3 +47,11 @@ writes. Physical acceptance is required per exact board, firmware and variant.
 References: [UF2 format](https://github.com/microsoft/uf2),
 [Pico SDK family constants](https://github.com/raspberrypi/pico-sdk/blob/master/src/common/boot_uf2_headers/include/boot/uf2.h),
 [ESP image header](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/advanced-topics/firmware-image-format.html).
+
+## FW-06 runtime observations
+
+- Standard expert flashing is currently limited to the four exact Pico runtime profiles. An idle MicroPython REPL, stable USB identity and same hashed MCU UID before/after are required. Requested numeric version must match, and observed debugger markers reject standard mode. A `stable` alias is not an exact version pin. Absence of markers is not proof of standard firmware. Port/USB identity changes fail closed; no automatic port substitution.
+- ESP expert simple write: require USB serial/location and idle readable MicroPython runtime, chip-matched `flash_id`, staged SHA-256 snapshot, `write_flash`, separate `verify_flash`, then same USB interface and same hashed MCU UID. Readback compares the selected local image, not a publisher-approved release. Blank-board recovery is outside this path. Cancellation or any failed stage after write marks device state unknown. Erase remains destructive and separate.
+- Inspect installed Pico debugger firmware: read loaded pump metadata, compare protocol 5 and build `2026-10-07-rta-viewer-v5`. This is not a debugger CDC handshake, scope/step qualification, frozen-module attestation, or exact image identification. No firmware installed. Raw REPL may interrupt execution, even with mpremote `resume`.
+- A local extension-host lease serializes these firmware operations; it is not an operating-system port lock or protection against concurrent external programs or all Studio connection paths.
+- Logs are observations only. No verified installed-version metadata is persisted. Pico readback, managed signed/pinned standard artifacts, bootloader correlation, retries across USB re-enumeration, recovery and physical qualification remain release gates.
