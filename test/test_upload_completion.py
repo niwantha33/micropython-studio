@@ -152,6 +152,26 @@ class WebReplDownloadTests(unittest.TestCase):
         connection.ws = FakeWebSocket(frames)
         return connection
 
+    def test_webrepl_authentication_handles_split_frames_and_rejects_wrong_password(self):
+        from unittest.mock import patch
+        for frames, rejected in ((["Pass", "word: ", "\r\nWebREPL con", "nected\r\n>>> "], False),
+                                 (["Password: ", "Access ", "denied\r\n"], True)):
+            sock = FakeWebSocket(frames)
+            sock.send = sock.sent.append
+            websocket = types.SimpleNamespace(create_connection=lambda *args, **kwargs: sock,
+                                              WebSocketTimeoutException=TimeoutError)
+            conn = self.backend.WebReplConnection("example.invalid", "secret")
+            with patch.dict(sys.modules, {"websocket": websocket}):
+                if rejected:
+                    with self.assertRaisesRegex(ConnectionError, "password rejected"):
+                        conn.connect()
+                    self.assertTrue(sock.closed)
+                else:
+                    conn.connect()
+                    self.assertFalse(sock.closed)
+                self.assertEqual(sock.sent, ["secret\r"])
+            conn.close()
+
     def test_binary_download_preserves_fragmented_and_coalesced_frames(self):
         import struct
         payload = bytes(range(256)) * 2
