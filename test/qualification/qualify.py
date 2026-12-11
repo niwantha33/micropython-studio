@@ -185,7 +185,7 @@ def main():
     results = {}
     results["Feature inventory audit"] = run_job("Feature inventory audit", ["node", "test/qualification/feature-audit.cjs"], timeout=30)
     results["Firmware safety host qualification"] = run_job("Firmware safety host qualification",
-        ["node", "test/qualification/firmware.cjs"], timeout=180)
+        ["node", "test/qualification/firmware.cjs", "--report", str(report_dir / "firmware-host.json")], timeout=180)
     selected = ({p for f in features if f["critical"] for p in f["python"]}
                 if args.quick else set(python_files))
     for filename in sorted(selected):
