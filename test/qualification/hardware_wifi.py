@@ -47,8 +47,12 @@ def require_host_websocket():
             raise ImportError("Incorrect websocket module")
         return installed
     except Exception:
-        import subprocess
-        command = subprocess.list2cmdline([sys.executable, "-m", "pip", "install", "websocket-client>=1.6.4"])
+        import os
+        import shlex
+        if os.name == "nt":
+            command = "& '" + sys.executable.replace("'", "''") + "' -m pip install 'websocket-client>=1.6.4'"
+        else:
+            command = shlex.join([sys.executable, "-m", "pip", "install", "websocket-client>=1.6.4"])
         raise CheckFailure("Host Python WebREPL dependency unavailable. Install using this exact interpreter: " + command) from None
 
 
