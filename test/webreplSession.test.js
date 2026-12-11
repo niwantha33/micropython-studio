@@ -1,7 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { buildSessionWebReplScript, parseSessionWebReplResult, buildWebReplStatusScript, parseWebReplStatus, resolveUsbReplPort } = require('../src/webreplSession');
+const { buildSessionWebReplScript, parseSessionWebReplResult, buildWebReplStatusScript, parseWebReplStatus, resolveUsbReplPort, buildWebReplStopScript } = require('../src/webreplSession');
 
 suite('WebREPL session-only dashboard startup', () => {
     test('start script reuses connected WLAN without writing device files', () => {
@@ -43,6 +43,8 @@ suite('WebREPL session-only dashboard startup', () => {
     test('detects pre-existing WebREPL from a read-only board query', () => {
         const script = buildWebReplStatusScript();
         assert.ok(script.includes('webrepl.listen_s'));
+        assert.ok(script.includes('_mps_poll.poll(0)'));
+        assert.ok(script.includes('POLLNVAL'));
         assert.ok(script.includes('MPS_WEBREPL_STATUS|RUNNING'));
         assert.ok(!script.includes('webrepl.start('));
         assert.ok(!script.includes('webrepl.stop('));
@@ -67,9 +69,12 @@ suite('WebREPL session-only dashboard startup', () => {
     });
     test('stopping WebREPL sends actual newlines without changing boot.py', () => {
         const dash = fs.readFileSync(path.join(__dirname,'..','src','deviceDashboard.js'),'utf8');
-        assert.ok(dash.includes('const stopScript = ['));
-        assert.ok(dash.includes('MPS_WEBREPL_STOP_OK'));
-        assert.ok(dash.includes('].join("\\n");'));
+        assert.ok(dash.includes('buildWebReplStopScript()'));
+        const script = buildWebReplStopScript();
+        assert.ok(script.includes('webrepl.stop()\n'));
+        assert.ok(script.includes('webrepl.listen_s = None\n'));
+        assert.ok(script.includes('webrepl.client_s = None\n'));
+        assert.ok(script.includes('MPS_WEBREPL_STOP_OK'));
         assert.ok(!dash.includes("with open('boot.py', 'w')"));
     });
     test('Dashboard tells users WebREPL is optional without touching USB debugging', () => {
