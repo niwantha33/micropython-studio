@@ -3,6 +3,7 @@ const https = require('https');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const { verifyUf2 } = require('./firmwareBinary');
 const MAX_BYTES = 16 * 1024 * 1024;
 const HOSTS = new Set(['github.com', 'release-assets.githubusercontent.com',
     'objects.githubusercontent.com', 'github-releases.githubusercontent.com']);
@@ -71,6 +72,7 @@ async function saveVerifiedArtifact(board, destination) {
     const artifact = approvedArtifact(board);
     if (path.basename(destination) !== artifact.filename) throw new Error('Use the exact board/version firmware filename');
     const bytes = verifyBytes(await downloadBytes(artifact.url), artifact.sha256);
+    verifyUf2(bytes, board.board_id);
     // Do not overwrite existing files or expose unverified download bytes.
     const handle = await fs.promises.open(destination, 'wx', 0o600);
     try {
