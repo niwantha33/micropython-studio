@@ -93,6 +93,17 @@ class WifiTests(unittest.TestCase):
         self.assertIsNone(web.client_s)
         self.assertIn("MPS_WEBREPL_STOP_OK", buf.getvalue())
 
+    def test_host_websocket_preflight_uses_correct_module(self):
+        with patch.dict(sys.modules, {"websocket": SimpleNamespace(
+                create_connection=lambda: None, WebSocketTimeoutException=TimeoutError)}), patch(
+                "importlib.metadata.version", return_value="1.8.0"):
+            self.assertEqual(wifi.require_host_websocket(), "1.8.0")
+        for module in (None, SimpleNamespace()):
+            with patch.dict(sys.modules, {"websocket": module}), patch(
+                    "importlib.metadata.version", return_value="1.8.0"):
+                with self.assertRaisesRegex(wifi.CheckFailure, "websocket-client"):
+                    wifi.require_host_websocket()
+
     def test_invalid_address_rejected(self):
         for address in ("", "127.0.0.1", "0.0.0.0", "999.1.1.1", "169.254.1.2", "224.0.0.1", "255.255.255.255"):
             self.assertIsNone(wifi.valid_ip(address))

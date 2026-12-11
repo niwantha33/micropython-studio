@@ -2192,29 +2192,65 @@ def cmd_unmount(python_exe, port):
 # ----------------------------
 
 def _ws_upload_file_legacy(conn: WebReplConnection, source: Path, remote: str) -> int:
-    """Upload a single file via WebREPL raw REPL using hex encoding (fallback)."""
-    import binascii
-    data = source.read_bytes()
-    hex_data = binascii.hexlify(data).decode()
-    # Build Python code that reconstructs the file on the device
-    # hex chars per line (60 bytes) — safe for raw REPL line buffer
-    chunk_size = 120
-    lines = ['import binascii', f"_f=open({remote!r},'wb')"]
-    for i in range(0, len(hex_data), chunk_size):
-        chunk = hex_data[i:i+chunk_size]
-        lines.append(f"_f.write(binascii.unhexlify({chunk!r}))")
-    lines.append('_f.close()')
-    lines.append("print('OK')")
-    rc, stdout, stderr = conn.exec_code('\n'.join(lines))
-    return rc
+    """Explicit raw-REPL alternative on a fresh authenticated connection.
+
+    Stage in an adjacent unique file. Verify each chunk by readback before
+    publishing. Never retry automatically after a binary protocol failure.
+    """
+    import uuid
+    import secrets
+    if not remote or remote == "/" or remote.endswith("/") or "\0" in remote:
+        return 1
+    staging = remote + ".mps-" + uuid.uuid4().hex
+    marker = "MPS_RAW_" + secrets.token_hex(8)
+    created = False
+    committed = False
+
+    def checked(code, expected):
+        rc, stdout, stderr = conn.exec_code(code, stream_stdout=False)
+        if rc != 0 or stderr or stdout.strip() != expected:
+            raise RuntimeError("Raw upload verification failed")
+
+    try:
+        # Fresh random name, exclusive creation; no write to destination yet.
+        checked("with open(" + repr(staging) + ",'xb') as f: pass\nprint(" +
+                repr(marker) + ")", marker.encode())
+        created = True
+        with source.open("rb") as stream:
+            while True:
+                chunk = stream.read(256)
+                if not chunk:
+                    break
+                code = ("import binascii\n_q = binascii.unhexlify(" + repr(chunk.hex()) +
+                        ")\nwith open(" + repr(staging) + ",'ab') as f:\n if f.write(_q) != len(_q): raise OSError('short write')\n"
+                        "with open(" + repr(staging) + ",'rb') as f:\n f.seek(" + str(stream.tell()-len(chunk)) +
+                        ")\n print(binascii.hexlify(f.read(" + str(len(chunk)) + ")).decode())")
+                checked(code, chunk.hex().encode())
+            size = stream.tell()
+        checked("import os\nif os.stat(" + repr(staging) + ")[6] != " + str(size) +
+                ": raise OSError('size mismatch')\nos.rename(" + repr(staging) + "," +
+                repr(remote) + ")\nprint(" + repr(marker) + ")", marker.encode())
+        committed = True
+        return 0
+    except Exception:
+        sys.stderr.write("   Raw WebREPL upload failed; destination publication not confirmed.\n")
+        return 1
+    finally:
+        if created and not committed:
+            try:
+                if conn.ws is not None:
+                    conn.exec_code("import os; os.remove(" + repr(staging) + ")", stream_stdout=False)
+            except Exception:
+                pass
+            # A disconnected target may retain the uniquely named staging file.
 
 
-def _ws_upload_file(conn: WebReplConnection, source: Path, remote: str) -> int:
-    """Upload a single file using the best available WebREPL method."""
-    return conn.upload_file(source, remote)
+def _ws_upload_file(conn: WebReplConnection, source: Path, remote: str, raw=False) -> int:
+    """Binary by default; raw upload only when explicitly selected."""
+    return _ws_upload_file_legacy(conn, source, remote) if raw else conn.upload_file(source, remote)
 
 
-def cmd_upload(python_exe, port, source, dest: str = '/', overwrite: bool = False):
+def cmd_upload(python_exe, port, source, dest: str = '/', overwrite: bool = False, webrepl_raw=False):
     """Upload a file or folder to the device filesystem."""
     dest = _normalize_dest(dest)
     source = Path(source).resolve()
@@ -2223,18 +2259,24 @@ def cmd_upload(python_exe, port, source, dest: str = '/', overwrite: bool = Fals
         print(f"❌ Source not found: {source}", file=sys.stderr)
         sys.exit(1)
 
+    if webrepl_raw and not _is_ws_port(port):
+        print("Raw WebREPL upload requires a wireless port", file=sys.stderr)
+        sys.exit(1)
+
     # ── WebSocket path — use our WebREPL transport ──────────────────────────
     if _is_ws_port(port):
         host, password = _parse_ws_port(port)
         conn = WebReplConnection(host, password)
         try:
             conn.connect()
+            if webrepl_raw:
+                print('   Explicit raw WebREPL upload selected', file=sys.stderr)
             if source.is_file():
                 _ws_mkdir_p(conn, dest)
                 remote = dest.rstrip('/') + '/' + source.name
                 print(
                     f"   Uploading {source.name} -> {remote}", file=sys.stderr)
-                rc = _ws_upload_file(conn, source, remote)
+                rc = _ws_upload_file(conn, source, remote, raw=webrepl_raw)
                 if rc == 0:
                     print(f"   Upload complete", file=sys.stderr)
             else:
@@ -2244,7 +2286,7 @@ def cmd_upload(python_exe, port, source, dest: str = '/', overwrite: bool = Fals
                     sys.exit(0)
                 print(
                     f"   Uploading {len(files)} file(s) from {source}", file=sys.stderr)
-                print(f"   Port: {port}", file=sys.stderr)
+                print(f"   Port: {_safe_package_port_label(port)}", file=sys.stderr)
                 print("-" * 50, file=sys.stderr)
                 # Create dest and all subdirectories first
                 _ws_mkdir_p(conn, dest)
@@ -2259,7 +2301,7 @@ def cmd_upload(python_exe, port, source, dest: str = '/', overwrite: bool = Fals
                     rel = str(f.relative_to(source)).replace('\\', '/')
                     remote = dest.rstrip('/') + '/' + rel
                     print(f"[{i}/{len(files)}] {rel}", file=sys.stderr)
-                    rc = _ws_upload_file(conn, f, remote)
+                    rc = _ws_upload_file(conn, f, remote, raw=webrepl_raw)
                     if rc != 0:
                         print(f"   [FAILED] {rel}", file=sys.stderr)
                         break
@@ -3027,6 +3069,8 @@ def main():
                           help='Remote destination path (default: /)')
     upload_p.add_argument('--overwrite', action='store_true',
                           help='Overwrite existing files without prompting')
+    upload_p.add_argument('--webrepl-raw', action='store_true',
+                          help='Explicit verified raw upload instead of binary WebREPL upload')
 
     # Download
     dl_p = subparsers.add_parser(
@@ -3195,7 +3239,7 @@ def main():
         cmd_exec(args.python, args.port, args.code)
     elif args.command == 'upload':
         cmd_upload(args.python, args.port, args.source,
-                   args.dest, args.overwrite)
+                   args.dest, args.overwrite, webrepl_raw=args.webrepl_raw)
     elif args.command == 'download':
         owf = [f for f in args.overwrite_files.split(
             '|') if f] if args.overwrite_files else None

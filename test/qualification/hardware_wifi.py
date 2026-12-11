@@ -37,6 +37,25 @@ def private_call(fn, message, quiet=True):
         raise RuntimeError(message) from None
 
 
+def require_host_websocket():
+    """Check the exact interpreter before USB ownership or network changes."""
+    try:
+        import websocket
+        from importlib.metadata import version
+        installed = version("websocket-client")
+        if not callable(getattr(websocket, "create_connection", None)) or not hasattr(websocket, "WebSocketTimeoutException"):
+            raise ImportError("Incorrect websocket module")
+        return installed
+    except Exception:
+        import os
+        import shlex
+        if os.name == "nt":
+            command = "& '" + sys.executable.replace("'", "''") + "' -m pip install 'websocket-client>=1.6.4'"
+        else:
+            command = shlex.join([sys.executable, "-m", "pip", "install", "websocket-client>=1.6.4"])
+        raise CheckFailure("Host Python WebREPL dependency unavailable. Install using this exact interpreter: " + command) from None
+
+
 def safe_usb_error(exc):
     """Classify only known error shapes; never reproduce device output or secrets."""
     text = str(exc)

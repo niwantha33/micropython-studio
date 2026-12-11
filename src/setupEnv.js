@@ -65,7 +65,7 @@ async function setupVirtualEnv(context, outputChannel) {
             outputChannel.appendLine('requirements.txt not found. Installing default packages.');
             const packages = [
                 'pyserial', 'adafruit-ampy', 'rshell', 'esptool',
-                'mpremote', 'mpflash', 'code2flow'
+                'mpremote', 'mpflash', 'code2flow', 'websocket-client>=1.6.4'
             ];
             await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', ...packages], micropythonStudioDir);
         } else {
