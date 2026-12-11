@@ -254,7 +254,12 @@ def main():
         # I/O until DTR is asserted.
         ser = serial.Serial()
         ser.port = port
-        ser.baudrate = 115200
+        # Native CDC ignores line coding; the separate C3 UART1 requires
+        # its physical wire baud. Default remains unchanged for all existing boards.
+        baud = int(os.environ.get("MPS_DEBUG_BAUD", "115200"))
+        if baud not in (115200, 921600):
+            raise ValueError("Unsupported debug baud")
+        ser.baudrate = baud
         ser.timeout = 0.1
         ser.write_timeout = 1.0
         ser.dsrdtr = False
