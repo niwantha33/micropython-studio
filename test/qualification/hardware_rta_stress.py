@@ -126,6 +126,18 @@ def fixture_identity(session, module, worker_id):
     return ids, None if identity == "None" else int(identity)
 
 
+def ring_snapshot(session):
+    """Read optional native telemetry only with RTA disabled."""
+    raw = session.code("import dbg; print(dbg.rta_ring_revision(), dbg.rta_ring_capacity(), dbg.rta_ring_reservation_peak()) if hasattr(dbg, 'rta_ring_revision') else print('UNAVAILABLE')").strip()
+    if raw == "UNAVAILABLE":
+        return {"status": "UNAVAILABLE"}
+    revision, capacity, peak = map(int, raw.split())
+    require(revision > 0 and capacity > 0 and 0 <= peak <= capacity,
+            "Invalid native ring telemetry: " + raw)
+    return {"status": "OBSERVED", "revision": revision,
+            "capacity_bytes": capacity, "reservation_peak_bytes": peak}
+
+
 def run_case(bridge, session, module, ids, revision, case, set_running):
     _, outer, inner, count, pace_us = case
     audit = TraceAudit(ids, outer, inner, count)
@@ -177,7 +189,7 @@ def run_case(bridge, session, module, ids, revision, case, set_running):
     require(0 <= lost_after <= 0xffffffff, "Invalid final loss counter")
     delta = (lost_after - lost_before) & 0xffffffff
     loss = {"ring_lost_before": lost_before, "ring_lost_after": lost_after,
-            "ring_lost_delta_bytes": delta}
+            "ring_lost_delta_bytes": delta, "ring": ring_snapshot(session)}
     require(not error and delta == 0 and not bridge.overflow.is_set(),
             "RTA stress failure: " + repr({"error": error, "target_events": audit.index,
                                            "observed_target_events": audit.observed_target_events,

@@ -177,6 +177,27 @@ class QualificationReportTests(unittest.TestCase):
             valid.feed(dict(evt=kind, fun=ids[name], ts=index))
         self.assertEqual(valid.evidence()["target_events"], 8)
 
+    def test_rta_ring_telemetry_is_optional_but_never_fabricated(self):
+        spec = importlib.util.spec_from_file_location(
+            "hardware_rta_stress_test", SOURCE.parent / "hardware_rta_stress.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        class Session:
+            def __init__(self, reply):
+                self.reply = reply
+
+            def code(self, source):
+                return self.reply
+
+        self.assertEqual(module.ring_snapshot(Session("UNAVAILABLE")),
+                         {"status": "UNAVAILABLE"})
+        self.assertEqual(module.ring_snapshot(Session("1 32767 12022")),
+                         {"status": "OBSERVED", "revision": 1,
+                          "capacity_bytes": 32767, "reservation_peak_bytes": 12022})
+        with self.assertRaisesRegex(RuntimeError, "Invalid native ring telemetry"):
+            module.ring_snapshot(Session("1 32767 32768"))
+
     def test_status_never_invents_pass(self):
         self.assertEqual(runner.feature_status([], {}), "NOT COVERED")
         self.assertEqual(runner.feature_status(["a"], {}), "NOT RUN")
