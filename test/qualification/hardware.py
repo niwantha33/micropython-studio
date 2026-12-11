@@ -95,6 +95,7 @@ def main():
     parser.add_argument("--files", action="store_true", help="Write and remove only a unique test directory")
     parser.add_argument("--debug-port", help="Optional dedicated debug CDC port for protocol probe")
     parser.add_argument("--debug-execution", action="store_true", help="Run temporary breakpoint and RTA fixture")
+    parser.add_argument("--rta-stress", action="store_true", help="Opt-in extended RTA stress on dedicated RP2 hardware")
     parser.add_argument("--compare-baseline", action="store_true", help="Compare matching measured RP2350 timing baseline")
     parser.add_argument("--debug-first", action="store_true", help="Probe debugger immediately after MCU identification, before REPL stress tests")
     parser.add_argument("--debug-live-diagnostics", action="store_true", help="Read pump state over REPL while debug CDC is open")
@@ -110,6 +111,10 @@ def main():
         parser.error("--debug-first requires --debug-port")
     if args.debug_first and args.compare_baseline:
         parser.error("Early debug probe changes the baseline workload order")
+    if args.rta_stress and (not args.debug_execution or args.board not in ("rp2040", "rp2350")):
+        parser.error("--rta-stress requires --debug-execution and explicit RP2 board selection")
+    if args.rta_stress and args.compare_baseline:
+        parser.error("Stress workload is not comparable with the standard timing baseline")
     if args.debug_execution and not args.debug_port:
         parser.error("--debug-execution requires --debug-port")
     if not args.confirm_dedicated_board:
@@ -137,6 +142,8 @@ def main():
               "cycles": args.cycles,
               "debug_port": args.debug_port, "debug_first": args.debug_first,
               "tests": [], "status": "FAIL"}
+    if args.rta_stress:
+        report["rta_stress"] = True
     session = None
     active = False
 
@@ -300,7 +307,7 @@ def main():
             check("HIL-010 debug protocol / attach-detach", debug_probe)
         if args.debug_execution:
             from hardware_execution import exercise
-            exercise(ROOT, args.debug_port, session, check)
+            exercise(ROOT, args.debug_port, session, check, rta_stress=args.rta_stress)
             check("HIL-019 post-execution debugger reattach", debug_probe)
         if args.compare_baseline:
             from hardware_performance import compare
@@ -329,7 +336,8 @@ def main():
                 report["status"] = "FAIL"
         out = ROOT / "reports" / "qualification"
         out.mkdir(parents=True, exist_ok=True)
-        path = args.report_path or (out / ("hardware-" + report["board"] + ".json"))
+        suffix = "-rta-stress.json" if args.rta_stress else ".json"
+        path = args.report_path or (out / ("hardware-" + report["board"] + suffix))
         if args.report_path:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("x", encoding="utf-8") as stream:
