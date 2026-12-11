@@ -32,6 +32,56 @@ The launcher prefers Studio's virtual environment; set `MPS_QUALIFY_PYTHON` to a
 - All manifest commands are listed, including dashboards, pinout, firmware download, actual GUI project wizard, bytecode/flowchart, native UI DAP, AI, simulator, and all file UI workflows. These are not fully automated by this initial developer sandbox. No unsupported board/firmware receives a blanket qualification claim.
 - Reports: `reports/qualification/sandbox/<run-id>/index.html` plus JSON and underlying hardware report. Hardware runs are not CI or release evidence unless actually executed on the stated board/image. No physical run has been performed by the implementation agent.
 
+## QA-05 — Wi-Fi and WebREPL from the hardware CLI
+
+Use an isolated/trusted LAN with the PC and dedicated test board on the same
+network. Standard WebREPL is **unencrypted**. Close all other board clients.
+This adds a separate report; it does not replace the QA-04 RTA evidence or
+flash firmware.
+
+For the existing Pico 2 W test connection (replace COM7 if it has changed):
+
+```powershell
+npm run qualify:hardware -- --port COM7 --board rp2350 --confirm-dedicated-board --cycles 100 --wifi-webrepl --confirm-trusted-network
+```
+
+If the board is not already connected to Wi-Fi, add `--wifi-join`.
+Enter the test SSID and password only when prompted. Credentials are held
+in memory and sent over subprocess stdin/USB, never CLI arguments or reports.
+If WebREPL is stopped, the runner generates a temporary random password and
+stops the listener after testing. If it is running, enter its existing
+password (4–9 printable ASCII characters); the runner does not change it.
+A wrong-password probe is required to receive explicit authentication denial,
+not simply a disconnected socket.
+
+Optional: `--wifi-reconnects 10` (1–20; default 5). The existing `--files`
+and debugger flags may be combined, but are not necessary for wireless
+file tests. Default output: `reports/qualification/hardware-rp2350-wifi-webrepl.json`.
+If combined with RTA stress, the suffix is `-rta-stress-wifi-webrepl.json`.
+
+| Check | Acceptance |
+|---|---|
+| HIL-030 | Production scan, valid WLAN IPv4 and preserved existing connection |
+| HIL-031 | Runtime-only WebREPL setup, owned identity file, USB suspension |
+| HIL-032 | Production JS login and exact USB-created identity challenge |
+| HIL-033 | Wrong password explicitly rejected; correct login recovers |
+| HIL-034 | Repeated new WebSocket sessions with identity checked every time |
+| HIL-035 | Production upload, exact remote bytes and SHA-256 |
+| HIL-036 | Production binary download with final ACK and matching bytes |
+| HIL-037 | USB resume, same MCU identity, owned-file cleanup, WLAN/listener restoration |
+
+The test transfers a 2,048-byte binary fixture into a unique /mps_wifi_…
+directory. Upload may use the production supported fallback; do not claim
+binary PUT-only coverage. GET exercises the production binary protocol.
+No boot.py/webrepl_cfg.py modifications, MIP installation, Wi-Fi credential
+persistence, firmware changes or remote native breakpoint/RTA transport.
+Connection cycles are WebREPL reconnects, not repeated Wi-Fi association
+or outage/reboot tests. The GUI sandbox's existing wireless tests remain
+separate; this CLI qualifies the backend, not visual UI. Cleanup failures
+fail the report and may require manual recovery of the named owned directory.
+
+Host regression: `python -m unittest discover -s test -p test_hardware_wifi.py -v`.
+
 ## Firmware
 ESP32-S3: explicit local .bin, independently obtained SHA-256 and documented sector-aligned offset, typed FLASH <COM> confirmation. Qualification requires an existing readable MicroPython REPL and unambiguous USB identity. The sandbox snapshots and hashes the image, captures a digest of the MCU unique ID, probes the chip, writes and separately verifies the flash. No automatic erase, force, or image selection; flashing can still overwrite firmware/device data. Verification failure or interface change prevents a receipt. A successful receipt is retained in memory for the next manual run only. Refresh COM ports, select the same MCU and run the core group without intervening reflashes. Only matching MCU identity, source commit, clean working tree, successful core evidence and final runtime identity promote flash to PASS. The receipt is not cryptographic attestation of running firmware and cannot prove that no external reflash occurred. Recovery of blank or non-MicroPython targets is outside this qualification workflow.
 
