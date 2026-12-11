@@ -1917,6 +1917,11 @@ function activate(context) {
                     type: 'inspect'
                 },
                 {
+                    label: '$(history) Recover files from firmware backup',
+                    description: 'Validate and export previous device files to a new host folder',
+                    type: 'recovery'
+                },
+                {
                     label: '$(warning) Expert: Standard MicroPython flash (unverified image)',
                     description: 'Legacy mpflash workflow; not a managed verified install',
                     type: 'standard'
@@ -1930,6 +1935,31 @@ function activate(context) {
             if (!pick) return;
             if (pick.type === 'download') {
                 await downloadFirmware(outputChannel, true);
+            } else if (pick.type === 'recovery') {
+                try {
+                    const { readRecord, exportBackup } = require('./firmwareBackup');
+                    const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+                    await fs.promises.mkdir(root, { recursive: true });
+                    const files = await vscode.window.showOpenDialog({ defaultUri: vscode.Uri.file(root),
+                        canSelectMany: false, canSelectFiles: true, canSelectFolders: false,
+                        filters: { 'Backup manifest': ['json'] }, openLabel: 'Choose backup.json' });
+                    if (!files || !files.length) return;
+                    const record = await readRecord(files[0].fsPath);
+                    const consent = await vscode.window.showWarningMessage(
+                        'Export ' + record.entries.length + ' entries from backup for ' + record.board +
+                        ' to a new local folder? Files may contain credentials. No device will be written and firmware rollback is not performed.',
+                        { modal: true }, 'Export Recovery Files');
+                    if (consent !== 'Export Recovery Files') return;
+                    const destination = await vscode.window.showOpenDialog({ canSelectFiles:false, canSelectFolders:true,
+                        canSelectMany:false, openLabel:'Choose recovery destination' });
+                    if (!destination || !destination.length) return;
+                    const folder = await exportBackup(record, destination[0].fsPath);
+                    outputChannel.appendLine('Verified recovery export: ' + folder);
+                    const action = await vscode.window.showInformationMessage(
+                        'Recovery files exported and checked. Review before manually restoring to the original board.',
+                        'Show Recovery Folder');
+                    if (action === 'Show Recovery Folder') await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(folder));
+                } catch (error) { vscode.window.showErrorMessage('Recovery export failed: ' + error.message); }
             } else if (pick.type === 'inspect') {
                 const { inspectDebugFirmware } = require('./flashFirmware');
                 await inspectDebugFirmware(outputChannel);
@@ -1941,7 +1971,7 @@ function activate(context) {
                     { modal: true }, 'Continue to Expert Tool');
                 if (answer !== 'Continue to Expert Tool') return;
                 if (pick.type === 'standard') {
-                    await flashFirmware(outputChannel);
+                    await flashFirmware(outputChannel, context);
                 } else if (pick.type === 'esp') {
                     const { openEspFlashTool } = require('./espFlashTool');
                     openEspFlashTool(context, outputChannel, gRemoteDevicePort);
