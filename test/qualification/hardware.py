@@ -100,6 +100,10 @@ def main():
                         help="Debug serial baud; defaults to 921600 for C3, 115200 otherwise")
     parser.add_argument("--debug-execution", action="store_true", help="Run temporary breakpoint and RTA fixture")
     parser.add_argument("--rta-stress", action="store_true", help="Opt-in extended RTA stress on dedicated supported hardware")
+    parser.add_argument("--wifi-webrepl", action="store_true", help="Run QA-05 Wi-Fi and WebREPL on the dedicated board")
+    parser.add_argument("--confirm-trusted-network", action="store_true", help="Confirm isolated/trusted LAN (unencrypted WebREPL)")
+    parser.add_argument("--wifi-join", action="store_true", help="Allow temporary connection to an interactively entered test network")
+    parser.add_argument("--wifi-reconnects", type=int, choices=range(1, 21), default=5, metavar="1..20")
     parser.add_argument("--compare-baseline", action="store_true", help="Compare matching measured RP2350 timing baseline")
     parser.add_argument("--debug-first", action="store_true", help="Probe debugger immediately after MCU identification, before REPL stress tests")
     parser.add_argument("--debug-live-diagnostics", action="store_true", help="Read pump state over REPL while debug CDC is open")
@@ -126,6 +130,12 @@ def main():
     debug_baud = args.debug_baud or (921600 if args.board == "esp32c3" else 115200)
     if args.board == "esp32c3" and debug_baud != 921600:
         parser.error("C3 candidate UART1 requires 921600 baud")
+    if args.wifi_webrepl and not args.confirm_trusted_network:
+        parser.error("QA-05 requires --confirm-trusted-network; WebREPL is unencrypted")
+    if args.wifi_join and not args.wifi_webrepl:
+        parser.error("--wifi-join requires --wifi-webrepl")
+    if args.wifi_webrepl and args.compare_baseline:
+        parser.error("QA-05 is not a standard timing baseline")
     if args.rta_stress and args.compare_baseline:
         parser.error("Stress workload is not comparable with the standard timing baseline")
     if args.debug_execution and not args.debug_port:
@@ -165,6 +175,9 @@ def main():
         os.environ["MPS_DEBUG_BAUD"] = str(debug_baud)
     if args.rta_stress:
         report["rta_stress"] = True
+    if args.wifi_webrepl:
+        report["wifi_webrepl"] = True
+        report["wifi_reconnects"] = args.wifi_reconnects
     session = None
     active = False
 
@@ -199,7 +212,8 @@ def main():
             require(detected is not None, "Unsupported board: " + value)
             require(args.board == "auto" or args.board == detected or
                     (args.board == "esp32" and detected.startswith("esp32")), "Board identity mismatch: " + value)
-            report["board"] = detected
+            # Legacy sandbox/auto ESP32 reports use the generic family key.
+            report["board"] = "esp32" if args.board in ("auto", "esp32") and detected.startswith("esp32") else detected
             return value.strip()
         check("HIL-002 board identity", identify)
 
@@ -332,6 +346,10 @@ def main():
             from hardware_execution import exercise
             exercise(ROOT, args.debug_port, session, check, rta_stress=args.rta_stress)
             check("HIL-019 post-execution debugger reattach", debug_probe)
+        if args.wifi_webrepl:
+            sys.path.insert(0, str(ROOT / "src"))
+            from hardware_wifi import run
+            run(ROOT, session, check, allow_join=args.wifi_join, reconnects=args.wifi_reconnects)
         if args.compare_baseline:
             from hardware_performance import compare
             report["performance"] = compare(report, ROOT / "test" / "baselines" / "hardware-rp2350.json")
@@ -359,7 +377,7 @@ def main():
                 report["status"] = "FAIL"
         out = ROOT / "reports" / "qualification"
         out.mkdir(parents=True, exist_ok=True)
-        suffix = "-rta-stress.json" if args.rta_stress else ".json"
+        suffix = ("-rta-stress" if args.rta_stress else "") + ("-wifi-webrepl" if args.wifi_webrepl else "") + ".json"
         path = args.report_path or (out / ("hardware-" + report["board"] + suffix))
         if args.report_path:
             path.parent.mkdir(parents=True, exist_ok=True)
