@@ -37,12 +37,19 @@ async function createServer(onData) {
                 onData({type:'handshake', socket, header});
             }
             while (buffer.length >= 6) {
-                const b1 = buffer[1], masked = !!(b1 & 0x80), size = b1 & 127;
-                if (size >= 126 || !masked || buffer.length < 6+size) break;
-                const mask = buffer.subarray(2,6), payload = Buffer.from(buffer.subarray(6,6+size));
+                const b1 = buffer[1], masked = !!(b1 & 0x80);
+                let size = b1 & 127, offset = 2;
+                if (size === 126) {
+                    if (buffer.length < 4) break;
+                    size = buffer.readUInt16BE(2);
+                    offset = 4;
+                } else if (size === 127) throw new Error('Mock does not support huge frames');
+                if (!masked || buffer.length < offset+4+size) break;
+                const mask = buffer.subarray(offset,offset+4);
+                const payload = Buffer.from(buffer.subarray(offset+4,offset+4+size));
                 for (let i=0;i<size;i++) payload[i] ^= mask[i%4];
                 const opcode = buffer[0] & 15;
-                buffer = buffer.subarray(6+size);
+                buffer = buffer.subarray(offset+4+size);
                 onData({type:'frame', socket, opcode, payload});
             }
         });
@@ -122,34 +129,56 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
             assert.match(msg[0],/rejected WebSocket upgrade.*404/);
         } finally { client.disconnect(); await new Promise(r=>srv.close(r)); }
     });
-    test('qualification waits for a fresh prompt and requires returned nonce, not echo', async () => {
+    test('qualification ignores stale prompts and verifies complete raw identity envelope', async () => {
         const { remoteRun } = require('./qualification/sandbox_network.cjs');
-        for (const outcome of ['valid', 'echo', 'denied']) {
+        const identity = {path:'/mps_wifi_0123456789abcdef/identity.txt', token:'a'.repeat(32)};
+        for (const [outcome, code] of [['valid', null], ['wrong', 'IDENTITY_MISMATCH'],
+            ['echo', 'IDENTITY_MISMATCH'], ['stderr', 'IDENTITY_COMMAND_ERROR'],
+            ['malformed', 'IDENTITY_PROTOCOL_ERROR'], ['denied', 'PASSWORD_REJECTED']]) {
             const frames = [];
-            const srv = await createServer(({type,socket,header,payload}) => {
+            const srv = await createServer(({type,socket,header,payload,opcode}) => {
                 if (type === 'handshake') {
                     socket.write(wsUpgrade(header));
                     socket.write(serverFrame('Password: '));
                     return;
                 }
+                assert.strictEqual(opcode,1);
                 frames.push(payload.toString());
                 if (frames.length === 1) {
                     socket.write(serverFrame(outcome === 'denied' ? 'Access denied\r\n' : 'WebREPL connected\r\n>>> '));
                 } else if (frames.length === 2) {
-                    assert.strictEqual(frames[1], '\x03\x03\x02\r');
+                    assert.strictEqual(frames[1], '\x03\x03\x01');
+                    // Real friendly REPL can emit several stale prompts for
+                    // Ctrl+C. Split the raw entry acknowledgement too.
                     socket.write(serverFrame('\r\n>>> '));
+                    socket.write(serverFrame('\r\n>>> '));
+                    socket.write(serverFrame('raw REPL; CTRL-B'));
+                    socket.write(serverFrame(' to exit\r\n'));
+                    socket.write(serverFrame('>'));
                 } else if (frames.length === 3) {
-                    const token = frames[2].match(/"([a-f0-9]{24})"\)\r$/)[1];
-                    socket.write(serverFrame(frames[2] + '\r\n'));
-                    if (outcome === 'valid') socket.write(serverFrame('MPS_HIL_' + token + '\r\n'));
-                    socket.write(serverFrame('>>> '));
+                    assert.ok(frames[2].includes(identity.path));
+                    assert.ok(!frames[2].includes(identity.token));
+                    const token = frames[2].match(/"([a-f0-9]{24})"\)\n\x04$/)[1];
+                    const marker = 'MPS_HIL_' + identity.token + token;
+                    const stdout = outcome === 'echo' ? frames[2].slice(0,-1) :
+                        outcome === 'wrong' ? 'MPS_HIL_' + 'b'.repeat(32) + token : marker;
+                    socket.write(serverFrame(outcome === 'malformed' ? 'NO' : 'O'));
+                    if (outcome !== 'malformed') socket.write(serverFrame('K'));
+                    socket.write(serverFrame(stdout + '\r\n'));
+                    socket.write(serverFrame('\x04'));
+                    if (outcome === 'stderr') socket.write(serverFrame('OSError: fixture read failed'));
+                    socket.write(serverFrame('\x04'));
+                    socket.write(serverFrame('>'));
+                } else if (frames.length === 4) {
+                    assert.strictEqual(frames[3], '\x02');
+                    socket.write(serverFrame('\r\nMicroPython\r\n>>'));
+                    socket.write(serverFrame('> '));
                 }
             });
             try {
-                const result = await remoteRun('127.0.0.1', 'testpass', undefined, srv.address().port);
-                assert.deepStrictEqual(result, outcome === 'valid' ? {ok:true}
-                    : {ok:false, code: outcome === 'denied' ? 'PASSWORD_REJECTED' : 'IDENTITY_MISMATCH'});
-                assert.strictEqual(frames.length, outcome === 'denied' ? 1 : 3);
+                const result = await remoteRun('127.0.0.1', 'testpass', identity, srv.address().port);
+                assert.deepStrictEqual(result, code ? {ok:false, code} : {ok:true});
+                assert.strictEqual(frames.length, outcome === 'denied' ? 1 : 4);
             } finally { await new Promise(r=>srv.close(r)); }
         }
     });
