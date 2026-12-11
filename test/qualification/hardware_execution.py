@@ -252,6 +252,9 @@ def exercise(root, port, session, check):
             target = fun
             python_id = int(session.code("print(id("+module+".worker))").strip())
             require(type(target) is int and target > 0, "Missing confirmed breakpoint identity")
+            lost_before = int(session.code("import dbg; print(dbg.lost_count())").strip())
+            evidence = None
+            capture_error = None
             bridge.reply("rta_on", "RTA trace enabled")
             try:
                 running = True
@@ -266,14 +269,25 @@ def exercise(root, port, session, check):
                         "print('HIL_RTA_DONE')")
                 session.send(action="run_in_terminal", code=code)
                 session.event("terminal_run_started")
-                evidence = collect_rta_calls(bridge, target, python_id)
+                try:
+                    evidence = collect_rta_calls(bridge, target, python_id)
+                except (RuntimeError, TimeoutError) as exc:
+                    capture_error = exc
+                # Preserve the execution proof even when target events are missing.
                 result = session.event("terminal_run_finished")
                 running = False
                 require(result.get("success") and b"HIL_RTA_DONE" in session.output,
                         "RTA fixture did not finish")
-                return evidence
             finally:
                 bridge.reply("rta_off", "RTA trace disabled")
+            lost_after = int(session.code("print(dbg.lost_count())").strip())
+            lost_delta = (lost_after - lost_before) & 0xffffffff
+            loss = {"ring_lost_before": lost_before, "ring_lost_after": lost_after,
+                    "ring_lost_delta_bytes": lost_delta, "fixture_finished": True}
+            if capture_error is not None:
+                raise RuntimeError(str(capture_error) + "; " + repr(loss)) from capture_error
+            require(lost_delta == 0, "RTA ring dropped bytes: " + repr(loss))
+            return dict(evidence, **loss)
         check("HIL-015 physical RTA events", rta)
     finally:
         # Preserve primary failure and record cleanup failures separately.
