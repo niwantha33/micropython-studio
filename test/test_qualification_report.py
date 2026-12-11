@@ -103,6 +103,62 @@ class QualificationReportTests(unittest.TestCase):
                                              event("rta_exit", 42, 1000000)]),
                                      42, 43, expected=1)
 
+    def test_rta_stress_exact_nested_sequence_and_rollover(self):
+        spec = importlib.util.spec_from_file_location(
+            "hardware_rta_stress_test", SOURCE.parent / "hardware_rta_stress.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        ids = dict(zip(module.NAMES, range(1, len(module.NAMES) + 1)))
+        def event(kind, name, ts):
+            return dict(evt=kind, fun=ids[name], ts=ts)
+        rows = [
+            event("rta_entry", "stress_outer", 0xfffffffe),
+            event("rta_entry", "worker", 0xffffffff),
+            event("rta_exit", "worker", 1),
+            event("rta_exit", "stress_outer", 2),
+            event("rta_entry", "stress_end", 3),
+            event("rta_exit", "stress_end", 4),
+        ]
+        audit = module.TraceAudit(ids, "stress_outer", "worker", 1)
+        audit.feed(dict(evt="rta_entry", fun=1234, ts=0))
+        self.assertEqual([audit.feed(row) for row in rows],
+                         [False, False, False, False, False, True])
+        evidence = audit.evidence()
+        self.assertEqual(evidence["target_events"], 6)
+        self.assertEqual(evidence["other_events"], 1)
+        self.assertEqual(evidence["functions"]["worker"]["max_observed_us"], 2)
+        self.assertEqual(evidence["functions"]["stress_outer"]["max_observed_us"], 4)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected target event"):
+            audit.feed(rows[0])
+
+        for corrupted in (rows[:2] + rows[3:], rows[:2] + rows[1:],
+                          rows[:2] + [dict(rows[2], ts=-1)] + rows[3:]):
+            audit = module.TraceAudit(ids, "stress_outer", "worker", 1)
+            with self.assertRaises(RuntimeError):
+                for row in corrupted:
+                    audit.feed(row)
+                audit.evidence()
+        audit = module.TraceAudit(ids, "stress_outer", "worker", 1)
+        for row in rows[:-1]:
+            audit.feed(row)
+        with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+            audit.evidence()
+        with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+            module.TraceAudit(dict(ids, worker=ids["stress_outer"]),
+                              "stress_outer", "worker", 1)
+
+    def test_rta_stress_exception_requires_unwind(self):
+        spec = importlib.util.spec_from_file_location(
+            "hardware_rta_stress_test", SOURCE.parent / "hardware_rta_stress.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        ids = dict(zip(module.NAMES, range(1, len(module.NAMES) + 1)))
+        audit = module.TraceAudit(ids, "stress_caught", "stress_raise", 1)
+        audit.feed(dict(evt="rta_entry", fun=ids["stress_caught"], ts=1))
+        audit.feed(dict(evt="rta_entry", fun=ids["stress_raise"], ts=2))
+        with self.assertRaisesRegex(RuntimeError, "Unexpected target event"):
+            audit.feed(dict(evt="rta_exit", fun=ids["stress_caught"], ts=3))
+
     def test_status_never_invents_pass(self):
         self.assertEqual(runner.feature_status([], {}), "NOT COVERED")
         self.assertEqual(runner.feature_status(["a"], {}), "NOT RUN")
