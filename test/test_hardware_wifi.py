@@ -153,8 +153,9 @@ class WifiTests(unittest.TestCase):
         self.assertTrue(results["HIL-037 wireless cleanup and USB recovery"]["usb_reusable"])
 
     def test_success_and_wrong_remote_identity_cleanup(self):
-        for bad_identity in (False, True):
+        for bad_identity, restart in ((False, False), (True, False), (False, True)):
             session = FakeSession()
+            session.service = 'RUNNING' if restart else 'STOPPED'
             results = {}
             connections = []
             def node(op, **fields):
@@ -188,20 +189,26 @@ class WifiTests(unittest.TestCase):
             def check(name, fn):
                 results[name] = fn()
             with patch.object(wifi, "node_request", node), patch.object(wifi.time, "sleep"), patch.dict(
-                    sys.modules, {"mps_backend": SimpleNamespace(WebReplConnection=Connection)}):
+                    sys.modules, {"mps_backend": SimpleNamespace(WebReplConnection=Connection)}), patch.object(
+                    wifi.sys.stdin, "isatty", return_value=True), patch.object(
+                    wifi.getpass, "getpass", return_value="testpass"):
                 if bad_identity:
                     with self.assertRaisesRegex(wifi.CheckFailure, "Remote board identity"):
                         wifi.run(None, session, check)
                     self.assertEqual(connections, [])
                 else:
-                    wifi.run(None, session, check, reconnects=3)
+                    wifi.run(None, session, check, reconnects=3, restart_listener=restart)
                     self.assertEqual(len(results), 8)
                     self.assertEqual(results["HIL-034 WebREPL reconnect"]["cycles"], 3)
                     self.assertEqual(results["HIL-035 WebREPL upload"]["sha256"],
                                      results["HIL-036 WebREPL download"]["sha256"])
                     self.assertTrue(all(conn.closed for conn in connections))
             self.assertFalse(session.created)
-            self.assertEqual(session.service, "STOPPED")
+            self.assertEqual(session.service, "RUNNING" if restart else "STOPPED")
+            self.assertEqual(results["HIL-031 WebREPL runtime setup"]["listener_restarted"], restart)
+            self.assertIn("START", session.commands)
+            if restart:
+                self.assertNotIn("webrepl.stop()", session.commands)
             self.assertEqual(session.actions, ["suspend", "resume"])
             self.assertTrue(results["HIL-037 wireless cleanup and USB recovery"]["usb_reusable"])
 
