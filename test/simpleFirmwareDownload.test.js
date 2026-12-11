@@ -41,7 +41,8 @@ suite('Simple board-specific firmware downloads', () => {
         assert.ok(source.includes("vscode.env.openExternal(uri)"));
         assert.ok(!source.includes('Open the latest workflow run and download only'));
         assert.ok(source.includes('Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE.'));
-        assert.ok(source.includes('Studio only opens the download and never flashes automatically.'));
+        assert.ok(source.includes('Studio never flashes debugger firmware automatically.'));
+        assert.ok(source.includes('await saveVerifiedArtifact(board, destination)'));
         assert.ok(source.includes('Back up device files before any manual flashing.'));
     });
 
