@@ -186,8 +186,16 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
         return {"previous_service": state, "temporary_service": started, "usb_suspended": True}
 
     def login():
-        require(node_request("remote-run", host=ip, password=password, identity=identity).get("ok") is True,
-                "Remote board identity not verified")
+        result = node_request("remote-run", host=ip, password=password, identity=identity)
+        codes = {"PASSWORD_REJECTED", "TCP_UNREACHABLE", "HTTP_UPGRADE_FAILED",
+                 "LOGIN_TIMEOUT", "LOGIN_PROTOCOL_ERROR", "LOGIN_DISCONNECTED",
+                 "WELCOME_TIMEOUT", "REPL_PROMPT_TIMEOUT", "REPL_DISCONNECTED",
+                 "TERMINAL_OUTPUT_LIMIT", "IDENTITY_TIMEOUT", "IDENTITY_COMMAND_ERROR",
+                 "IDENTITY_MISMATCH"}
+        if result.get("ok") is not True:
+            code = result.get("code")
+            raise CheckFailure("Remote board identity not verified: " +
+                               (code if isinstance(code, str) and code in codes else "UNKNOWN_FAILURE"))
         time.sleep(.3)
         return {"authenticated": True, "usb_fixture_identity_verified": True}
 

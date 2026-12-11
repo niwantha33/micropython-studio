@@ -122,6 +122,38 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
             assert.match(msg[0],/rejected WebSocket upgrade.*404/);
         } finally { client.disconnect(); await new Promise(r=>srv.close(r)); }
     });
+    test('qualification waits for a fresh prompt and requires returned nonce, not echo', async () => {
+        const { remoteRun } = require('./qualification/sandbox_network.cjs');
+        for (const outcome of ['valid', 'echo', 'denied']) {
+            const frames = [];
+            const srv = await createServer(({type,socket,header,payload}) => {
+                if (type === 'handshake') {
+                    socket.write(wsUpgrade(header));
+                    socket.write(serverFrame('Password: '));
+                    return;
+                }
+                frames.push(payload.toString());
+                if (frames.length === 1) {
+                    socket.write(serverFrame(outcome === 'denied' ? 'Access denied\r\n' : 'WebREPL connected\r\n>>> '));
+                } else if (frames.length === 2) {
+                    assert.strictEqual(frames[1], '\x03\x03\x02\r');
+                    socket.write(serverFrame('\r\n>>> '));
+                } else if (frames.length === 3) {
+                    const token = frames[2].match(/"([a-f0-9]{24})"\)\r$/)[1];
+                    socket.write(serverFrame(frames[2] + '\r\n'));
+                    if (outcome === 'valid') socket.write(serverFrame('MPS_HIL_' + token + '\r\n'));
+                    socket.write(serverFrame('>>> '));
+                }
+            });
+            try {
+                const result = await remoteRun('127.0.0.1', 'testpass', undefined, srv.address().port);
+                assert.deepStrictEqual(result, outcome === 'valid' ? {ok:true}
+                    : {ok:false, code: outcome === 'denied' ? 'PASSWORD_REJECTED' : 'IDENTITY_MISMATCH'});
+                assert.strictEqual(frames.length, outcome === 'denied' ? 1 : 3);
+            } finally { await new Promise(r=>srv.close(r)); }
+        }
+    });
+
     test('UI waits for ready and supports real reconnect instead of webview reload', () => {
         const text=fs.readFileSync(path.join(__dirname,'..','src','webreplBridge.js'),'utf8');
         assert.ok(text.includes("if (msg.type === 'ready')"));
