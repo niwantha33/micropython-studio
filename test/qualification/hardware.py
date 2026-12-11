@@ -87,7 +87,9 @@ class Session:
 
 
 def main():
+    from pico_matrix import PICO_PROFILES
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pico-profile", choices=PICO_PROFILES, help="QA-07 full Pico firmware-target qualification")
     parser.add_argument("--port", required=True)
     parser.add_argument("--board", choices=["auto", "rp2040", "rp2350", "esp32", "esp32s3", "esp32c3"], default="auto")
     parser.add_argument("--confirm-dedicated-board", action="store_true")
@@ -109,6 +111,24 @@ def main():
     parser.add_argument("--debug-live-diagnostics", action="store_true", help="Read pump state over REPL while debug CDC is open")
     parser.add_argument("--report-path", type=Path, help="New unique report file for sandbox orchestration")
     args = parser.parse_args()
+    if args.pico_profile:
+        family, wireless = PICO_PROFILES[args.pico_profile]
+        if args.board not in ("auto", family):
+            parser.error("--board conflicts with the Pico profile")
+        if args.report_path or args.compare_baseline:
+            parser.error("QA-07 uses its own unique report; baseline comparison is separate")
+        if not args.debug_port:
+            parser.error("QA-07 requires the separate debugger COM interface")
+        if args.wifi_webrepl and not wireless:
+            parser.error("Selected Pico profile has no Wi-Fi")
+        if wireless and args.wifi_reconnects < 5:
+            parser.error("QA-07 requires at least five WebREPL reconnects")
+        if args.debug_baud not in (None, 115200):
+            parser.error("QA-07 requires the standard Pico debugger baud")
+        args.board = family
+        args.cycles = 100
+        args.files = args.debug_execution = args.rta_stress = True
+        args.wifi_webrepl = wireless
     if args.report_path and args.report_path.exists():
         parser.error("--report-path must not already exist")
     if args.debug_live_diagnostics and not args.debug_port:
@@ -178,6 +198,21 @@ def main():
     if args.wifi_webrepl:
         report["wifi_webrepl"] = True
         report["wifi_reconnects"] = args.wifi_reconnects
+    if args.pico_profile:
+        from pico_matrix import REPORTS, target, snapshot, validate
+        from sandbox_core import usb_identity, selected_port, inventory as current_inventory
+        usb_start = (usb_identity(device), usb_identity(peers[0]))
+        report.update(pico_profile=args.pico_profile, pico_firmware_target=target(args.pico_profile),
+                      run_id=uuid.uuid4().hex, started_ns=time.time_ns(),
+                      profile_selection="operator; header variants not distinguishable by firmware")
+        args.report_path = REPORTS / report["run_id"] / "report.json"
+        def profile_snapshot():
+            ports_now = current_inventory()
+            observed = (usb_identity(selected_port(port, ports_now)),
+                        usb_identity(selected_port(args.debug_port, ports_now)))
+            if observed != usb_start:
+                raise RuntimeError("Pico USB identity changed during qualification")
+            return snapshot(session, args.pico_profile)
     session = None
     active = False
 
@@ -216,6 +251,8 @@ def main():
             report["board"] = "esp32" if args.board in ("auto", "esp32") and detected.startswith("esp32") else detected
             return value.strip()
         check("HIL-002 board identity", identify)
+        if args.pico_profile:
+            check("HIL-038 Pico runtime identity before", profile_snapshot)
 
         if args.debug_execution and report["board"] in ("rp2040", "rp2350", "esp32s3", "esp32c3"):
             from hardware_debug import require_fixed_firmware
@@ -350,6 +387,8 @@ def main():
             sys.path.insert(0, str(ROOT / "src"))
             from hardware_wifi import run
             run(ROOT, session, check, allow_join=args.wifi_join, reconnects=args.wifi_reconnects)
+        if args.pico_profile:
+            check("HIL-039 Pico runtime identity after", profile_snapshot)
         if args.compare_baseline:
             from hardware_performance import compare
             report["performance"] = compare(report, ROOT / "test" / "baselines" / "hardware-rp2350.json")
@@ -358,6 +397,8 @@ def main():
         if failed:
             report["error"] = "Failed checks: " + ", ".join(failed)
         else:
+            if args.pico_profile:
+                report["pico_matrix_evidence"] = validate(dict(report, status="PASS"))
             report["status"] = "PASS"
     except Exception as exc:
         report["error"] = str(exc)
@@ -379,6 +420,10 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         suffix = ("-rta-stress" if args.rta_stress else "") + ("-wifi-webrepl" if args.wifi_webrepl else "") + ".json"
         path = args.report_path or (out / ("hardware-" + report["board"] + suffix))
+        if args.pico_profile:
+            report["finished_ns"] = time.time_ns()
+            # Refuse stale evidence even if an extraordinarily unlikely run ID collides.
+            path.parent.mkdir(parents=True, exist_ok=False)
         if args.report_path:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("x", encoding="utf-8") as stream:

@@ -252,7 +252,8 @@
       "name": "Hardware sandbox orchestration / host-only safety",
       "python": [
         "test_hardware_sandbox.py",
-        "test_hardware_wifi.py"
+        "test_hardware_wifi.py",
+        "test_pico_matrix.py"
       ],
       "js": [],
       "paths": [
@@ -264,7 +265,9 @@
         "test/qualification/sandbox_auto.py",
         "test/qualification/qualify.py",
         "test/qualification/sandbox_matrix.py",
-        "test/qualification/hardware_wifi.py"
+        "test/qualification/hardware_wifi.py",
+        "test/qualification/pico_matrix.py",
+        "test/test_pico_matrix.py"
       ],
       "critical": true
     },
