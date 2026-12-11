@@ -198,7 +198,7 @@ def run(root, session, check, *, allow_join=False, reconnects=5, restart_listene
                  "TCP_CONNECT_TIMEOUT", "HTTP_UPGRADE_TIMEOUT", "PASSWORD_PROMPT_TIMEOUT", "PASSWORD_REPLY_TIMEOUT",
                  "WELCOME_TIMEOUT", "REPL_PROMPT_TIMEOUT", "REPL_DISCONNECTED",
                  "TERMINAL_OUTPUT_LIMIT", "IDENTITY_TIMEOUT", "IDENTITY_COMMAND_ERROR",
-                 "IDENTITY_MISMATCH"}
+                 "IDENTITY_MISMATCH", "IDENTITY_PROTOCOL_ERROR", "REPL_RESTORE_TIMEOUT"}
         if result.get("ok") is not True:
             code = result.get("code")
             raise CheckFailure("Remote board identity not verified: " +
