@@ -11,6 +11,7 @@ const { execFile } = require('child_process');
 const { getVenvPythonPathFolder, getVenvToolPath } = require('./commonFxn');
 const { selectDetectedBoard, sameDetectedBoard, validVersion } = require('./firmwareSafety');
 const connectionManager = require('./connectionManager');
+const { usbIdentity, sameUsbIdentity, picoProfile, scanUsb } = require('./firmwareIdentity');
 let flashInProgress = false;
 
 const FIRMWARE_VERSIONS = [
@@ -116,6 +117,11 @@ async function flashFirmware(outputChannel) {
         }
         const selected = await pickBoard(await listBoards(outputChannel), outputChannel);
         if (!selected) return null;
+        const initialUsb = usbIdentity(selected.port, await scanUsb());
+        if (!initialUsb || (/^RPI_PICO/i.test(selected.board) && !picoProfile(selected.board, initialUsb))) {
+            vscode.window.showErrorMessage('USB serial or exact Pico board identity is unavailable. Flash cancelled.');
+            return null;
+        }
         const version = await pickVersion(selected.board, true);
         if (!validVersion(version, false)) return null;
         const confirm = await vscode.window.showWarningMessage(
@@ -124,7 +130,8 @@ async function flashFirmware(outputChannel) {
         );
         if (confirm !== 'Install Standard Firmware') return null;
         const rescanned = await listBoards(outputChannel);
-        if (connectionManager.isConnected || vscode.debug.activeDebugSession ||
+        const currentUsb = usbIdentity(selected.port, await scanUsb());
+        if (!sameUsbIdentity(initialUsb, currentUsb) || connectionManager.isConnected || vscode.debug.activeDebugSession ||
             !rescanned.some(b => sameDetectedBoard(selected, selectDetectedBoard(b, rescanned)))) {
             vscode.window.showErrorMessage('Target changed or became unavailable. Flash cancelled.');
             return null;
