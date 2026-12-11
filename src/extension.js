@@ -1478,14 +1478,33 @@ function activate(context) {
                 typeof board.download_url === 'string' &&
                 /\/releases\/download\/[^/]+\//.test(board.download_url);
             const message = approved
-                ? `${board.label}: Hardware-tested, version-pinned firmware release. Verify the exact board and published checksum independently. Back up device files; Studio only opens the download and never flashes automatically.`
+                ? `${board.label}: Hardware-tested, version-pinned firmware release. Studio verifies SHA-256 before saving to host storage. Verify the physical board and back up device files before manual flashing. Studio never flashes debugger firmware automatically.`
                 : `${board.label}: Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE. Hardware validation is incomplete. Studio opens the firmware repository page, not a mutable test binary. Back up device files before any manual flashing.`;
             const answer = approved
                 ? await vscode.window.showWarningMessage(message, { modal: true }, 'Download pinned release', 'View release')
                 : await vscode.window.showWarningMessage(message, { modal: true }, 'View firmware repository');
             if (!answer) return;
-            const url = (approved && answer === 'Download pinned release')
-                ? board.download_url : board.download_page;
+            if (approved && answer === 'Download pinned release') {
+                let folder;
+                try {
+                    const { approvedArtifact, saveVerifiedArtifact } = require('./firmwareArtifact');
+                    const artifact = approvedArtifact(board);
+                    const root = path.join(context.globalStorageUri.fsPath, 'verified-firmware');
+                    await fs.promises.mkdir(root, { recursive: true });
+                    folder = await fs.promises.mkdtemp(path.join(root, 'download-'));
+                    const destination = path.join(folder, artifact.filename);
+                    await saveVerifiedArtifact(board, destination);
+                    const action = await vscode.window.showInformationMessage(
+                        board.label + ' firmware SHA-256 verified and saved locally. Physical board and runtime not verified. No flashing performed.',
+                        'Show Download');
+                    if (action === 'Show Download') await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(destination));
+                } catch (error) {
+                    if (folder) await fs.promises.rm(folder, { recursive: true, force: true }).catch(() => {});
+                    vscode.window.showErrorMessage('Verified firmware download failed: ' + error.message);
+                }
+                return;
+            }
+            const url = board.download_page;
             const uri = vscode.Uri.parse(url);
             if (uri.scheme !== 'https' || uri.authority !== 'github.com' ||
                 !uri.path.startsWith('/niwantha33/micropython_live_dbg_firmware/')) {
