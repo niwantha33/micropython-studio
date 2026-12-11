@@ -25,10 +25,6 @@ let activeProcess = null;
  */
 function scanComPorts(context) {
     return new Promise((resolve) => {
-        if (connectionManager.isConnected || vscode.debug.activeDebugSession) {
-            vscode.window.showWarningMessage('Stop debugging and disconnect Studio REPL before changing firmware.');
-            return;
-        }
         const venvFolder = getVenvPythonPathFolder();
         const venvPython = getVenvPythonPath(venvFolder);
         const scanScript = path.join(context.extensionPath, 'src', 'fast_port_scan.py');
@@ -223,6 +219,10 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             return;
         }
 
+        if (connectionManager.isConnected || vscode.debug.activeDebugSession) {
+            vscode.window.showWarningMessage('Stop debugging and disconnect Studio REPL before changing firmware.');
+            return;
+        }
         const venvFolder = getVenvPythonPathFolder();
         const venvPython = getVenvPythonPath(venvFolder);
 
