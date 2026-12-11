@@ -7,12 +7,22 @@ const { buildWifiScanScript, parseWifiScanOutput } = require('../../src/wifiScan
 const session = require('../../src/webreplSession');
 const { WebReplClient } = require('../../src/webreplClient');
 
-async function remoteRun(host, password) {
+async function remoteRun(host, password, identity) {
     if (net.isIP(host) !== 4 || typeof password !== 'string' || password.length < 4 || password.length > 9) {
         throw new Error('Invalid WebREPL configuration');
     }
     const token = crypto.randomBytes(12).toString('hex');
-    const marker = 'MPS_HIL_' + token;
+    let marker = 'MPS_HIL_' + token;
+    let command = 'print("MPS_HIL_"+"' + token + '")';
+    if (identity !== undefined) {
+        if (!identity || !/^\/mps_wifi_[a-f0-9]{16}\/identity\.txt$/.test(identity.path)
+            || !/^[a-f0-9]{32}$/.test(identity.token)) {
+            throw new Error('Invalid owned fixture identity');
+        }
+        marker = 'MPS_HIL_' + identity.token + token;
+        command = 'print("MPS_HIL_"+open(' + JSON.stringify(identity.path)
+            + ',"r").read()+"' + token + '")';
+    }
     const client = new WebReplClient(host, password);
     await new Promise((resolve, reject) => {
         let data = '';
@@ -28,7 +38,7 @@ async function remoteRun(host, password) {
         client.onDisconnect = () => settle(new Error('WebREPL disconnected'));
         client.onConnect = () => {
             // Split the marker so echoed command cannot satisfy the assertion.
-            client.sendText('\x03\x03\rprint("MPS_HIL_"+"' + token + '")\r');
+            client.sendText('\x03\x03\r' + command + '\r');
         };
         client.onData = chunk => {
             data += chunk.toString('utf8');
@@ -40,6 +50,29 @@ async function remoteRun(host, password) {
     return { ok: true };
 }
 
+async function rejectPassword(host, password) {
+    if (net.isIP(host) !== 4 || typeof password !== 'string'
+        || password.length < 4 || password.length > 9) throw new Error('Invalid credentials');
+    const client = new WebReplClient(host, password);
+    await new Promise((resolve, reject) => {
+        let done = false;
+        const settle = err => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            client.disconnect();
+            if (err) reject(err); else resolve();
+        };
+        const timer = setTimeout(() => settle(new Error('Password rejection timeout')), 18000);
+        client.onConnect = () => settle(new Error('Wrong password authenticated'));
+        // A generic network error is not evidence of password rejection.
+        client.onDisconnect = reason => settle(/password rejected/i.test(reason || '')
+            ? null : new Error('No explicit password rejection'));
+        client.connect();
+    });
+    return { rejected: true };
+}
+
 async function main() {
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     switch (input.op) {
@@ -49,7 +82,8 @@ async function main() {
     case 'parse-status': return session.parseWebReplStatus(input.raw);
     case 'start-script': return { script: session.buildSessionWebReplScript(input.password) };
     case 'parse-start': return { ip: session.parseSessionWebReplResult(input.raw) };
-    case 'remote-run': return remoteRun(input.host, input.password);
+    case 'remote-run': return remoteRun(input.host, input.password, input.identity);
+    case 'reject-password': return rejectPassword(input.host, input.password);
     default: throw new Error('Unknown operation');
     }
 }
