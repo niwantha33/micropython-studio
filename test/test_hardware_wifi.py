@@ -39,6 +39,7 @@ class FakeSession:
             return "STARTED"
         if "webrepl.stop()" in source:
             self.service = "STOPPED"
+            return "MPS_WEBREPL_STOP_OK"
         if "os.mkdir(" in source:
             self.created = True
         if "with open(" in source and "f.write(" in source:
@@ -129,6 +130,7 @@ class WifiTests(unittest.TestCase):
                 if op == "parse-scan": return {"count": 4}
                 if op == "status-script": return {"script": "STATUS"}
                 if op == "parse-status": return {"state": fields["raw"], "ip": "192.168.4.10"}
+                if op == "stop-script": return {"script": "webrepl.stop()"}
                 if op == "start-script": return {"script": "START"}
                 if op == "parse-start": return {"ip": "192.168.4.10"}
                 if op == "remote-run":
