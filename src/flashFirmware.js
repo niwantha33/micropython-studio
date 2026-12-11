@@ -118,7 +118,8 @@ async function flashFirmware(outputChannel) {
         const selected = await pickBoard(await listBoards(outputChannel), outputChannel);
         if (!selected) return null;
         const initialUsb = usbIdentity(selected.port, await scanUsb());
-        if (!initialUsb || (/^RPI_PICO/i.test(selected.board) && !picoProfile(selected.board, initialUsb))) {
+        if (!initialUsb || ((initialUsb.vidpid.startsWith('2E8A:') || /^RPI_PICO/i.test(selected.board)) &&
+            !picoProfile(selected.board, initialUsb))) {
             vscode.window.showErrorMessage('USB serial or exact Pico board identity is unavailable. Flash cancelled.');
             return null;
         }
