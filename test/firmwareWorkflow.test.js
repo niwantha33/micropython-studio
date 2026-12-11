@@ -168,6 +168,38 @@ suite('Firmware workflow fault injection (host only)',()=>{
             assert.deepStrictEqual(f.events,['probe1','backup','probe2','flash_id','write-started','erase_flash','write-observed']);
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
+    test('actual backup transaction rejects changing contents, disconnect and storage failure',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-backup-'));
+        const uid='0123456789abcdef';
+        const deviceId=crypto.createHash('sha256').update(Buffer.from(uid,'hex')).digest('hex');
+        const stream=byte=>[['START',uid],['F','/main.py',1],['B',byte],['E'],['DONE',1,1,uid]]
+            .map(row=>'MPS_BACKUP='+JSON.stringify(row)).join('\n');
+        try{
+            for(const fault of ['changed','disconnect','storage','none']){
+                let reads=0;
+                const directory=path.join(root,fault);
+                if(fault==='storage')fs.writeFileSync(directory,'not a directory');
+                const backup=load('firmwareBackup.js',{
+                    './commonFxn':{getVenvPythonPathFolder:()=>root,getVenvToolPath:()=>'/mock'},
+                    './firmwareIdentity':{scanUsb:async()=>fault==='disconnect'&&reads>0?[]:[rootUsb],
+                        usbIdentity:(_p,rows)=>rows[0]||null,sameUsbIdentity:(a,b)=>Boolean(a&&b&&a.serial===b.serial)},
+                    child_process:{execFile(_exe,_args,_opts,cb){reads++;cb(null,stream(fault==='changed'&&reads===2?'02':'01'));}}
+                });
+                const options={root:directory,port:'COM22',usb:rootUsb,before:{deviceId},board:'RPI_PICO_W',intent:{action:'test'},guard(){}};
+                if(fault!=='none'){
+                    await assert.rejects(backup.createBackup(options));
+                    if(fault!=='storage')assert.ok(!fs.existsSync(directory),fault);
+                }else{
+                    const result=await backup.createBackup(options);
+                    assert.strictEqual(reads,2);
+                    assert.strictEqual(result.record.entries[0].data,'AQ==');
+                    await backup.journal(result,'write-started');
+                    await assert.rejects(backup.journal(result,'write-started'),/EEXIST/);
+                    assert.strictEqual((await backup.readRecord(result.file)).deviceId,deviceId);
+                }
+            }
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
     test('approved artifact downloader refuses corrupt bytes and untrusted redirects before saving',async()=>{
         const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-download-'));
         try{
