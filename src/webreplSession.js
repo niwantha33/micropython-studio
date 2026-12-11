@@ -23,7 +23,16 @@ function buildWebReplStatusScript() {
         '        elif webrepl.listen_s is None:',
         "            print('MPS_WEBREPL_STATUS|STOPPED|' + _mps_ip)",
         '        else:',
-        "            print('MPS_WEBREPL_STATUS|RUNNING|' + _mps_ip)",
+        '            import select',
+        '            _mps_poll = select.poll()',
+        '            _mps_poll.register(webrepl.listen_s, select.POLLIN)',
+        '            _mps_events = _mps_poll.poll(0)',
+        '            if any(e[1] & getattr(select, "POLLNVAL", 32) for e in _mps_events):',
+        "                print('MPS_WEBREPL_STATUS|STOPPED|' + _mps_ip)",
+        '            elif any(e[1] & (select.POLLERR | select.POLLHUP) for e in _mps_events):',
+        "                print('MPS_WEBREPL_STATUS|UNKNOWN|' + _mps_ip)",
+        '            else:',
+        "                print('MPS_WEBREPL_STATUS|RUNNING|' + _mps_ip)",
         'except Exception as _mps_err:',
         "    print('MPS_WEBREPL_ERROR|' + type(_mps_err).__name__ + ': ' + str(_mps_err))",
     ].join('\n');
@@ -78,6 +87,21 @@ function buildSessionWebReplScript(password) {
     ].join('\n');
 }
 
+// Pinned micropython-lib stop() closes sockets but does not null its globals.
+// Clear them only after the official stop call succeeds. Never edit boot.py.
+function buildWebReplStopScript() {
+    return [
+        'try:',
+        '    import webrepl',
+        '    webrepl.stop()',
+        '    webrepl.listen_s = None',
+        '    webrepl.client_s = None',
+        "    print('MPS_WEBREPL_STOP_OK')",
+        'except Exception as _mps_err:',
+        "    print('MPS_WEBREPL_STOP_ERROR|' + type(_mps_err).__name__)",
+    ].join('\n');
+}
+
 function parseSessionWebReplResult(raw) {
     const lines = String(raw || '').split(/\r?\n/).map(s => s.trim());
     const failure = lines.find(s => s.startsWith(ERROR));
@@ -92,4 +116,4 @@ function parseSessionWebReplResult(raw) {
     return ip;
 }
 
-module.exports = { buildSessionWebReplScript, parseSessionWebReplResult, buildWebReplStatusScript, parseWebReplStatus, resolveUsbReplPort };
+module.exports = { buildWebReplStopScript, buildSessionWebReplScript, parseSessionWebReplResult, buildWebReplStatusScript, parseWebReplStatus, resolveUsbReplPort };
