@@ -34,6 +34,7 @@ class WebReplClient {
     connect() {
         this.disconnect();
         this._state = 'connecting';
+        this._phase = 'TCP_CONNECT';
         this._lastError = '';
         this._buf = Buffer.alloc(0);
         this._authText = '';
@@ -42,10 +43,11 @@ class WebReplClient {
         this.socket = socket;
         socket.setNoDelay(true);
         this._deadline = setTimeout(() => {
-            this._fail('WebREPL did not complete its handshake/password login within 12 seconds. Check the server on port 8266.');
+            this._fail('WebREPL timeout during ' + this._phase + '. Check the server on port 8266.', this._phase + '_TIMEOUT');
         }, HANDSHAKE_TIMEOUT_MS);
         socket.on('connect', () => {
             if (this.socket !== socket) return;
+            this._phase = 'HTTP_UPGRADE';
             this._key = crypto.randomBytes(16).toString('base64');
             socket.write(
                 'GET / HTTP/1.1\r\n' +
@@ -98,6 +100,7 @@ class WebReplClient {
         if (headers['sec-websocket-accept'] !== expected)
             throw new Error('Invalid WebREPL WebSocket handshake');
         this._state = 'password';
+        this._phase = 'PASSWORD_PROMPT';
     }
 
     _parseFrames() {
@@ -159,15 +162,17 @@ class WebReplClient {
             if (/Password:\s*/i.test(this._authText)) {
                 this._authText = '';
                 this._state = 'authenticating';
-                this.sendText(this.password + '\r\n');
+                this._phase = 'PASSWORD_REPLY';
+                this.sendText(this.password + '\r');
             }
         } else if (this._state === 'authenticating') {
             if (/Access denied|invalid password|authentication failed/i.test(this._authText)) {
                 this._fail('WebREPL password rejected. Check device.cfg and the board WebREPL configuration.');
                 return;
             }
-            if (/WebREPL connected|>>> ?/.test(this._authText)) {
+            if (/WebREPL connected/.test(this._authText)) {
                 this._state = 'connected';
+                this._phase = 'TERMINAL';
                 clearTimeout(this._deadline);
                 this._deadline = null;
                 const welcome = this._authText;
@@ -209,7 +214,7 @@ class WebReplClient {
             } catch(e) { reject(e); }
         });
     }
-    _fail(message) {
+    _fail(message, code) {
         if (this._state === 'disconnected') return;
         this._lastError = message;
         this._state = 'disconnected';
@@ -218,7 +223,7 @@ class WebReplClient {
         const socket = this.socket;
         this.socket = null;
         if (socket) socket.destroy();
-        this.onDisconnect?.(message);
+        this.onDisconnect?.(message, code);
     }
     disconnect() {
         if (this._state === 'disconnected') return;
