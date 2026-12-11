@@ -120,6 +120,7 @@ async function main() {
     case 'parse-scan': return { count: parseWifiScanOutput(input.raw).length };
     case 'status-script': return { script: session.buildWebReplStatusScript() };
     case 'parse-status': return session.parseWebReplStatus(input.raw);
+    case 'stop-script': return { script: session.buildWebReplStopScript() };
     case 'start-script': return { script: session.buildSessionWebReplScript(input.password) };
     case 'parse-start': return { ip: session.parseSessionWebReplResult(input.raw) };
     case 'remote-run': return remoteRun(input.host, input.password, input.identity);
