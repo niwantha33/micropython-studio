@@ -97,6 +97,30 @@ def command_evidence(commands, records):
             for c in commands]
 
 
+DESKTOP_WORKFLOWS = {
+    "QA-06-01": ("Project sidebar/configuration", "executed micropython-ide.openMcuConfig"),
+    "QA-06-02": ("Device file explorer command", "executed micropython-ide.openFileManager"),
+    "QA-06-03": ("Live syntax diagnostic and actual editor save", "desktop workflow live syntax and editor save"),
+    "QA-06-04": ("Syntax toggle and diagnostic lifecycle", "executed micropython-ide.togglePythonSyntax"),
+    "QA-06-05": ("Manual syntax check while live checking disabled", "executed micropython-ide.checkPythonSyntax"),
+    "QA-06-06": ("Settings editor opened", "executed micropython-ide.openStudioSettings"),
+    "QA-06-07": ("Native debug launch generation and preservation", "executed micropython-ide.configureNativeDebug"),
+    "QA-06-08": ("Help document opened", "executed micropython-ide.openStudioHelp"),
+}
+
+
+def desktop_workflow_evidence(records):
+    rows = []
+    for code, (name, title) in DESKTOP_WORKFLOWS.items():
+        matches = [r for r in records if r.get("file") == "extension.test.js"
+                   and r.get("title") == "IDE command qualification " + title]
+        status = ("FAIL" if len(matches) > 1 else "NOT RUN" if not matches else
+                  {"pass": "PASS", "fail": "FAIL", "pending": "NOT RUN"}.get(matches[0].get("status"), "FAIL"))
+        rows.append({"id": code, "name": name, "status": status,
+                     "scope": "isolated VS Code extension host; not visual or physical hardware"})
+    return rows
+
+
 def write_report(data, report_dir=None):
     report_dir = REPORT if report_dir is None else report_dir
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -125,6 +149,9 @@ details{padding:8px;border-bottom:1px solid #ddd}small{color:#4b5563}
                             "</td><td>"+e(c["host_command_status"])+"</td></tr>"
                             for c in data.get("ide_commands", []))
     page = page.removesuffix("</html>") + "<h2>IDE command evidence</h2><p>Host command execution is not physical or visual GUI qualification.</p><table><tr><th>Command</th><th>Registration</th><th>Host execution</th></tr>" + command_table + "</table></html>"
+    desktop = "".join("<tr><td>"+e(w["id"])+"</td><td>"+e(w["name"])+"</td><td>"+e(w["status"])+"</td></tr>"
+                      for w in data.get("desktop_host_workflows", []))
+    page = page.removesuffix("</html>") + "<h2>QA-06 desktop host workflows</h2><p>Automated VS Code editor/API evidence only. Physical board interaction and visual acceptance remain NOT RUN.</p><table><tr><th>ID</th><th>Workflow</th><th>Status</th></tr>" + desktop + "</table></html>"
     inventory = data.get("feature_inventory") or {}
     if inventory:
         page = page.removesuffix("</html>") + "<h2>Feature inventory</h2><p>" + e(inventory.get("status")) + " | " + e(inventory.get("command_count")) + " contributed commands | " + e(inventory.get("test_suite_count")) + " test suites</p><p>Uncovered feature groups: " + e(", ".join(inventory.get("uncovered_features", []))) + "</p><p>Desktop / physical hardware: NOT RUN by this host-only runner.</p></html>"
@@ -163,6 +190,7 @@ def main():
         results[filename] = python_job(filename)
     js_results = {}
     command_rows = []
+    desktop_rows = desktop_workflow_evidence([])
     if not args.quick:
         # npm test invokes lint and the real VS Code extension host.
         # npm is a .cmd on Windows; use the Node CLI path supplied by npm,
@@ -177,7 +205,7 @@ def main():
         report_dir.mkdir(parents=True, exist_ok=True)
         result_file = report_dir / "js-results.json"
         result_file.unlink(missing_ok=True)
-        env = dict(os.environ, MPS_QUALIFY_JS_RESULTS=str(result_file))
+        env = dict(os.environ, MPS_QUALIFY_JS_RESULTS=str(result_file), MPS_QUALIFY_PYTHON=sys.executable)
         results["VS Code suite"] = run_job("VS Code suite", argv, timeout=600, env=env)
         if result_file.exists():
             try:
@@ -185,12 +213,15 @@ def main():
                 js_results = js_suite_results(js_files, records)
                 commands = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["contributes"]["commands"]
                 command_rows = command_evidence(commands, records)
+                desktop_rows = desktop_workflow_evidence(records)
                 required = {"micropython-ide.refreshMcuSidebar", "micropython-ide.openMcuConfig",
                             "micropython-ide.configureNativeDebug", "micropython-ide.openFileManager",
-                            "micropython-ide.openStudioHelp"}
+                            "micropython-ide.openStudioHelp", "micropython-ide.togglePythonSyntax",
+                            "micropython-ide.checkPythonSyntax", "micropython-ide.openStudioSettings"}
                 if (any(c["registration_status"] != "PASS" for c in command_rows) or
                         any(c["host_command_status"] != "PASS" for c in command_rows if c["command"] in required) or
-                        not required.issubset({c["command"] for c in command_rows})):
+                        not required.issubset({c["command"] for c in command_rows}) or
+                        any(w["status"] != "PASS" for w in desktop_rows)):
                     results["VS Code suite"]["status"] = "FAIL"
             except (ValueError, OSError, TypeError, KeyError):
                 results["VS Code suite"]["status"] = "ERROR"
@@ -222,6 +253,9 @@ def main():
             "changes": changes, "status": "FAIL" if failed else "AUTOMATED CHECKS PASS",
             "features": rows, "jobs": list(results.values()), "js_results": js_results,
             "ide_commands": command_rows, "feature_inventory": audit_data,
+            "desktop_host_workflows": desktop_rows,
+            "desktop_host_status": ("NOT RUN" if args.quick else "PASS" if all(w["status"] == "PASS" for w in desktop_rows)
+                                    and results["VS Code suite"]["status"] == "PASS" else "FAIL"),
             "desktop_qualification": "NOT RUN", "physical_hardware_qualification": "NOT RUN"}
     write_report(data, report_dir)
     print("Report:", report_dir / "index.html")
