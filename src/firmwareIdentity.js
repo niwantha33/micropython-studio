@@ -13,6 +13,14 @@ function usbIdentity(port, inventory) {
     const vidpid = typeof row.vidpid === 'string' ? row.vidpid.toUpperCase() : '';
     if (!serial || /^0+$/.test(serial) || !/^[0-9A-F]{4}:[0-9A-F]{4}$/.test(vidpid) ||
         vidpid.startsWith('0000:') || vidpid.endsWith(':0000')) return null;
+    const peers = inventory.filter(other => other && other !== row &&
+        typeof other.serial_number === 'string' && other.serial_number.trim() === serial &&
+        String(other.vidpid || '').toUpperCase() === vidpid);
+    // Dual CDC interfaces may share one serial. Distinct physical USB
+    // locations with the same serial cannot be safely correlated.
+    const physicalLocation = value => typeof value === 'string' ? value.split(':')[0] : '';
+    if (peers.some(other => !physicalLocation(row.location) ||
+        physicalLocation(other.location) !== physicalLocation(row.location))) return null;
     return { port: row.port, serial, vidpid, location: row.location || '', interface: row.interface || '' };
 }
 
