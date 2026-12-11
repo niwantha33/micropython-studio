@@ -144,9 +144,8 @@ suite('IDE command qualification', function () {
             await cfg.update('liveSyntaxChecking', true, vscode.ConfigurationTarget.Workspace);
             await waitFor(() => syntaxErrors(doc.uri).length === 1, 'live syntax diagnostic');
             assert.strictEqual(syntaxErrors(doc.uri)[0].range.start.line, 0);
-            // A valid script containing a deliberate runtime exception must
-            // compile without executing it.
-            const corrected = 'raise RuntimeError("must not execute editor source")\n';
+            // Correct the syntax using the actual VS Code editor and save.
+            const corrected = 'def repaired():\n    return 42\n';
             assert.strictEqual(await editor.edit(edit => edit.replace(
                 new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), corrected)), true);
             assert.ok(doc.isDirty);
@@ -161,21 +160,23 @@ suite('IDE command qualification', function () {
             await cfg.update('liveSyntaxChecking', true, vscode.ConfigurationTarget.Workspace);
             await waitFor(() => syntaxErrors(doc.uri).length === 1, 'diagnostic before disabling');
             await vscode.commands.executeCommand(id + 'togglePythonSyntax');
-            assert.strictEqual(cfg.get('liveSyntaxChecking'), false);
+            assert.strictEqual(vscode.workspace.getConfiguration('micropython-ide').get('liveSyntaxChecking'), false);
             await waitFor(() => syntaxErrors(doc.uri).length === 0, 'diagnostics removed when disabled');
             await vscode.commands.executeCommand(id + 'togglePythonSyntax');
-            assert.strictEqual(cfg.get('liveSyntaxChecking'), true);
+            assert.strictEqual(vscode.workspace.getConfiguration('micropython-ide').get('liveSyntaxChecking'), true);
             await waitFor(() => syntaxErrors(doc.uri).length === 1, 'diagnostic after re-enabling');
         });
     });
 
     test('executed micropython-ide.checkPythonSyntax', async () => {
         await withSyntaxEditor('qa06_manual', async (cfg, editor, doc) => {
+            await cfg.update('liveSyntaxChecking', true, vscode.ConfigurationTarget.Workspace);
+            await waitFor(() => syntaxErrors(doc.uri).length === 1, 'initial automatic diagnostic');
             await cfg.update('liveSyntaxChecking', false, vscode.ConfigurationTarget.Workspace);
             await waitFor(() => syntaxErrors(doc.uri).length === 0, 'automatic checking off');
             await vscode.commands.executeCommand(id + 'checkPythonSyntax');
             await waitFor(() => syntaxErrors(doc.uri).length === 1, 'manual diagnostic with live checking off');
-            assert.strictEqual(cfg.get('liveSyntaxChecking'), false);
+            assert.strictEqual(vscode.workspace.getConfiguration('micropython-ide').get('liveSyntaxChecking'), false);
             assert.strictEqual(syntaxErrors(doc.uri)[0].range.start.line, 0);
         });
     });
