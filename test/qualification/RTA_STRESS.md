@@ -26,23 +26,30 @@ standard timing comparison.
 | HIL-025/026/027 sustained windows | 1000 each | 5 ms |
 
 This is 4,264 workload iterations (8,528 expected workload function calls)
-plus seven marker calls; six inter-window reconnects and the existing
+plus seven marker calls. The exclusive execution-segment protocol produces
+three segments per iteration (caller before call, callee, caller after return),
+for 25,598 expected target frames including markers. Six inter-window reconnects and the existing
 post-execution reattach probe. Sustained windows are separate, not one
 uninterrupted 15-second capture. Pacing delays do not guarantee a particular
 call rate; the report measures actual target elapsed time and iteration rate.
 
-Each window requires exact nested entry/exit order for known fixture function
-IDs, including exception unwinding, a final marker entry/exit, an exact
+Each window requires exact exclusive VM segment transitions for known fixture
+function IDs: caller enter/exit, callee enter/exit, caller resume/exit. This
+is the native firmware patch 0018 contract, not a nested call-stack trace.
+Caught exceptions must likewise resume the caller. A final marker entry/exit, an exact
 successful completion message, zero increase in the native ring loss
 counter, no host queue overflow and acknowledged RTA OFF. Unexpected extra,
 missing, reordered or invalid target events fail qualification. No thresholds
 are relaxed on overflow. Unrelated runtime events are counted but are not
 claimed as fully validated. Failure is diagnostic evidence, not a firmware
-approval. Timing includes tracing overhead; maximum observed time is not
-WCET. Firmware transport revision is recorded where available, but the
+approval. Per-function timing statistics describe individual exclusive segments, not
+whole-call latency or WCET. Timing includes tracing overhead. Firmware transport revision is recorded where available, but the
 firmware binary hash still needs separate verified provenance.
 
-Only a uniquely named test module is written. No flashing or boot.py changes.
+Only a uniquely named test module is written. Its original small globals
+scope is tested before stress functions are added to its namespace. This does
+not qualify pagination of larger scopes, which remains a separate firmware/UI
+feature. No flashing or boot.py changes.
 Existing cleanup retains the fixture if it cannot establish safe completion.
 
 Host-only regression tests:
