@@ -14,17 +14,25 @@ import uuid
 from sandbox_core import node_request, verify_uploaded_bytes
 
 
+class CheckFailure(RuntimeError):
+    """Only fixed, non-sensitive qualification diagnostics."""
+
+
 def require(ok, message):
     if not ok:
-        raise RuntimeError(message)
+        raise CheckFailure(message)
 
 
-def private_call(fn, message):
+def private_call(fn, message, quiet=True):
     # Do not expose exceptions containing Wi-Fi credentials, SSIDs,
     # WebREPL passwords or untrusted device output.
     try:
+        if not quiet:
+            return fn()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return fn()
+    except CheckFailure:
+        raise
     except Exception:
         raise RuntimeError(message) from None
 
@@ -58,10 +66,10 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
     joined = started = owned = suspended = False
     original_ip = ip = original_service = None
     password = None
-    board_id = device_identity(session)
+    board_id = private_call(lambda: device_identity(session), "USB identity query failed")
 
-    def guarded(name, fn):
-        check(name, lambda: private_call(fn, name + " failed (sensitive details withheld)"))
+    def guarded(name, fn, quiet=True):
+        check(name, lambda: private_call(fn, name + " failed (sensitive details withheld)", quiet))
 
     def wifi():
         nonlocal original_active, original_connected, original_ip, joined, ip
@@ -77,6 +85,7 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
         require(type(count) is int and count > 0, "No access points observed")
         if not original_connected:
             require(allow_join, "Wi-Fi disconnected; use --wifi-join to consent to temporary connection")
+            require(sys.stdin.isatty(), "Interactive terminal required for Wi-Fi credentials")
             ssid = input("Test Wi-Fi SSID: ").strip()
             secret = getpass.getpass("Test Wi-Fi password: ")
             require(bool(ssid) and len(ssid.encode()) <= 32, "Invalid SSID")
@@ -100,6 +109,7 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
         # Never overwrite an existing listener/password. An isolated temporary
         # service gets a random ASCII password; a running service needs its owner.
         if state == "RUNNING":
+            require(sys.stdin.isatty(), "Interactive terminal required for existing WebREPL password")
             password = getpass.getpass("Existing board WebREPL password (4-9 characters): ")
             require(4 <= len(password) <= 9 and password.isascii() and password.isprintable(),
                     "Unsupported password format")
@@ -201,8 +211,9 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
                 failures.append("temporary WebREPL")
         if original_active is not None:
             try:
-                if joined:
-                    session.code("_qa_sta.disconnect()")
+                session.code("import network; _qa_sta=network.WLAN(network.STA_IF)")
+                if joined or not original_connected:
+                    session.code("if _qa_sta.active(): _qa_sta.disconnect()")
                 if original_active == 0:
                     session.code("_qa_sta.active(False)")
                 state = session.code("print(int(_qa_sta.active()),int(_qa_sta.isconnected()))").split()
@@ -219,15 +230,15 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
             except Exception:
                 failures.append("WLAN/listener restoration")
         if failures:
-            raise RuntimeError("Cleanup failed: " + ", ".join(failures))
+            raise CheckFailure("Cleanup failed: " + ", ".join(failures) + "; owned path: " + remote)
         marker = secrets.token_hex(8)
         require(session.code("print(" + repr(marker) + ")").strip() == marker, "USB REPL not reusable")
         return {"usb_identity_verified": True, "usb_reusable": True, "owned_files_removed": owned,
                 "temporary_service_stopped": started, "wlan_state_restored": original_active is not None}
 
     try:
-        guarded("HIL-030 Wi-Fi scan and connection", wifi)
-        guarded("HIL-031 WebREPL runtime setup", prepare)
+        guarded("HIL-030 Wi-Fi scan and connection", wifi, quiet=False)
+        guarded("HIL-031 WebREPL runtime setup", prepare, quiet=False)
         guarded("HIL-032 WebREPL authentication and board identity", login)
         guarded("HIL-033 WebREPL wrong password rejection", reject)
         guarded("HIL-034 WebREPL reconnect", reconnect)
