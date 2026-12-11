@@ -21,6 +21,7 @@ const { getVenvPythonPathFolder, getVenvPythonPath } = require('./commonFxn');
 let activePanel = null;
 let activeProcess = null;
 let activeOperation = null;
+const { acquireFirmwareOperation } = require('./firmwareOperation');
 
 /**
  * Scan for connected serial ports using fast_port_scan.py.
@@ -219,6 +220,11 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             vscode.window.showWarningMessage('A firmware operation is already in progress.');
             return;
         }
+        const release = acquireFirmwareOperation();
+        if (!release) {
+            vscode.window.showWarningMessage('Another firmware operation is in progress.');
+            return;
+        }
         const operation = { cancelled: false, panel };
         activeOperation = operation;
         let staged;
@@ -324,6 +330,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 catch (error) { log('[WARN] Temporary firmware cleanup failed: ' + error.message + '\n'); }
             }
             if (activeOperation === operation) activeOperation = null;
+            release();
             setRunning(false);
         }
     }
