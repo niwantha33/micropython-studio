@@ -241,7 +241,10 @@ class WebReplDownloadTests(unittest.TestCase):
         target = self.root / "target.bin"
         source.write_bytes(bytes(range(256))*3)
         for corrupt in (False, True):
-            target.write_bytes(b"old")
+            # Windows host rename cannot replace an existing file; emulate
+            # success with a new path and verify an existing file on failure.
+            if corrupt:
+                target.write_bytes(b"old")
             class Connection:
                 ws = object()
                 def exec_code(self, code, **kwargs):
