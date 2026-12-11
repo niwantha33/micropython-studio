@@ -103,7 +103,7 @@ class QualificationReportTests(unittest.TestCase):
                                              event("rta_exit", 42, 1000000)]),
                                      42, 43, expected=1)
 
-    def test_rta_stress_exact_nested_sequence_and_rollover(self):
+    def test_rta_stress_exclusive_segments_and_rollover(self):
         spec = importlib.util.spec_from_file_location(
             "hardware_rta_stress_test", SOURCE.parent / "hardware_rta_stress.py")
         module = importlib.util.module_from_spec(spec)
@@ -113,8 +113,10 @@ class QualificationReportTests(unittest.TestCase):
             return dict(evt=kind, fun=ids[name], ts=ts)
         rows = [
             event("rta_entry", "stress_outer", 0xfffffffe),
+            event("rta_exit", "stress_outer", 0xffffffff),
             event("rta_entry", "worker", 0xffffffff),
             event("rta_exit", "worker", 1),
+            event("rta_entry", "stress_outer", 1),
             event("rta_exit", "stress_outer", 2),
             event("rta_entry", "stress_end", 3),
             event("rta_exit", "stress_end", 4),
@@ -122,13 +124,14 @@ class QualificationReportTests(unittest.TestCase):
         audit = module.TraceAudit(ids, "stress_outer", "worker", 1)
         audit.feed(dict(evt="rta_entry", fun=1234, ts=0))
         self.assertEqual([audit.feed(row) for row in rows],
-                         [False, False, False, False, False, True])
+                         [False, False, False, False, False, False, False, True])
         evidence = audit.evidence()
-        self.assertEqual(evidence["target_events"], 6)
+        self.assertEqual(evidence["target_events"], 8)
+        self.assertEqual(evidence["functions"]["stress_outer"]["segments"], 2)
         self.assertEqual(evidence["other_events"], 1)
         self.assertEqual(evidence["functions"]["worker"]["max_observed_us"], 2)
-        self.assertEqual(evidence["functions"]["stress_outer"]["max_observed_us"], 4)
-        with self.assertRaisesRegex(RuntimeError, "Unexpected target event"):
+        self.assertEqual(evidence["functions"]["stress_outer"]["max_observed_us"], 1)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected target segment"):
             audit.feed(rows[0])
 
         for corrupted in (rows[:2] + rows[3:], rows[:2] + rows[1:],
@@ -155,9 +158,24 @@ class QualificationReportTests(unittest.TestCase):
         ids = dict(zip(module.NAMES, range(1, len(module.NAMES) + 1)))
         audit = module.TraceAudit(ids, "stress_caught", "stress_raise", 1)
         audit.feed(dict(evt="rta_entry", fun=ids["stress_caught"], ts=1))
+        audit.feed(dict(evt="rta_exit", fun=ids["stress_caught"], ts=2))
         audit.feed(dict(evt="rta_entry", fun=ids["stress_raise"], ts=2))
-        with self.assertRaisesRegex(RuntimeError, "Unexpected target event"):
-            audit.feed(dict(evt="rta_exit", fun=ids["stress_caught"], ts=3))
+        with self.assertRaisesRegex(RuntimeError, "Unexpected target segment"):
+            audit.feed(dict(evt="rta_entry", fun=ids["stress_caught"], ts=3))
+        # A later matching sequence cannot erase an earlier wrong event.
+        for kind, name, ts in [("rta_exit", "stress_raise", 3),
+                               ("rta_entry", "stress_caught", 3),
+                               ("rta_exit", "stress_caught", 4),
+                               ("rta_entry", "stress_end", 5),
+                               ("rta_exit", "stress_end", 6)]:
+            audit.feed(dict(evt=kind, fun=ids[name], ts=ts))
+        with self.assertRaisesRegex(RuntimeError, "invalid"):
+            audit.evidence()
+        # Exception return to the caller is a new execution segment.
+        valid = module.TraceAudit(ids, "stress_caught", "stress_raise", 1)
+        for index, (kind, name) in enumerate(valid.expected):
+            valid.feed(dict(evt=kind, fun=ids[name], ts=index))
+        self.assertEqual(valid.evidence()["target_events"], 8)
 
     def test_status_never_invents_pass(self):
         self.assertEqual(runner.feature_status([], {}), "NOT COVERED")
