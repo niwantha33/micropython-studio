@@ -130,7 +130,7 @@ On compatible **debugger-enabled firmware**, MicroPython Studio provides source 
 | `MicroPython: Upload Current File to Device` | Copies one file to the board |
 | `MicroPython: Upload Project to Device` | Copies the project to the board |
 | `MicroPython: Start Debug Session` | Starts the live debugger setup/connect flow |
-| `MicroPython: Flash Firmware to Device` | Opens firmware flashing tools |
+| `MicroPython: Firmware Manager` | Separates standard, approved debugger, experimental and expert firmware workflows |
 
 ---
 
