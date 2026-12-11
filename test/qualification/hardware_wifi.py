@@ -86,7 +86,7 @@ def device_identity(session):
     return hashlib.sha256(bytes.fromhex(raw)).hexdigest()
 
 
-def run(root, session, check, *, allow_join=False, reconnects=5):
+def run(root, session, check, *, allow_join=False, reconnects=5, restart_listener=False):
     from mps_backend import WebReplConnection
     remote = "/mps_wifi_" + uuid.uuid4().hex[:16]
     identity_path = remote + "/identity.txt"
@@ -176,19 +176,25 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
         session.code("import os; os.mkdir(" + repr(remote) + ")")
         owned = True
         session.code("with open(" + repr(identity_path) + ",'w') as f: f.write(" + repr(token) + ")")
-        if state == "STOPPED":
-            started = True
+        if state == "STOPPED" or restart_listener:
+            # Explicit restart uses the operator-entered existing password.
+            # Keep a previously running listener running after the test.
+            started = state == "STOPPED"
             result = node_request("parse-start", raw=session.code(node_request("start-script", password=password)["script"]))
             require(result["ip"] == ip, "WebREPL startup address changed")
+            observed = node_request("parse-status", raw=session.code(node_request("status-script")["script"]))
+            require(observed == {"state": "RUNNING", "ip": ip}, "New listener not running")
         session.send(action="suspend")
         suspended = True
         session.event("suspended")
-        return {"previous_service": state, "temporary_service": started, "usb_suspended": True}
+        return {"previous_service": state, "temporary_service": started, "usb_suspended": True,
+                "listener_restarted": state == "RUNNING" and restart_listener}
 
     def login():
         result = node_request("remote-run", host=ip, password=password, identity=identity)
         codes = {"PASSWORD_REJECTED", "TCP_UNREACHABLE", "HTTP_UPGRADE_FAILED",
                  "LOGIN_TIMEOUT", "LOGIN_PROTOCOL_ERROR", "LOGIN_DISCONNECTED",
+                 "TCP_CONNECT_TIMEOUT", "HTTP_UPGRADE_TIMEOUT", "PASSWORD_PROMPT_TIMEOUT", "PASSWORD_REPLY_TIMEOUT",
                  "WELCOME_TIMEOUT", "REPL_PROMPT_TIMEOUT", "REPL_DISCONNECTED",
                  "TERMINAL_OUTPUT_LIMIT", "IDENTITY_TIMEOUT", "IDENTITY_COMMAND_ERROR",
                  "IDENTITY_MISMATCH"}
