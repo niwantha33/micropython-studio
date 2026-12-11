@@ -18,12 +18,14 @@ class FakeSession:
         self.service = "STOPPED"
         self.token = None
         self.files = {}
-    def code(self, source):
+    def code(self, source, execution_timeout=None):
         self.commands.append(source)
         if "unique_id()" in source:
             return "0123456789abcdef"
         if "int(_qa_sta.active()),int(_qa_sta.isconnected())" in source:
             return f"{self.active} {self.connected}"
+        if "str(_qa_sta.status())" in source:
+            return "3|1|192.168.4.10" if self.connected else "-3|0|0.0.0.0"
         if "ifconfig()[0]" in source:
             return "192.168.4.10" if self.connected else ""
         if source == "SCAN":
@@ -70,6 +72,52 @@ class WifiTests(unittest.TestCase):
             wifi.private_call(fail, "sanitized")
         with self.assertRaisesRegex(wifi.CheckFailure, "fixed diagnostic"):
             wifi.private_call(lambda: wifi.require(False, "fixed diagnostic"), "sanitized")
+
+    def test_safe_usb_errors_and_link_status(self):
+        for error, reason in ((TimeoutError("secret"), "REPL response timeout"),
+                              (RuntimeError("Timeout waiting for output: secret"), "REPL response timeout"),
+                              (RuntimeError("OSError: secret"), "OSError"),
+                              (RuntimeError("secret"), "REPL command/transport failure")):
+            session = SimpleNamespace(code=lambda *args, **kwargs: (_ for _ in ()).throw(error))
+            with self.assertRaises(wifi.CheckFailure) as caught:
+                wifi.usb_code(session, "WLAN join", "private source", 45)
+            self.assertEqual(str(caught.exception), "WLAN join: " + reason)
+        self.assertEqual(wifi.link_status("3|1|192.168.4.10"), (3, True, "192.168.4.10"))
+        self.assertEqual(wifi.link_status("-3|0|0.0.0.0"), (-3, False, None))
+        for value in ("oops", "3|2|192.168.4.10", "99999|0|"):
+            with self.assertRaises(wifi.CheckFailure):
+                wifi.link_status(value)
+
+    def test_temporary_join_failure_restores_wlan(self):
+        session = FakeSession()
+        session.active = session.connected = 0
+        original = session.code
+        def code(source, execution_timeout=None):
+            if source == "_qa_sta.active(True)":
+                session.active = 1
+                self.assertEqual(execution_timeout, 30)
+                return ""
+            if "_qa_sta.connect(" in source:
+                self.assertEqual(execution_timeout, 45)
+                compile(source, "<board join>", "exec")
+                return "JOIN_OSERROR 110"
+            return original(source, execution_timeout)
+        session.code = code
+        def node(op, **fields):
+            if op == "scan-script": return {"script": "SCAN"}
+            if op == "parse-scan": return {"count": 4}
+            raise AssertionError(op)
+        results = {}
+        def check(name, fn):
+            results[name] = fn()
+        with patch.object(wifi, "node_request", node), patch.object(wifi.time, "sleep"), patch.object(
+                wifi.sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value="test-ssid"), patch.object(
+                wifi.getpass, "getpass", return_value="private-test-key"), patch.dict(
+                sys.modules, {"mps_backend": SimpleNamespace(WebReplConnection=None)}):
+            with self.assertRaisesRegex(wifi.CheckFailure, "WLAN connect request: OSError code 110"):
+                wifi.run(None, session, check, allow_join=True)
+        self.assertEqual((session.active, session.connected), (0, 0))
+        self.assertTrue(results["HIL-037 wireless cleanup and USB recovery"]["usb_reusable"])
 
     def test_success_and_wrong_remote_identity_cleanup(self):
         for bad_identity in (False, True):

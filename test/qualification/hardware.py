@@ -61,10 +61,12 @@ class Session:
     def event(self, name):
         return self.wait(lambda e: e["type"] == name)
 
-    def code(self, source):
+    def code(self, source, execution_timeout=None):
         token = uuid.uuid4().hex
-        self.send(action="run_code", id=token, code=source)
-        result = self.wait(lambda e: e["type"] == "run_result" and e.get("id") == token)
+        fields = {} if execution_timeout is None else {"execution_timeout": execution_timeout}
+        self.send(action="run_code", id=token, code=source, **fields)
+        result = self.wait(lambda e: e["type"] == "run_result" and e.get("id") == token,
+                           seconds=12 if execution_timeout is None else execution_timeout + 25)
         if not result.get("success") or result.get("stderr"):
             raise RuntimeError(str(result))
         return result["stdout"]
