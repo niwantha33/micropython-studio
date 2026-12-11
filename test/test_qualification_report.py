@@ -192,6 +192,70 @@ class QualificationReportTests(unittest.TestCase):
             valid.feed(dict(evt=kind, fun=ids[name], ts=index))
         self.assertEqual(valid.evidence()["target_events"], 8)
 
+    def test_rta_completion_fence_preserves_deadline_and_exact_sequence(self):
+        import queue
+        import time
+        spec = importlib.util.spec_from_file_location(
+            "hardware_rta_stress_test", SOURCE.parent / "hardware_rta_stress.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        ids = dict(zip(module.NAMES, range(1, len(module.NAMES) + 1)))
+
+        class Session:
+            output = b"HIL_STRESS_DONE 1 100\r\n"
+            def event(self, name):
+                assert name == "terminal_run_finished"
+                return {"success": True}
+
+        class Bridge:
+            def __init__(self, rows, release_tail):
+                self.rows = rows
+                self.release_tail = release_tail
+                self.events = queue.Queue()
+                self.sent = []
+                for event in rows[:-2]:
+                    self.events.put(event)
+            def send(self, op):
+                self.sent.append(op)
+                assert op == "pump_info"
+                if self.release_tail:
+                    self.events.put({"evt": "reply", "text": "pump_info=5"})
+                    for event in self.rows[-2:]:
+                        self.events.put(event)
+            def wait(self, predicate, timeout):
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    try:
+                        event = self.events.get(timeout=max(.001, deadline - time.monotonic()))
+                    except queue.Empty:
+                        break
+                    if predicate(event):
+                        return event
+                raise TimeoutError("marker deadline")
+
+        module.CAPTURE_TIMEOUT_SECONDS = .25
+        for release in (True, False):
+            audit = module.TraceAudit(ids, "stress_outer", "worker", 1)
+            rows = [dict(evt=kind, fun=ids[name], ts=index)
+                    for index, (kind, name) in enumerate(audit.expected)]
+            bridge = Bridge(rows, release)
+            state = []
+            elapsed, error, receipt = module.collect_completed_fixture(
+                bridge, Session(), audit, 1, state.append)
+            self.assertEqual(elapsed, 100)
+            self.assertEqual(state, [False])
+            self.assertEqual(bridge.sent, ["pump_info"])
+            self.assertTrue(receipt["completion_probe_sent"])
+            if release:
+                self.assertIsNone(error)
+                self.assertTrue(receipt["completion_probe_acknowledged"])
+                self.assertFalse(receipt["marker_before_completion_probe"])
+                self.assertEqual(audit.evidence()["target_events"], 8)
+            else:
+                self.assertEqual(error, "marker deadline")
+                self.assertFalse(audit.done)
+                self.assertIsNone(receipt["marker_host_seconds"])
+
     def test_rta_ring_telemetry_is_optional_but_never_fabricated(self):
         spec = importlib.util.spec_from_file_location(
             "hardware_rta_stress_test", SOURCE.parent / "hardware_rta_stress.py")

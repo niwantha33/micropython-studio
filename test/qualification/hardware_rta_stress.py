@@ -2,6 +2,8 @@
 import ast
 import re
 import time
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 STRESS_SOURCE = """
 def stress_outer(value):
@@ -224,6 +226,61 @@ def verify_transport(before, after):
     return {"status": "PASS", "revision": 2, "delta": delta}
 
 
+CAPTURE_TIMEOUT_SECONDS = 10
+
+
+def collect_completed_fixture(bridge, session, audit, count, set_running):
+    """Consume both interfaces concurrently; fence only after verified execution.
+
+    A short final CDC transfer may remain buffered until further traffic.
+    A single pump_info request is allowed within the existing capture deadline,
+    not after it. Never turn a timed-out or lossy trace into a pass.
+    """
+    capture_closed = threading.Event()
+    capture_start = time.monotonic()
+    capture_deadline = capture_start + CAPTURE_TIMEOUT_SECONDS
+    receipt = {"completion_probe_sent": False, "completion_probe_acknowledged": False,
+               "marker_before_completion_probe": None, "marker_host_seconds": None}
+    error = None
+
+    def observe(event):
+        if event.get("evt") == "reply" and event.get("text", "").startswith("pump_info="):
+            if receipt["completion_probe_sent"]:
+                receipt["completion_probe_acknowledged"] = True
+        if audit.feed(event):
+            receipt["marker_host_seconds"] = round(time.monotonic() - capture_start, 6)
+            receipt["marker_before_completion_probe"] = not receipt["completion_probe_sent"]
+            capture_closed.set()
+            return True
+        return False
+
+    def finish():
+        # Only this worker consumes daemon events until it has joined.
+        result = session.event("terminal_run_finished")
+        set_running(False)
+        matches = re.findall(rb"HIL_STRESS_DONE (\d+) (\d+)\r?\n", session.output)
+        require(result.get("success") and len(matches) == 1 and int(matches[0][0]) == count,
+                "Stress fixture did not complete with exact iteration count")
+        elapsed = int(matches[0][1])
+        if not capture_closed.is_set() and time.monotonic() < capture_deadline:
+            # Only this worker sends debugger commands during capture.
+            # Join before sending OFF or any other command.
+            receipt["completion_probe_sent"] = True
+            bridge.send("pump_info")
+        return elapsed
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(finish)
+        try:
+            bridge.wait(observe, timeout=max(0.001, capture_deadline - time.monotonic()))
+        except (RuntimeError, TimeoutError) as exc:
+            error = str(exc)
+        finally:
+            capture_closed.set()
+        elapsed_us = future.result()
+    return elapsed_us, error, receipt
+
+
 def run_case(bridge, session, module, ids, revision, case, set_running):
     _, outer, inner, count, pace_us = case
     audit = TraceAudit(ids, outer, inner, count)
@@ -240,6 +297,7 @@ def run_case(bridge, session, module, ids, revision, case, set_running):
             "assert " + module + ".stress_end() == 73419\n"
             "print('HIL_STRESS_DONE', " + str(count) + ", _hil_elapsed)")
     error = None
+    receipt = {}
     started = time.monotonic()
     bridge.reply("rta_on", "RTA trace enabled")
     try:
@@ -247,16 +305,8 @@ def run_case(bridge, session, module, ids, revision, case, set_running):
         set_running(True)
         session.send(action="run_in_terminal", code=code)
         session.event("terminal_run_started")
-        try:
-            bridge.wait(audit.feed, timeout=10)
-        except (RuntimeError, TimeoutError) as exc:
-            error = str(exc)
-        result = session.event("terminal_run_finished")
-        set_running(False)
-        matches = re.findall(rb"HIL_STRESS_DONE (\d+) (\d+)\r?\n", session.output)
-        require(result.get("success") and len(matches) == 1 and int(matches[0][0]) == count,
-                "Stress fixture did not complete with exact iteration count")
-        elapsed_us = int(matches[0][1])
+        elapsed_us, error, receipt = collect_completed_fixture(
+            bridge, session, audit, count, set_running)
     finally:
         # The marker exit proves that preceding fixture frames have crossed
         # the FIFO. Keep auditing through OFF and the subsequent reply.
@@ -268,15 +318,21 @@ def run_case(bridge, session, module, ids, revision, case, set_running):
                     audit.feed(event)
                 except RuntimeError as exc:
                     error = error or str(exc)
+                if (op == "rta_off" and receipt.get("completion_probe_sent")
+                        and event.get("evt") == "reply" and event.get("text", "").startswith("pump_info=")):
+                    receipt["completion_probe_acknowledged"] = True
                 return event.get("evt") == "reply" and event.get("text", "").startswith(prefix)
             return bridge.wait(predicate, timeout=5)
         reply_after("rta_off", "RTA trace disabled")
+        if receipt.get("completion_probe_sent") and not receipt.get("completion_probe_acknowledged"):
+            error = error or "Missing completion probe reply before RTA OFF"
         reply_after("pump_info", "pump_info=")
     lost_after = int(session.code("print(dbg.lost_count())").strip())
     require(0 <= lost_after <= 0xffffffff, "Invalid final loss counter")
     delta = (lost_after - lost_before) & 0xffffffff
     loss = {"ring_lost_before": lost_before, "ring_lost_after": lost_after,
-            "ring_lost_delta_bytes": delta, "ring": ring_snapshot(session)}
+            "ring_lost_delta_bytes": delta, "ring": ring_snapshot(session),
+            "capture": receipt}
     def observe(event):
         nonlocal error
         try:
