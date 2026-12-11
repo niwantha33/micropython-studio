@@ -128,9 +128,11 @@ async function writeExclusive(file, bytes) {
     finally { await handle.close(); }
 }
 function validateRecord(record) {
-    if (!record || record.schema!==1 || !validDigest(record.deviceId) ||
+    if (!record || record.schema!==1 || !validDigest(record.deviceId) || !validDigest(record.recordSha256) ||
         !validDigest(record.snapshotSha256) || typeof record.board!=='string' ||
         hash(JSON.stringify(record.entries))!==record.snapshotSha256) throw new Error('Backup manifest integrity mismatch');
+    const { recordSha256, ...payload } = record;
+    if (hash(JSON.stringify(payload))!==recordSha256) throw new Error('Backup metadata checksum mismatch');
     validateEntries(record.entries);
     return record;
 }
@@ -150,6 +152,7 @@ async function createBackup({root,port,usb,before,board,intent,guard}) {
     const file=path.join(folder,'backup.json');
     const record={schema:1,createdAt:new Date().toISOString(),deviceId:before.deviceId,
         board,previousRuntime:before,intent,entries:first,snapshotSha256:digest};
+    record.recordSha256=hash(JSON.stringify(record));
     await writeExclusive(file,JSON.stringify(record));
     const check=await readRecord(file);
     if (check.snapshotSha256!==digest || check.deviceId!==before.deviceId) throw new Error('Backup readback mismatch');
@@ -158,6 +161,26 @@ async function createBackup({root,port,usb,before,board,intent,guard}) {
 async function journal(backup,stage) {
     if (!backup || !['write-started','write-observed','write-unknown'].includes(stage)) throw new Error('Invalid recovery event');
     await writeExclusive(path.join(backup.folder,stage+'.json'),JSON.stringify({stage,at:new Date().toISOString(),snapshotSha256:backup.record.snapshotSha256}));
+}
+function diffEntries(previous,current) {
+    validateEntries(previous); validateEntries(current);
+    const before=new Map(previous.map(e=>[e.path,e]));
+    const after=new Map(current.map(e=>[e.path,e]));
+    const missing=[],changed=[],added=[];
+    for (const [name,e] of before) {
+        const next=after.get(name);
+        if (!next) missing.push(name);
+        else if (e.type!==next.type || (e.type==='file' && e.sha256!==next.sha256)) changed.push(name);
+    }
+    for (const name of after.keys()) if (!before.has(name)) added.push(name);
+    return {missing,changed,added,unchanged:missing.length===0 && changed.length===0 && added.length===0};
+}
+async function compareAfter(backup,port,usb,guard) {
+    const current=await snapshot(port,usb,backup.record.deviceId,guard);
+    const result=diffEntries(backup.record.entries,current);
+    await writeExclusive(path.join(backup.folder,'filesystem-after.json'),JSON.stringify({
+        at:new Date().toISOString(),snapshotSha256:backup.record.snapshotSha256,...result}));
+    return result;
 }
 async function exportBackup(record,destination) {
     validateRecord(record);
@@ -174,4 +197,4 @@ async function exportBackup(record,destination) {
     }
     return root;
 }
-module.exports={parseSnapshot,validateEntries,validateRecord,readRecord,createBackup,journal,exportBackup};
+module.exports={parseSnapshot,validateEntries,validateRecord,readRecord,createBackup,journal,exportBackup,diffEntries,compareAfter};
