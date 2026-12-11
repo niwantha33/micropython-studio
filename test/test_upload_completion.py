@@ -234,6 +234,32 @@ class WebReplDownloadTests(unittest.TestCase):
             self.assertIsNone(conn.ws)
             self.assertEqual(len(sock.sent), 1 if phase == 'PUT_HEADER_FAILED' else 2)
 
+    def test_explicit_raw_upload_verifies_staging_before_rename(self):
+        import io
+        from contextlib import redirect_stdout
+        source = self.root / "source.bin"
+        target = self.root / "target.bin"
+        source.write_bytes(bytes(range(256))*3)
+        for corrupt in (False, True):
+            target.write_bytes(b"old")
+            class Connection:
+                ws = object()
+                def exec_code(self, code, **kwargs):
+                    output = io.StringIO()
+                    try:
+                        with redirect_stdout(output):
+                            exec(compile(code, "<raw fallback>", "exec"), {})
+                    except Exception:
+                        return 1, b"", b"device error"
+                    if corrupt and "f.seek(" in code:
+                        return 0, b"bad", b""
+                    return 0, output.getvalue().encode(), b""
+            rc = self.backend._ws_upload_file(Connection(), source, str(target), raw=True)
+            self.assertEqual(rc, int(corrupt))
+            self.assertEqual(target.read_bytes(), b"old" if corrupt else source.read_bytes())
+            self.assertEqual(sorted(x.name for x in self.root.iterdir()),
+                             ["source.bin", "target.bin"])
+
     def test_binary_upload_rejects_truncated_filenames(self):
         source = self.root / 'upload.bin'
         source.write_bytes(b'abc')
