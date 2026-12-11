@@ -9,6 +9,17 @@ function runtime(changes = {}) {
     }));
 }
 suite('Firmware runtime verification', () => {
+    test('firmware operation lease rejects competing owners and stale release', () => {
+        const { acquireFirmwareOperation } = require('../src/firmwareOperation');
+        const release = acquireFirmwareOperation();
+        assert.ok(release);
+        try { assert.strictEqual(acquireFirmwareOperation(), null); }
+        finally { release(); }
+        const next = acquireFirmwareOperation();
+        assert.ok(next);
+        try { release(); assert.strictEqual(acquireFirmwareOperation(), null); }
+        finally { next(); }
+    });
     test('parse requires exactly one valid MicroPython identity and hashes MCU UID', () => {
         const result = runtime();
         assert.strictEqual(result.deviceId.length, 64);
