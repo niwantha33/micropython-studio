@@ -283,7 +283,8 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
                 failures.append("owned files")
         if started:
             try:
-                session.code("import webrepl; webrepl.stop()")
+                result = session.code(node_request("stop-script")["script"])
+                require("MPS_WEBREPL_STOP_OK" in result.splitlines(), "WebREPL stop not acknowledged")
             except Exception:
                 failures.append("temporary WebREPL")
         if original_active is not None:
