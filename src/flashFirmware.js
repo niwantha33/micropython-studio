@@ -9,6 +9,9 @@
 const vscode = require('vscode');
 const { execFile } = require('child_process');
 const { getVenvPythonPathFolder, getVenvToolPath } = require('./commonFxn');
+const { selectDetectedBoard, sameDetectedBoard, validVersion } = require('./firmwareSafety');
+const connectionManager = require('./connectionManager');
+let flashInProgress = false;
 
 const FIRMWARE_VERSIONS = [
     'stable',
@@ -54,18 +57,20 @@ async function listBoards(outputChannel) {
  * @param {string} boardName - Board name for the placeholder label
  * @returns {Promise<string|null>}
  */
-async function pickVersion(boardName) {
+async function pickVersion(boardName, stableOnly = false) {
     const pick = await vscode.window.showQuickPick(
-        FIRMWARE_VERSIONS.map(v => ({ label: v })),
+        FIRMWARE_VERSIONS.filter(v => !stableOnly || v !== 'preview').map(v => ({ label: v })),
         { placeHolder: `Select firmware version for ${boardName}` }
     );
     if (!pick) return null;
 
     if (pick.label === 'Enter custom version...') {
-        return vscode.window.showInputBox({
-            prompt: 'Enter firmware version',
-            placeHolder: 'e.g. 1.24.0'
+        const version = await vscode.window.showInputBox({
+            prompt: 'Enter an exact stable firmware version',
+            placeHolder: 'e.g. 1.24.0',
+            validateInput: value => /^\d+\.\d+\.\d+$/.test(value) ? undefined : 'Use a numeric x.y.z release version.'
         });
+        return validVersion(version, false) && version !== 'stable' ? version : null;
     }
 
     return pick.label;
@@ -77,88 +82,85 @@ async function pickVersion(boardName) {
  * @returns {Promise<{port: string, board: string}|null>}
  */
 async function pickBoard(boards, outputChannel) {
-    if (boards.length === 0) {
-        outputChannel.appendLine('No boards detected — requesting manual input.');
-
-        const port = await vscode.window.showInputBox({
-            prompt: 'Enter device port',
-            placeHolder: 'e.g. COM3 or /dev/ttyUSB0'
-        });
-        if (!port) return null;
-
-        const board = await vscode.window.showInputBox({
-            prompt: 'Enter board name (see mpflash docs)',
-            placeHolder: 'e.g. RPI_PICO, ESP32_GENERIC'
-        });
-        if (!board) return null;
-
-        return { port, board };
+    const detected = boards.map(b => selectDetectedBoard(b, boards)).filter(Boolean);
+    if (!detected.length) {
+        outputChannel.appendLine('No unambiguous supported board detected. Use the board-specific manual recovery instructions.');
+        vscode.window.showWarningMessage('No verified board selection is available. Automatic flashing is blocked; use the exact board recovery instructions.');
+        return null;
     }
-
-    const items = boards.map(b => ({
-        label: b.serialport || b.port || 'Unknown port',
-        description: b.board || b.board_id || 'Unknown board',
-        detail: b.description || '',
-        port: b.serialport || b.port,
-        board: b.board || b.board_id
-    }));
-
-    const pick = await vscode.window.showQuickPick(items, {
-        placeHolder: 'Select the board to flash'
-    });
-
-    return pick ? { port: pick.port, board: pick.board } : null;
+    const pick = await vscode.window.showQuickPick(detected.map(board => ({
+        label: board.port, description: board.board, detail: board.variant || '', target: board
+    })), { placeHolder: 'Select the detected board to flash' });
+    return pick ? pick.target : null;
 }
 
 /**
- * Full flash wizard: scan boards → pick version → confirm → flash via terminal.
+ * Standard flash wizard: detected board → confirmation → rescan → await tool result.
+ * A successful process is not proof of runtime identity.
  * @param {vscode.OutputChannel} outputChannel
- * @param {vscode.Terminal} terminal
- * @returns {Promise<{port: string, board: string, version: string}|null>}
+ * @returns {Promise<null>}
  */
-async function flashFirmware(outputChannel, terminal) {
-    const mpflashExe = getVenvToolPath(getVenvPythonPathFolder(), 'mpflash');
+async function flashFirmware(outputChannel) {
+    if (flashInProgress) {
+        vscode.window.showWarningMessage('A standard firmware operation is already in progress.');
+        return null;
+    }
+    flashInProgress = true;
+    try {
+        const mpflashExe = getVenvToolPath(getVenvPythonPathFolder(), 'mpflash');
+        outputChannel.show(true);
+        outputChannel.appendLine('── Standard MicroPython firmware (not debugger firmware) ──');
+        if (connectionManager.isConnected || vscode.debug.activeDebugSession) {
+            vscode.window.showWarningMessage('Stop debugging and disconnect the Studio REPL before flashing.');
+            return null;
+        }
+        const selected = await pickBoard(await listBoards(outputChannel), outputChannel);
+        if (!selected) return null;
+        const version = await pickVersion(selected.board, true);
+        if (!validVersion(version, false)) return null;
+        const confirm = await vscode.window.showWarningMessage(
+            `Install STANDARD MicroPython ${version} on ${selected.board} (${selected.port})${selected.variant ? ' variant ' + selected.variant : ''}? This can replace debugger firmware, remove debugging capability and affect device files. Back up files first. Studio delegates image selection to mpflash; image integrity and post-flash identity are not independently verified.`,
+            { modal: true }, 'Install Standard Firmware'
+        );
+        if (confirm !== 'Install Standard Firmware') return null;
+        const rescanned = await listBoards(outputChannel);
+        if (connectionManager.isConnected || vscode.debug.activeDebugSession ||
+            !rescanned.some(b => sameDetectedBoard(selected, selectDetectedBoard(b, rescanned)))) {
+            vscode.window.showErrorMessage('Target changed or became unavailable. Flash cancelled.');
+            return null;
+        }
+        const args = ['flash', '--serial', selected.port, '--board', selected.board, '--version', version];
+        if (selected.variant) args.push('--variant', selected.variant);
+        await runMpflash(mpflashExe, args, outputChannel);
+        outputChannel.appendLine('mpflash exited successfully; runtime identity is UNVERIFIED. Reconnect and check the board and firmware before use.');
+        vscode.window.showWarningMessage('Flash command completed. Runtime firmware identity is unverified; reconnect and check before use.');
+        return null; // Never return a verified flash receipt without runtime evidence.
+    } catch (error) {
+        outputChannel.appendLine('[ERROR] Flash failed or was interrupted: ' + error.message);
+        vscode.window.showErrorMessage('Firmware operation failed or was interrupted. Device state is unknown; use board-specific recovery instructions.');
+        return null;
+    } finally {
+        flashInProgress = false;
+    }
+}
 
-    outputChannel.show(true);
-    outputChannel.appendLine('── Flash Firmware ──────────────────────────────────');
-    outputChannel.appendLine('Scanning for connected boards via mpflash...');
-    outputChannel.appendLine('[TIP] If your ESP board is not supported or mpflash fails, you can download the firmware from micropython.org and flash it using esptool.');
-
-    const boards = await listBoards(outputChannel);
-    const selected = await pickBoard(boards, outputChannel);
-    if (!selected) return null;
-
-    const version = await pickVersion(selected.board);
-    if (!version) return null;
-
-    const confirm = await vscode.window.showWarningMessage(
-        `Flash ${selected.board} on ${selected.port} with MicroPython ${version}?\n\nThis will erase and reflash the device firmware.`,
-        { modal: true },
-        'Flash Now'
-    );
-    if (confirm !== 'Flash Now') return null;
-
-    outputChannel.appendLine(`Flashing: ${selected.board} @ ${selected.port}  version: ${version}`);
-
-    const cmd = [
-        `"${mpflashExe}"`, 'flash',
-        `--serial "${selected.port}"`,
-        `--board "${selected.board}"`,
-        `--version "${version}"`
-    ].join(' ');
-
-    terminal.show();
-    terminal.sendText(formatTerminalCommand(cmd));
-
-    return { port: selected.port, board: selected.board, version };
+function runMpflash(executable, args, outputChannel) {
+    return new Promise((resolve, reject) => {
+        execFile(executable, args, { timeout: 300000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+            (error, stdout, stderr) => {
+                if (stdout) outputChannel.appendLine(stdout);
+                if (stderr) outputChannel.appendLine(stderr);
+                if (error) reject(error);
+                else resolve();
+            });
+    });
 }
 
 /**
  * Download firmware only (no flashing).
  * @param {vscode.OutputChannel} outputChannel
- * @param {vscode.Terminal} terminal
  */
-async function downloadFirmware(outputChannel, terminal) {
+async function downloadFirmware(outputChannel) {
     const mpflashExe = getVenvToolPath(getVenvPythonPathFolder(), 'mpflash');
 
     outputChannel.show(true);
@@ -192,38 +194,30 @@ async function downloadFirmware(outputChannel, terminal) {
         if (!selectedBoard) return;
     }
 
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$/.test(selectedBoard)) {
+        vscode.window.showErrorMessage('Invalid board identifier.');
+        return;
+    }
     const version = await pickVersion(selectedBoard);
-    if (!version) return;
+    if (!validVersion(version, true)) return;
 
     const destUri = await vscode.window.showOpenDialog({
         canSelectFiles: false,
         canSelectFolders: true,
         openLabel: 'Select Download Folder'
     });
-    const destDir = destUri ? destUri[0].fsPath : null;
+    if (!destUri || !destUri.length) return;
+    const destDir = destUri[0].fsPath;
 
     outputChannel.appendLine(`Downloading: ${selectedBoard}  version: ${version}${destDir ? `  → ${destDir}` : ''}`);
 
-    const cmd = [
-        `"${mpflashExe}"`, 'download',
-        `--board "${selectedBoard}"`,
-        `--version "${version}"`,
-        destDir ? `--dir "${destDir}"` : ''
-    ].filter(Boolean).join(' ');
-
-    terminal.show();
-    terminal.sendText(formatTerminalCommand(cmd));
-}
-
-function formatTerminalCommand(command) {
-    if (process.platform === 'win32') {
-        const shellPath = (vscode.env.shell || '').toLowerCase();
-        const isCmd = shellPath.includes('cmd.exe');
-        if (!isCmd && command.trim().startsWith('"')) {
-            return `& ${command}`;
-        }
+    try {
+        await runMpflash(mpflashExe, ['download', '--board', selectedBoard, '--version', version, '--dir', destDir], outputChannel);
+        outputChannel.appendLine('Download completed; Studio has not verified image integrity or board compatibility. Do not flash an unverified file.');
+    } catch (error) {
+        outputChannel.appendLine('[ERROR] Download failed: ' + error.message);
+        vscode.window.showErrorMessage('Firmware download failed.');
     }
-    return command;
 }
 
 module.exports = { flashFirmware, downloadFirmware };
