@@ -258,7 +258,7 @@ def collect_completed_fixture(bridge, session, audit, count, set_running):
         # Only this worker consumes daemon events until it has joined.
         result = session.event("terminal_run_finished")
         set_running(False)
-        matches = re.findall(rb"HIL_STRESS_DONE (\\d+) (\\d+)\\r?\\n", session.output)
+        matches = re.findall(rb"HIL_STRESS_DONE (\d+) (\d+)\r?\n", session.output)
         require(result.get("success") and len(matches) == 1 and int(matches[0][0]) == count,
                 "Stress fixture did not complete with exact iteration count")
         elapsed = int(matches[0][1])
