@@ -161,7 +161,7 @@ def finish_fixture(bridge, session, slot, running):
     bridge.reply("pump_info", "pump_info=")
 
 
-def exercise(root, port, session, check):
+def exercise(root, port, session, check, rta_stress=False):
     module = "mpshil_" + uuid.uuid4().hex[:12]
     path = "/" + module + ".py"
     # Argument is initialized on frame entry, independently of line mapping.
@@ -170,6 +170,9 @@ def exercise(root, port, session, check):
               "    local += 1\n"
               "    local += 2\n"
               "    return local\n")
+    if rta_stress:
+        from hardware_rta_stress import STRESS_SOURCE
+        source += STRESS_SOURCE
     # Exclusive creation; no existing file can be overwritten.
     session.code("import os\nassert " + repr(module+".py") + " not in os.listdir('/')\n"
                  "f=open(" + repr(path) + ",'w')\nf.write(" + repr(source) + ")\nf.close()")
@@ -289,6 +292,40 @@ def exercise(root, port, session, check):
             require(lost_delta == 0, "RTA ring dropped bytes: " + repr(loss))
             return dict(evidence, **loss)
         check("HIL-015 physical RTA events", rta)
+
+        if rta_stress:
+            from hardware_rta_stress import CASES, fixture_identity, run_case
+
+            def set_running(value):
+                nonlocal running
+                running = value
+
+            def stress_identity():
+                ids, revision = fixture_identity(session, module, fun)
+                return {"function_ids": ids, "rta_transport_revision": revision}
+
+            # Record identity separately; check() returns no evidence, so retain
+            # the actual observed IDs in this closure for the subsequent cases.
+            identity = {}
+            def identify_stress():
+                identity.update(stress_identity())
+                return identity.copy()
+            check("HIL-028 RTA stress identity", identify_stress)
+            for index, case in enumerate(CASES):
+                if index:
+                    def reconnect():
+                        nonlocal bridge
+                        bridge.close()
+                        bridge = None
+                        bridge = Bridge(root, port)
+                        bridge.wait(lambda e: e["evt"] == "open")
+                        reply = bridge.reply("pump_info", "pump_info=")
+                        require(reply.endswith("|rta=1"), "RTA unavailable after reattach")
+                        return {"cycle": index, "pump_info": reply}
+                    check("HIL-029 RTA reattach %d" % index, reconnect)
+                check(case[0], lambda: run_case(
+                    bridge, session, module, identity["function_ids"],
+                    identity["rta_transport_revision"], case, set_running))
     finally:
         # Preserve primary failure and record cleanup failures separately.
         # Avoid deleting a module whose function could still be executing.
