@@ -128,14 +128,14 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
             usb_code(session, "WLAN activation", "_qa_sta.active(True)", 30)
             # Report only fixed device-side exception codes. No credential-bearing
             # traceback, source line or arbitrary firmware text enters the report.
-            source = ("try:\\n _qa_sta.connect(" + repr(ssid) + "," + repr(secret) +
-                      ")\\n print('JOIN_OK')\\nexcept OSError as _qa_err:\\n print('JOIN_OSERROR', _qa_err.args[0] if _qa_err.args and isinstance(_qa_err.args[0],int) else 0)"
-                      "\\nexcept ValueError:\\n print('JOIN_VALUEERROR')\\nexcept Exception:\\n print('JOIN_ERROR')")
+            source = ("try:\n _qa_sta.connect(" + repr(ssid) + "," + repr(secret) +
+                      ")\n print('JOIN_OK')\nexcept OSError as _qa_err:\n print('JOIN_OSERROR', _qa_err.args[0] if _qa_err.args and isinstance(_qa_err.args[0],int) else 0)"
+                      "\nexcept ValueError:\n print('JOIN_VALUEERROR')\nexcept Exception:\n print('JOIN_ERROR')")
             result = usb_code(session, "WLAN connect request", source, 45).strip()
             del source, secret
             if result != "JOIN_OK":
                 import re
-                match = re.fullmatch(r"JOIN_OSERROR (-?\\d{1,6})", result)
+                match = re.fullmatch(r"JOIN_OSERROR (-?\d{1,6})", result)
                 raise CheckFailure("WLAN connect request: OSError code " + match[1] if match else
                                    "WLAN connect request: " + ("invalid parameters" if result == "JOIN_VALUEERROR" else "device rejected request"))
         # A connected link is not sufficient: require a real assigned IPv4.
@@ -259,7 +259,7 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
         except Exception as exc:
             first = safe_usb_error(exc)
             try:
-                session.input(b"\\x03")
+                session.input(b"\x03")
                 time.sleep(.3)
                 current_id = device_identity(session)
             except Exception as retry:
