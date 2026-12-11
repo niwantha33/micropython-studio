@@ -12,6 +12,7 @@ const { getVenvPythonPathFolder, getVenvToolPath } = require('./commonFxn');
 const { selectDetectedBoard, sameDetectedBoard, validVersion } = require('./firmwareSafety');
 const connectionManager = require('./connectionManager');
 const { usbIdentity, sameUsbIdentity, picoProfile, scanUsb } = require('./firmwareIdentity');
+const { probeRuntime, verifyRuntime, runtimeMatchesBoard } = require('./firmwareRuntime');
 let flashInProgress = false;
 
 const FIRMWARE_VERSIONS = [
@@ -123,10 +124,14 @@ async function flashFirmware(outputChannel) {
             vscode.window.showErrorMessage('USB serial or exact Pico board identity is unavailable. Flash cancelled.');
             return null;
         }
+        if (!picoProfile(selected.board, initialUsb)) {
+            vscode.window.showErrorMessage('Standard runtime verification currently supports the four Pico profiles only. Use board-specific publisher instructions for other targets.');
+            return null;
+        }
         const version = await pickVersion(selected.board, true);
         if (!validVersion(version, false)) return null;
         const confirm = await vscode.window.showWarningMessage(
-            `Install STANDARD MicroPython ${version} on ${selected.board} (${selected.port})${selected.variant ? ' variant ' + selected.variant : ''}? This can replace debugger firmware, remove debugging capability and affect device files. Back up files first. Studio delegates image selection to mpflash; image integrity and post-flash identity are not independently verified.`,
+            `Install STANDARD MicroPython ${version} on ${selected.board} (${selected.port})${selected.variant ? ' variant ' + selected.variant : ''}? This can replace debugger firmware, remove debugging capability and affect device files. Back up files first. The idle-board REPL probe may interrupt running code. Studio delegates image selection to mpflash; exact image and readback are not independently verified.`,
             { modal: true }, 'Install Standard Firmware'
         );
         if (confirm !== 'Install Standard Firmware') return null;
@@ -137,11 +142,21 @@ async function flashFirmware(outputChannel) {
             vscode.window.showErrorMessage('Target changed or became unavailable. Flash cancelled.');
             return null;
         }
+        const guard = () => {
+            if (connectionManager.isConnected || vscode.debug.activeDebugSession) throw new Error('Studio REPL or debugger became active');
+        };
+        const before = await probeRuntime(selected.port, initialUsb, guard);
+        if (!runtimeMatchesBoard(before, selected.board)) throw new Error('Pre-flash runtime board mismatch');
+        guard();
         const args = ['flash', '--serial', selected.port, '--board', selected.board, '--version', version];
         if (selected.variant) args.push('--variant', selected.variant);
         await runMpflash(mpflashExe, args, outputChannel);
-        outputChannel.appendLine('mpflash exited successfully; runtime identity is UNVERIFIED. Reconnect and check the board and firmware before use.');
-        vscode.window.showWarningMessage('Flash command completed. Runtime firmware identity is unverified; reconnect and check before use.');
+        outputChannel.appendLine('mpflash exited successfully; runtime identity is UNVERIFIED until the follow-up probe completes.');
+        const after = await probeRuntime(selected.port, initialUsb, guard);
+        const receipt = verifyRuntime({ before, after, board: selected.board, channel: 'standard', version });
+        outputChannel.appendLine('Runtime observation: ' + JSON.stringify(receipt));
+        vscode.window.showWarningMessage('Same MCU and runtime board observed; version ' + receipt.version +
+            '. Exact image and flash readback are unverified. No verified installation recorded.');
         return null; // Never return a verified flash receipt without runtime evidence.
     } catch (error) {
         outputChannel.appendLine('[ERROR] Flash failed or was interrupted: ' + error.message);
@@ -228,4 +243,33 @@ async function downloadFirmware(outputChannel, stableOnly = false) {
     }
 }
 
-module.exports = { flashFirmware, downloadFirmware };
+async function inspectDebugFirmware(outputChannel) {
+    if (flashInProgress || connectionManager.isConnected || vscode.debug.activeDebugSession) {
+        vscode.window.showWarningMessage('Stop debugging and disconnect Studio REPL before inspecting firmware.');
+        return;
+    }
+    flashInProgress = true;
+    try {
+        const target = await pickBoard(await listBoards(outputChannel), outputChannel);
+        if (!target) return;
+        const usb = usbIdentity(target.port, await scanUsb());
+        if (!picoProfile(target.board, usb)) throw new Error('Exact Pico runtime and USB identity required');
+        const choice = await vscode.window.showWarningMessage(
+            'Inspect the idle board runtime on ' + target.port + '? Raw REPL can interrupt running code. No reset or flash is requested.',
+            { modal: true }, 'Inspect Runtime');
+        if (choice !== 'Inspect Runtime') return;
+        const guard = () => {
+            if (connectionManager.isConnected || vscode.debug.activeDebugSession) throw new Error('Studio REPL or debugger became active');
+        };
+        const after = await probeRuntime(target.port, usb, guard);
+        const receipt = verifyRuntime({ after, board: target.board,
+            channel: 'debug', protocol: 5, pumpBuild: '2026-10-07-rta-viewer-v5' });
+        outputChannel.show(true);
+        outputChannel.appendLine('Debugger runtime observation (not a flash receipt): ' + JSON.stringify(receipt));
+        vscode.window.showInformationMessage('Debugger protocol 5 and expected pump build observed. Exact image, debug CDC handshake and flash readback are unverified.');
+    } catch (error) {
+        outputChannel.appendLine('[ERROR] Debugger runtime inspection: ' + error.message);
+        vscode.window.showErrorMessage('Debugger runtime inspection failed: ' + error.message);
+    } finally { flashInProgress = false; }
+}
+module.exports = { flashFirmware, downloadFirmware, inspectDebugFirmware };
