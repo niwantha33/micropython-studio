@@ -37,6 +37,38 @@ def private_call(fn, message, quiet=True):
         raise RuntimeError(message) from None
 
 
+def safe_usb_error(exc):
+    """Classify only known error shapes; never reproduce device output or secrets."""
+    text = str(exc)
+    if isinstance(exc, TimeoutError) or "Timeout waiting for" in text or "Expected daemon event not received" in text:
+        return "REPL response timeout"
+    for name in ("OSError", "ValueError", "TypeError", "MemoryError", "NameError", "ImportError", "KeyboardInterrupt"):
+        # Expose a fixed exception name only, not arbitrary traceback text.
+        if name + ":" in text or type(exc).__name__ == name:
+            return name
+    return "REPL command/transport failure"
+
+
+def usb_code(session, phase, source, timeout=None):
+    try:
+        return session.code(source) if timeout is None else session.code(source, execution_timeout=timeout)
+    except Exception as exc:
+        raise CheckFailure(phase + ": " + safe_usb_error(exc)) from None
+
+
+def link_status(raw):
+    # RP2 CYW43 reports negative terminal link failures. Do not guess ESP
+    # driver meanings from RP2 numeric values.
+    try:
+        state, connected, address = raw.strip().split("|", 2)
+        status = int(state)
+        require(connected in ("0", "1"), "Invalid WLAN connected flag")
+        require(-32768 <= status <= 32767, "Invalid WLAN status code")
+        return status, connected == "1", valid_ip(address)
+    except ValueError:
+        raise CheckFailure("Malformed WLAN status response") from None
+
+
 def valid_ip(raw):
     try:
         addr = ipaddress.IPv4Address(raw.strip())
@@ -81,24 +113,48 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
             require(original_ip is not None, "Invalid existing WLAN address")
         # Scanning can activate the station. Restore the original state even on failure.
         scan = node_request("scan-script")
-        count = node_request("parse-scan", raw=session.code(scan["script"]))["count"]
+        count = node_request("parse-scan", raw=usb_code(session, "WLAN scan", scan["script"], 30))["count"]
         require(type(count) is int and count > 0, "No access points observed")
         if not original_connected:
             require(allow_join, "Wi-Fi disconnected; use --wifi-join to consent to temporary connection")
             require(sys.stdin.isatty(), "Interactive terminal required for Wi-Fi credentials")
-            ssid = input("Test Wi-Fi SSID: ").strip()
+            ssid = input("Test Wi-Fi SSID: ")
             secret = getpass.getpass("Test Wi-Fi password: ")
             require(bool(ssid) and len(ssid.encode()) <= 32, "Invalid SSID")
+            require(not secret or 8 <= len(secret.encode()) <= 63 or
+                    (len(secret) == 64 and all(c in "0123456789abcdefABCDEF" for c in secret)),
+                    "Wi-Fi key must be empty (open network), 8–63 bytes, or a 64-digit hex key")
             joined = True
-            session.code("_qa_sta.active(True); _qa_sta.connect(" + repr(ssid) + "," + repr(secret) + ")")
-        for _ in range(30):
-            ip = valid_ip(session.code("print(_qa_sta.ifconfig()[0] if _qa_sta.isconnected() else '')"))
-            if ip:
+            usb_code(session, "WLAN activation", "_qa_sta.active(True)", 30)
+            # Report only fixed device-side exception codes. No credential-bearing
+            # traceback, source line or arbitrary firmware text enters the report.
+            source = ("try:\\n _qa_sta.connect(" + repr(ssid) + "," + repr(secret) +
+                      ")\\n print('JOIN_OK')\\nexcept OSError as _qa_err:\\n print('JOIN_OSERROR', _qa_err.args[0] if _qa_err.args and isinstance(_qa_err.args[0],int) else 0)"
+                      "\\nexcept ValueError:\\n print('JOIN_VALUEERROR')\\nexcept Exception:\\n print('JOIN_ERROR')")
+            result = usb_code(session, "WLAN connect request", source, 45).strip()
+            del source, secret
+            if result != "JOIN_OK":
+                import re
+                match = re.fullmatch(r"JOIN_OSERROR (-?\\d{1,6})", result)
+                raise CheckFailure("WLAN connect request: OSError code " + match[1] if match else
+                                   "WLAN connect request: " + ("invalid parameters" if result == "JOIN_VALUEERROR" else "device rejected request"))
+        # A connected link is not sufficient: require a real assigned IPv4.
+        # Existing connections retain their address and are never rejoined.
+        last_status = None
+        for _ in range(60):
+            status, connected, address = link_status(usb_code(session, "WLAN link/DHCP poll",
+                "print(str(_qa_sta.status())+'|'+str(int(_qa_sta.isconnected()))+'|'+_qa_sta.ifconfig()[0])"))
+            last_status = status
+            if connected and address:
+                ip = address
+                break
+            if status < 0:
                 break
             time.sleep(.5)
         require(ip is not None and (not original_connected or ip == original_ip),
-                "No valid WLAN connection or original address changed")
-        return {"access_points": count, "connected": True, "joined_temporarily": joined}
+                "WLAN association/DHCP failed; last driver status=" + str(last_status))
+        return {"access_points": count, "connected": True, "joined_temporarily": joined,
+                "driver_status": last_status}
 
     def prepare():
         nonlocal original_service, started, owned, password, suspended
@@ -194,9 +250,22 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
             try:
                 session.send(action="resume")
                 session.event("resumed")
-            except Exception:
-                raise RuntimeError("USB resume failed; do not assume cleanup") from None
-        require(device_identity(session) == board_id, "USB board changed; refusing cleanup")
+            except Exception as exc:
+                raise CheckFailure("USB resume failed: " + safe_usb_error(exc)) from None
+        # A failed/timed-out raw operation may still be executing. Try one
+        # explicit interrupt (no reset) before retrying the identity query.
+        try:
+            current_id = device_identity(session)
+        except Exception as exc:
+            first = safe_usb_error(exc)
+            try:
+                session.input(b"\\x03")
+                time.sleep(.3)
+                current_id = device_identity(session)
+            except Exception as retry:
+                raise CheckFailure("USB identity recovery failed: " + first + "; retry: " +
+                                   safe_usb_error(retry)) from None
+        require(current_id == board_id, "USB board changed; refusing cleanup")
         if owned:
             try:
                 # Known files only. Never recurse or remove unrelated paths.
@@ -213,9 +282,9 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
             try:
                 session.code("import network; _qa_sta=network.WLAN(network.STA_IF)")
                 if joined or not original_connected:
-                    session.code("if _qa_sta.active(): _qa_sta.disconnect()")
+                    usb_code(session, "WLAN disconnect", "if _qa_sta.active(): _qa_sta.disconnect()", 30)
                 if original_active == 0:
-                    session.code("_qa_sta.active(False)")
+                    usb_code(session, "WLAN deactivate", "_qa_sta.active(False)", 30)
                 state = session.code("print(int(_qa_sta.active()),int(_qa_sta.isconnected()))").split()
                 require(state == [str(original_active), str(original_connected)], "WLAN state not restored")
                 if original_connected:
@@ -227,12 +296,14 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
                 elif started:
                     require(session.code("import webrepl; print(int(webrepl.listen_s is None))").strip() == "1",
                             "Temporary WebREPL still active")
-            except Exception:
-                failures.append("WLAN/listener restoration")
+            except CheckFailure as exc:
+                failures.append("WLAN/listener restoration: " + str(exc))
+            except Exception as exc:
+                failures.append("WLAN/listener restoration: " + safe_usb_error(exc))
         if failures:
             raise CheckFailure("Cleanup failed: " + ", ".join(failures) + "; owned path: " + remote)
         marker = secrets.token_hex(8)
-        require(session.code("print(" + repr(marker) + ")").strip() == marker, "USB REPL not reusable")
+        require(usb_code(session, "USB recovery nonce", "print(" + repr(marker) + ")").strip() == marker, "USB REPL not reusable")
         return {"usb_identity_verified": True, "usb_reusable": True, "owned_files_removed": owned,
                 "temporary_service_stopped": started, "wlan_state_restored": original_active is not None}
 
