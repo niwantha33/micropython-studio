@@ -10,6 +10,9 @@ const vscode = require('vscode');
 const { execFile, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const { verifyEspBin } = require('./firmwareBinary');
+const connectionManager = require('./connectionManager');
 const { getVenvPythonPathFolder, getVenvPythonPath } = require('./commonFxn');
 
 let activePanel = null;
@@ -22,6 +25,10 @@ let activeProcess = null;
  */
 function scanComPorts(context) {
     return new Promise((resolve) => {
+        if (connectionManager.isConnected || vscode.debug.activeDebugSession) {
+            vscode.window.showWarningMessage('Stop debugging and disconnect Studio REPL before changing firmware.');
+            return;
+        }
         const venvFolder = getVenvPythonPathFolder();
         const venvPython = getVenvPythonPath(venvFolder);
         const scanScript = path.join(context.extensionPath, 'src', 'fast_port_scan.py');
@@ -225,6 +232,14 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             return;
         }
 
+        let staged;
+        const cleanupStage = () => {
+            if (staged) {
+                try { fs.rmSync(staged, { recursive: true, force: true }); }
+                catch (error) { sendLog('[WARN] Temporary firmware cleanup failed: ' + error.message + '\n'); }
+                staged = null;
+            }
+        };
         const args = ['-m', 'esptool'];
 
         // Add serial port connection parameters
@@ -270,42 +285,50 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 args.push('--flash_size', 'detect');
             }
 
-            // Parse rows of binaries
-            let filesAdded = 0;
-            const logDetails = [];
-            
+            // Only a single ordinary MicroPython bootloader-starting BIN
+            // has a supported preflight profile. Arbitrary multi-file layouts
+            // cannot be safely inferred from filenames and offsets.
             if (settings.advanced) {
-                // Advanced mode: parse all enabled rows
-                for (const row of settings.rows) {
-                    if (row.enabled && row.path.trim()) {
-                        args.push(row.offset.trim(), row.path.trim());
-                        logDetails.push(`${row.offset} -> ${path.basename(row.path)}`);
-                        filesAdded++;
-                    }
-                }
-            } else {
-                // Simple mode: just write row 0 (MicroPython binary) at offset-0 (auto-determined address)
-                const mainRow = settings.rows[0];
-                if (mainRow && mainRow.path.trim()) {
-                    args.push(mainRow.offset.trim(), mainRow.path.trim());
-                    logDetails.push(`${mainRow.offset} -> ${path.basename(mainRow.path)}`);
-                    filesAdded++;
-                }
+                sendLog('[ERROR] Advanced multi-file layouts require board-specific verified manifests; use the publisher instructions. No flash performed.\n');
+                sendProgress(0, 'Blocked');
+                return;
             }
-
-            if (filesAdded === 0) {
-                sendLog('[ERROR] No binary files enabled or selected. Check at least one row and select a .bin file.\n');
-                sendProgress(0, 'Failed');
+            try {
+                const row = settings.rows && settings.rows[0];
+                if (!row || typeof row.path !== 'string' || path.extname(row.path).toLowerCase() !== '.bin') {
+                    throw new Error('Select a single MicroPython BIN');
+                }
+                const info = fs.statSync(row.path);
+                if (!info.isFile() || info.size > 16 * 1024 * 1024) throw new Error('Invalid binary file size');
+                const bytes = fs.readFileSync(row.path);
+                verifyEspBin(bytes, settings.chipType, row.offset);
+                // Write only the snapshot that passed the preflight, not a
+                // mutable source path chosen earlier in the GUI.
+                staged = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-esp-'));
+                const file = path.join(staged, 'firmware.bin');
+                fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
+                args.push(row.offset, file);
+                sendLog('ESP header and offset preflight passed; exact board, firmware channel and partition layout remain unverified.\n');
+            } catch (error) {
+                cleanupStage();
+                sendLog('[ERROR] Firmware preflight blocked flash: ' + error.message + '\n');
+                sendProgress(0, 'Blocked');
                 return;
             }
 
-            sendLog(`Executing: python -m esptool write_flash ${logDetails.join(', ')}\n`);
             sendProgress(0, 'Connecting...');
         }
 
         panel.webview.postMessage({ type: 'processState', running: true });
 
-        activeProcess = spawn(venvPython, args);
+        try { activeProcess = spawn(venvPython, args); }
+        catch (error) {
+            cleanupStage();
+            panel.webview.postMessage({ type: 'processState', running: false });
+            sendLog('[ERROR] Could not launch esptool: ' + error.message + '\n');
+            sendProgress(0, 'Failed');
+            return;
+        }
 
         activeProcess.stdout.on('data', (data) => {
             const output = data.toString();
@@ -324,6 +347,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         });
 
         activeProcess.on('close', (code) => {
+            cleanupStage();
             panel.webview.postMessage({ type: 'processState', running: false });
             activeProcess = null;
 
@@ -337,6 +361,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         });
 
         activeProcess.on('error', (err) => {
+            cleanupStage();
             panel.webview.postMessage({ type: 'processState', running: false });
             activeProcess = null;
             sendProgress(0, 'Error');
