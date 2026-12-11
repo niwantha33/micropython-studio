@@ -2592,15 +2592,7 @@ print('OK')
           const mgr = require("./connectionManager");
           const usbPort = resolveUsbReplPort(activePort, mgr);
           if (!usbPort) throw new Error("Connect the USB REPL to stop WebREPL safely.");
-          const stopScript = [
-            "try:",
-            "    import webrepl",
-            "    webrepl.stop()",
-            "    print('MPS_WEBREPL_STOP_OK')",
-            "except Exception as e:",
-            "    print('MPS_WEBREPL_STOP_ERROR|' + str(e))",
-          ].join("\n");
-          const raw = await runWebReplSessionCode(stopScript, usbPort);
+          const stopScript = require('./webreplSession').buildWebReplStopScript();          const raw = await runWebReplSessionCode(stopScript, usbPort);
           if (!raw.includes("MPS_WEBREPL_STOP_OK")) {
             const error = raw.match(/MPS_WEBREPL_STOP_ERROR\|([^\r\n]+)/);
             throw new Error(error ? error[1] : "Device did not confirm WebREPL stop.");
