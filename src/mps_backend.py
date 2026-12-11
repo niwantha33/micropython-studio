@@ -370,6 +370,7 @@ class WebReplConnection:
         self.password = password
         self.port = port
         self.ws: 'Any' = None  # assigned in connect() via websocket-client
+        self.last_error = None
 
     # ── WebSocket helpers ────────────────────────────────────────────────────
 
@@ -377,8 +378,8 @@ class WebReplConnection:
         # WebREPL REPL input must be a WebSocket TEXT frame.
         # Binary frames (send_binary) are reserved for the file-transfer protocol.
         if isinstance(data, bytes):
-            # latin-1 preserves raw byte values as-is
-            data = data.decode('latin-1')
+            # WebSocket text is UTF-8; latin-1 would corrupt non-ASCII source.
+            data = data.decode('utf-8')
         self.ws.send(data)  # TEXT frame
 
     def _ws_recv(self, timeout: float = 5) -> bytes:
@@ -449,76 +450,72 @@ class WebReplConnection:
                 self.ws.close()
         except Exception:
             pass
+        finally:
+            self.ws = None
 
     # ── Raw REPL helpers ─────────────────────────────────────────────────────
 
-    def _enter_raw_repl(self) -> None:
-        """Interrupt running code and enter raw REPL mode."""
-        self._ws_send('\r\x03\x03')  # Ctrl+C x2 — stop any running code
-        time.sleep(0.3)
-        self._drain()
-        self._ws_send('\x01')        # Ctrl+A — enter raw REPL
-        time.sleep(0.4)
-        self._drain()                # consume 'raw REPL; CTRL-B to exit\r\n>'
+    def _text_until(self, complete, timeout, phase, limit=16*1024*1024):
+        import websocket
+        data = bytearray()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.ws.settimeout(max(.01, min(1, deadline - time.monotonic())))
+            try:
+                frame = self.ws.recv()
+            except websocket.WebSocketTimeoutException:
+                continue
+            if not isinstance(frame, str) or not frame:
+                raise ConnectionError(phase + "_INVALID_TEXT")
+            data.extend(frame.encode("utf-8"))
+            if len(data) > limit:
+                raise ConnectionError(phase + "_OUTPUT_LIMIT")
+            if complete(data):
+                return bytes(data)
+        raise ConnectionError(phase + "_TIMEOUT")
 
-    def _exit_raw_repl(self) -> None:
-        self._ws_send('\x02')        # Ctrl+B — back to friendly REPL
-        time.sleep(0.2)
-        self._drain()
+    def _enter_raw_repl(self):
+        self._ws_send('\x03\x03\x01')
+        self._text_until(lambda data: data.endswith(b'raw REPL; CTRL-B to exit\r\n>'),
+                         8, "RAW_ENTRY")
 
-    def _drain(self) -> None:
-        """Consume all pending WebSocket frames (discard)."""
-        while self._ws_recv(0.3):
-            pass
+    def _exit_raw_repl(self):
+        self._ws_send('\x02')
+        self._text_until(lambda data: data.endswith(b'>>> '), 8, "RAW_EXIT")
 
     def exec_code(self, code: 'Union[str, bytes]', timeout: float = 30, stream_stdout: bool = True) -> tuple:
-        """
-        Execute code via raw REPL. Returns (rc, stdout_bytes, stderr_bytes).
-        Raw REPL response format after Ctrl+D:  OK<stdout>\x04<stderr>\x04>
-        Returns 0 on success, 1 if there was stderr output.
-        """
-        code_buf = code.encode() if isinstance(code, str) else code
-        self._enter_raw_repl()
-
-        # Send code in chunks
-        offset = 0
-        while offset < len(code_buf):
-            self._ws_send(code_buf[offset:offset + self.CHUNK])
-            offset += self.CHUNK
-            time.sleep(0.001)
-
-        self._ws_send('\x04')  # Ctrl+D to execute
-
-        # Accumulate response until we see the end marker \x04>
-        buf = bytearray()
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            chunk = self._ws_recv(1)
-            if chunk:
-                buf.extend(chunk)
-                if buf.endswith(b'\x04>'):
-                    break
-            else:
-                time.sleep(0.01)
-
-        self._exit_raw_repl()
-
-        # Parse:  OK<stdout>\x04<stderr>\x04>
-        raw = bytes(buf)
-        if raw.startswith(b'OK'):
-            raw = raw[2:]
-
-        parts = bytes(raw).split(b'\x04')
-        stdout_data = parts[0] if len(parts) > 0 else b''
-        stderr_data = parts[1].strip(b'>').strip() if len(parts) > 1 else b''
-
+        """Require the complete raw REPL response; never accept partial execution."""
+        self.last_error = None
+        try:
+            source = code if isinstance(code, str) else code.decode("utf-8")
+            if not source or any(c in source for c in ('\x01', '\x02', '\x03', '\x04')):
+                raise ConnectionError("RAW_INVALID_SOURCE")
+            self._enter_raw_repl()
+            # Slice Unicode characters rather than splitting UTF-8 sequences.
+            for offset in range(0, len(source), 64):
+                self._ws_send(source[offset:offset+64])
+                time.sleep(.001)
+            self._ws_send('\x04')
+            raw = self._text_until(lambda data: data.count(b'\x04') >= 2 and data.endswith(b'\x04>'),
+                                   timeout, "RAW_EXECUTION")
+            parts = raw.split(b'\x04')
+            if len(parts) != 3 or not parts[0].startswith(b'OK') or parts[2] != b'>':
+                raise ConnectionError("RAW_EXECUTION_PROTOCOL")
+            stdout_data, stderr_data = parts[0][2:], parts[1]
+            self._exit_raw_repl()
+        except Exception as exc:
+            self.last_error = str(exc) if isinstance(exc, ConnectionError) and re.fullmatch(
+                r"RAW_[A-Z_]+", str(exc)) else "RAW_TRANSPORT_ERROR"
+            self.close()
+            return 1, b'', self.last_error.encode("ascii")
         if stdout_data and stream_stdout:
             _write_bytes_stdout(stdout_data)
-
         if stderr_data:
-            sys.stderr.write(stderr_data.decode('utf-8', errors='replace'))
+            if stream_stdout:
+                sys.stderr.write(stderr_data.decode('utf-8', errors='replace'))
+            self.last_error = "RAW_DEVICE_ERROR"
             return 1, stdout_data, stderr_data
-        return 0, stdout_data, stderr_data
+        return 0, stdout_data, b''
 
     def run_file(self, file_path):
         """Read a local .py file and execute it on the device via raw REPL."""
@@ -535,8 +532,8 @@ class WebReplConnection:
         Keep the binary stream buffer local to this transaction. A failed
         transaction closes the connection rather than reusing a desynced stream.
         """
-        remote = remote_path.lstrip('/').encode('utf-8')
-        if not remote or len(remote) > 64 or b'\0' in remote:
+        remote = remote_path.encode('utf-8')
+        if not remote or remote == b'/' or len(remote) >= 64 or b'\0' in remote:
             return 1
         if self.ws is None:
             return 1
@@ -601,55 +598,63 @@ class WebReplConnection:
                     pass
 
     def _ws_put_file(self, source: Path, remote: str) -> int:
-        """Upload using the official MicroPython WebREPL binary protocol.
+        """PUT_FILE requires two binary WB acknowledgements, including for empty files."""
+        self.last_error = None
+        dest = remote.encode('utf-8')
+        # The device reads fname as a NUL-terminated string. Reserve one byte.
+        if not dest or dest == b'/' or len(dest) >= 64 or b'\0' in dest or self.ws is None:
+            self.last_error = "PUT_INVALID_PATH_OR_CONNECTION"
+            return 1
+        pending = bytearray()
+        phase = "PUT_HEADER"
+        try:
+            size = source.stat().st_size
+            if size > 0xffffffff:
+                raise ValueError("File too large")
+            deadline = time.monotonic() + 300
 
-        Header format (82 bytes total):  struct '<2sBBQLH64s'
-          2s  = b'WA'           (magic)
-          B   = 1 (PUT_FILE)    (command)
-          B   = 0               (reserved)
-          Q   = 0               (reserved / unused timestamp)
-          L   = file size       (4 bytes, little-endian)
-          H   = filename length (2 bytes)
-          64s = filename        (padded with NULs)
-        """
-        data = source.read_bytes()
-        dest = remote.lstrip('/')
-        dest_bytes = dest.encode('utf-8')[:64]  # clamp to 64 bytes max
+            def ack():
+                while len(pending) < 4:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError()
+                    self.ws.settimeout(min(10, remaining))
+                    frame = self.ws.recv()
+                    if not isinstance(frame, bytes) or not frame:
+                        raise OSError("Invalid binary response")
+                    pending.extend(frame)
+                response = bytes(pending[:4])
+                del pending[:4]
+                if response != b'WB\0\0':
+                    raise OSError("Invalid WB acknowledgement")
 
-        # Build the 82-byte header exactly as webrepl_cli.py does
-        header = struct.pack(
-            '<2sBBQLH64s',
-            b'WA',           # magic
-            1,               # PUT_FILE command
-            0,               # reserved
-            0,               # reserved (Q = 8 bytes)
-            len(data),       # file size
-            len(dest_bytes),  # filename length
-            dest_bytes,      # filename (zero-padded to 64 bytes)
-        )
-        self.ws.send_binary(header)
-
-        # Device responds with b'WB' + 2-byte status (0 = OK)
-        resp = self._ws_recv_exact(4, timeout=10)
-        if not resp.startswith(b'WB') or struct.unpack('<H', resp[2:4])[0] != 0:
-            # Fall back to raw-REPL hex method if binary protocol fails
-            return _ws_upload_file_legacy(self, source, remote)
-
-        # Send file data in small chunks with inter-chunk delay to avoid
-        # overwhelming the ESP's tiny receive buffer (ECONNRESET / WinError 10054).
-        offset = 0
-        while offset < len(data):
-            chunk = data[offset:offset + self.CHUNK]
-            self.ws.send_binary(chunk)
-            offset += len(chunk)
-            # 30 ms — gives the device time to drain its buffer
-            time.sleep(0.03)
-
-        # Final response
-        resp = self._ws_recv_exact(4, timeout=10)
-        if resp.startswith(b'WB') and struct.unpack('<H', resp[2:4])[0] == 0:
+            with source.open("rb") as stream:
+                self.ws.send_binary(struct.pack('<2sBBQLH64s', b'WA', 1, 0, 0, size, len(dest), dest))
+                ack()
+                phase = "PUT_DATA"
+                sent = 0
+                while sent < size:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError()
+                    chunk = stream.read(min(self.CHUNK, size-sent))
+                    if not chunk:
+                        raise OSError("Source truncated during transfer")
+                    self.ws.settimeout(min(10, remaining))
+                    self.ws.send_binary(chunk)
+                    sent += len(chunk)
+                    time.sleep(.03)
+                if stream.read(1):
+                    raise OSError("Source grew during transfer")
+                phase = "PUT_FINAL_ACK"
+                ack()
+                if pending:
+                    raise OSError("Unexpected trailing transfer data")
             return 0
-        return 1
+        except Exception:
+            self.last_error = phase + "_FAILED"
+            self.close()
+            return 1
 
 
 # ---------------------------------------------------------------------------
