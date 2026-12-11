@@ -40,18 +40,23 @@ def require(ok, reason):
 
 
 class TraceAudit:
-    """Match exact nested target order through a unique end-of-work marker."""
+    """Match exclusive VM execution segments (firmware patch 0018)."""
     def __init__(self, ids, outer, inner, count):
         require(set(ids) == set(NAMES) and len(set(ids.values())) == len(NAMES)
                 and all(type(v) is int and v > 0 for v in ids.values()),
                 "Invalid or ambiguous fixture function IDs")
         self.ids = ids
         self.names = {value: name for name, value in ids.items()}
-        self.expected = ([("rta_entry", outer), ("rta_entry", inner),
-                          ("rta_exit", inner), ("rta_exit", outer)] * count +
+        # The firmware closes the current segment before opening the next.
+        # A nested call suspends the caller; return/exception resumes it.
+        self.expected = ([("rta_entry", outer), ("rta_exit", outer),
+                          ("rta_entry", inner), ("rta_exit", inner),
+                          ("rta_entry", outer), ("rta_exit", outer)] * count +
                          [("rta_entry", "stress_end"), ("rta_exit", "stress_end")])
         self.index = 0
-        self.stack = []
+        self.active = None
+        self.observed_target_events = 0
+        self.first_mismatch = None
         self.durations = {name: [] for name in NAMES}
         self.other_events = 0
 
@@ -68,18 +73,24 @@ class TraceAudit:
             self.other_events += 1
             return False
         actual = (kind, name)
-        require(not self.done and self.expected[self.index] == actual,
-                "Unexpected target event at %d: %r (expected %r)" %
-                (self.index, actual, None if self.done else self.expected[self.index]))
+        self.observed_target_events += 1
+        expected = None if self.done else self.expected[self.index]
+        if actual != expected:
+            if self.first_mismatch is None:
+                self.first_mismatch = {"index": self.index, "expected": expected,
+                                       "actual": actual, "raw_event": event}
+            raise RuntimeError("Unexpected target segment: " + repr(self.first_mismatch))
         timestamp = event.get("ts")
         require(type(timestamp) is int and 0 <= timestamp <= 0xffffffff,
                 "Invalid RTA timestamp")
         if kind == "rta_entry":
-            self.stack.append((name, timestamp))
+            require(self.active is None, "Overlapping exclusive RTA segments")
+            self.active = (name, timestamp)
         else:
-            require(bool(self.stack) and self.stack[-1][0] == name,
-                    "Unbalanced nested RTA stack")
-            _, start = self.stack.pop()
+            require(self.active is not None and self.active[0] == name,
+                    "Unbalanced exclusive RTA segment")
+            _, start = self.active
+            self.active = None
             duration = (timestamp - start) & 0xffffffff
             require(duration < 1000000, "Invalid fixture duration")
             self.durations[name].append(duration)
@@ -87,17 +98,20 @@ class TraceAudit:
         return self.done
 
     def evidence(self):
-        require(self.done and not self.stack, "Incomplete RTA target sequence")
+        require(self.done and self.active is None and self.first_mismatch is None
+                and self.observed_target_events == len(self.expected),
+                "Incomplete or invalid RTA target sequence")
         stats = {}
         for name, values in self.durations.items():
             if values:
                 ordered = sorted(values)
-                stats[name] = {"calls": len(values), "min_us": ordered[0],
+                stats[name] = {"segments": len(values), "min_us": ordered[0],
                                "max_observed_us": ordered[-1],
                                "mean_us": sum(values) / len(values),
                                "p95_us": ordered[(95 * len(values) + 99) // 100 - 1]}
-        return {"target_events": self.index, "other_events": self.other_events,
-                "function_ids": self.ids, "functions": stats}
+        return {"trace_semantics": "exclusive_vm_segments",
+                "target_events": self.index, "observed_target_events": self.observed_target_events,
+                "other_events": self.other_events, "function_ids": self.ids, "functions": stats}
 
 
 def fixture_identity(session, module, worker_id):
@@ -166,6 +180,8 @@ def run_case(bridge, session, module, ids, revision, case, set_running):
             "ring_lost_delta_bytes": delta}
     require(not error and delta == 0 and not bridge.overflow.is_set(),
             "RTA stress failure: " + repr({"error": error, "target_events": audit.index,
+                                           "observed_target_events": audit.observed_target_events,
+                                           "first_mismatch": audit.first_mismatch,
                                            "expected_events": len(audit.expected), **loss}))
     require(elapsed_us > 0, "Invalid fixture elapsed time")
     return dict(audit.evidence(), **loss, iterations=count, pace_us=pace_us,
