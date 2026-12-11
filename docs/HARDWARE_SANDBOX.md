@@ -82,6 +82,45 @@ fail the report and may require manual recovery of the named owned directory.
 
 Host regression: `python -m unittest discover -s test -p test_hardware_wifi.py -v`.
 
+## QA-06 — Desktop GUI qualification
+
+Run `npm run qualify` from the repository root (full mode, not quick).
+The real VS Code extension-host run uses a disposable workspace, user
+profile, Studio home and offline Python venv created without pip. The Python
+used by the qualification launcher provisions the venv; direct `npm test`
+can select an absolute executable via `MPS_QUALIFY_PYTHON`. No real device
+port is selected, and no firmware, external packages or user project files
+are changed.
+
+The HTML/JSON report now contains `desktop_host_workflows` and
+`desktop_host_status`. All eight QA-06 rows must have exact passing
+extension-host test evidence. Tests open configuration, file explorer,
+settings and help, exercise live syntax diagnostics and actual editor save,
+toggle/manual syntax checking, and create/preserve the native debug launch.
+The file explorer check exercises its command and verifies configuration
+preservation; it does not inspect rendered pixels or read a board.
+
+**Visual/physical acceptance still requires an operator.** Use a dedicated
+backed-up board and the sandbox's generated project. Record board, firmware
+hash, Studio commit, VS Code version and observations separately:
+
+| Manual workflow | Required observation |
+|---|---|
+| Project wizard | Create a new offline project; select board; cancel a second creation without overwriting |
+| Feature menu and toolbar | Expand all groups, search and navigate, verify layout and accessibility |
+| File explorer | Refresh, upload/download a fixture, edit/save, rename and delete only test files |
+| USB shell | Run a finite script, interrupt a loop, verify subsequent REPL operation |
+| Native debugger | Attach, breakpoint, inspect scopes, step/continue and disconnect |
+| RTA and memory | Start/stop trace, inspect observed VM time and heap/GC |
+| Wireless GUI | Connect WebREPL, execute and transfer on trusted LAN |
+| Settings and recovery | Reopen project, check settings retained, recover after reconnect |
+
+The backend HIL and host-only results cannot be substituted for these
+visual/physical checks. Do not mark them passed based on screenshots of
+command registration or a successful build. The report's existing
+`desktop_qualification` and `physical_hardware_qualification` remain
+NOT RUN by the host runner.
+
 ## Firmware
 ESP32-S3: explicit local .bin, independently obtained SHA-256 and documented sector-aligned offset, typed FLASH <COM> confirmation. Qualification requires an existing readable MicroPython REPL and unambiguous USB identity. The sandbox snapshots and hashes the image, captures a digest of the MCU unique ID, probes the chip, writes and separately verifies the flash. No automatic erase, force, or image selection; flashing can still overwrite firmware/device data. Verification failure or interface change prevents a receipt. A successful receipt is retained in memory for the next manual run only. Refresh COM ports, select the same MCU and run the core group without intervening reflashes. Only matching MCU identity, source commit, clean working tree, successful core evidence and final runtime identity promote flash to PASS. The receipt is not cryptographic attestation of running firmware and cannot prove that no external reflash occurred. Recovery of blank or non-MicroPython targets is outside this qualification workflow.
 
