@@ -85,7 +85,7 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
             assert.strictEqual(client.state,'connected');
             assert.strictEqual(received.length,1);
             assert.strictEqual(received[0].opcode,1);
-            assert.strictEqual(received[0].payload,secret + '\r\n');
+            assert.strictEqual(received[0].payload,secret + '\r');
             client.sendText('help()\r\n');
             await new Promise(resolve=>setTimeout(resolve,30));
             assert.strictEqual(received[1].opcode,1);
