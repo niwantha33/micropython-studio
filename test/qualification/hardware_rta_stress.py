@@ -1,4 +1,5 @@
 """Opt-in RTA stress qualification; no hardware access on import."""
+import ast
 import re
 import time
 
@@ -138,9 +139,95 @@ def ring_snapshot(session):
             "capacity_bytes": capacity, "reservation_peak_bytes": peak}
 
 
+def read_transport(session):
+    # Use loaded aliases only; never restart or import a new debugger pump.
+    raw = session.code(
+        "import sys\n"
+        "p=sys.modules.get('trace_pump'); r=sys.modules.get('dbgref')\n"
+        "c=getattr(r,'cdc',None)\n"
+        "print({'pump':p.transport_snapshot() if hasattr(p,'transport_snapshot') else None,"
+        "'cdc':c.tx_snapshot() if hasattr(c,'tx_snapshot') else None})").strip()
+    value = ast.literal_eval(raw)
+    if value == {"pump": None, "cdc": None}:
+        return None
+    require(isinstance(value, dict) and set(value) == {"pump", "cdc"},
+            "Malformed transport evidence")
+    keys = {"pump": ("revision", "trace_drained", "trace_written", "trace_dropped", "reply_dropped"),
+            "cdc": ("revision", "accepted", "completed", "pending", "submit_errors",
+                    "callback_errors", "xfer_errors")}
+    for part, fields in keys.items():
+        row = value[part]
+        require(isinstance(row, dict) and all(type(row.get(k)) is int and row[k] >= 0
+                                              for k in fields) and row["revision"] == 2,
+                "Incomplete or unsupported transport telemetry: " + repr(value))
+    return value
+
+
+def stable_transport(session):
+    deadline = time.monotonic() + 4
+    previous = None
+    while time.monotonic() < deadline:
+        value = read_transport(session)
+        if value is None:
+            return None
+        pump, cdc = value["pump"], value["cdc"]
+        if (value == previous and cdc["pending"] == 0
+                and cdc["accepted"] == cdc["completed"]
+                and pump["trace_drained"] == pump["trace_written"] + pump["trace_dropped"]):
+            return value
+        previous = value
+        time.sleep(.05)
+    raise RuntimeError("Transport did not reach a consistent idle boundary: " + repr(previous))
+
+
+def transport_boundary(bridge, session, observe=None):
+    value = stable_transport(session)
+    if value is None:
+        return None
+    def wait_for(event_type, prefix=None):
+        def predicate(event):
+            if observe is not None:
+                observe(event)
+            return event["evt"] == event_type and (prefix is None or
+                   event.get("text", "").startswith(prefix))
+        return bridge.wait(predicate, timeout=5)
+    # The reply is a FIFO fence AFTER the pump and USB queue have gone idle.
+    # It forces the host decoder to consume all preceding CDC bytes.
+    bridge.send("pump_info")
+    wait_for("reply", "pump_info=")
+    value = stable_transport(session)
+    require(value is not None, "Transport identity disappeared")
+    bridge.send("stream_stats")
+    host = wait_for("stream_stats")
+    value["host"] = {k: host[k] for k in ("received_bytes", "discarded_bytes", "frame_bytes")}
+    require(value["host"]["received_bytes"] == value["host"]["frame_bytes"] +
+            value["host"]["discarded_bytes"], "Host decoder has incomplete buffered data")
+    return value
+
+
+def verify_transport(before, after):
+    if before is None and after is None:
+        return {"status": "UNAVAILABLE"}
+    require(before is not None and after is not None, "Transport identity changed")
+    delta = {}
+    for part in ("pump", "cdc", "host"):
+        delta[part] = {k: v - before[part][k] for k, v in after[part].items()
+                       if k not in ("revision", "pending")}
+    require(all(v >= 0 for row in delta.values() for v in row.values()),
+            "Transport counter reset: " + repr(delta))
+    pump, cdc, host = delta["pump"], delta["cdc"], delta["host"]
+    require(pump["trace_drained"] == pump["trace_written"]
+            and pump["trace_dropped"] == pump["reply_dropped"] == 0
+            and cdc["submit_errors"] == cdc["callback_errors"] == cdc["xfer_errors"] == 0
+            and cdc["accepted"] == cdc["completed"] == host["received_bytes"] == host["frame_bytes"]
+            and host["discarded_bytes"] == 0, "End-to-end transport integrity failure: " + repr(delta))
+    return {"status": "PASS", "revision": 2, "delta": delta}
+
+
 def run_case(bridge, session, module, ids, revision, case, set_running):
     _, outer, inner, count, pace_us = case
     audit = TraceAudit(ids, outer, inner, count)
+    transport_before = transport_boundary(bridge, session)
     lost_before = int(session.code("import dbg; print(dbg.lost_count())").strip())
     require(0 <= lost_before <= 0xffffffff, "Invalid initial loss counter")
     code = ("import time as _hil_time\n"
@@ -190,6 +277,18 @@ def run_case(bridge, session, module, ids, revision, case, set_running):
     delta = (lost_after - lost_before) & 0xffffffff
     loss = {"ring_lost_before": lost_before, "ring_lost_after": lost_after,
             "ring_lost_delta_bytes": delta, "ring": ring_snapshot(session)}
+    def observe(event):
+        nonlocal error
+        try:
+            audit.feed(event)
+        except RuntimeError as exc:
+            error = error or str(exc)
+    try:
+        transport_after = transport_boundary(bridge, session, observe=observe)
+        loss["transport"] = verify_transport(transport_before, transport_after)
+    except (RuntimeError, TimeoutError, ValueError, SyntaxError, KeyError) as exc:
+        loss["transport"] = {"status": "FAIL", "error": str(exc)}
+        error = error or str(exc)
     require(not error and delta == 0 and not bridge.overflow.is_set(),
             "RTA stress failure: " + repr({"error": error, "target_events": audit.index,
                                            "observed_target_events": audit.observed_target_events,
