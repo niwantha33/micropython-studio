@@ -167,6 +167,13 @@ def main():
         parser.error("--debug-execution requires --debug-port")
     if not args.confirm_dedicated_board:
         parser.error("Use a dedicated idle test board. Tests interrupt execution and change REPL state.")
+    if args.wifi_webrepl:
+        from hardware_wifi import CheckFailure, require_host_websocket
+        try:
+            websocket_version = require_host_websocket()
+        except CheckFailure as exc:
+            parser.error(str(exc))
+        print("Host WebREPL dependency: websocket-client " + websocket_version, flush=True)
     from serial.tools.list_ports import comports
     port = args.port.upper() if os.name == "nt" else args.port
     ports = list(comports())
@@ -202,6 +209,7 @@ def main():
         report["rta_stress"] = True
     if args.wifi_webrepl:
         report["wifi_webrepl"] = True
+        report["host_websocket_client_version"] = websocket_version
         report["wifi_reconnects"] = args.wifi_reconnects
     if args.pico_profile:
         from pico_matrix import REPORTS, target, snapshot, validate
