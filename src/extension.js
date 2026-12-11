@@ -1470,7 +1470,7 @@ function activate(context) {
             );
             const pick = await vscode.window.showQuickPick(
                 available.map(board => ({ label: board.label, description: board.status, board })),
-                { placeHolder: 'Select board — approved release or Monday test-build folder' }
+                { placeHolder: 'Select exact debugger board — approved release or experimental documentation' }
             );
             if (!pick) return;
             const board = pick.board;
@@ -1478,7 +1478,7 @@ function activate(context) {
                 typeof board.download_url === 'string' &&
                 /\/releases\/download\/[^/]+\//.test(board.download_url);
             const message = approved
-                ? `${board.label}: Hardware-tested, version-pinned firmware release. Back up device files; Studio only opens the download and never flashes automatically.`
+                ? `${board.label}: Hardware-tested, version-pinned firmware release. Verify the exact board and published checksum independently. Back up device files; Studio only opens the download and never flashes automatically.`
                 : `${board.label}: Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE. Hardware validation is incomplete. Studio opens the firmware repository page, not a mutable test binary. Back up device files before any manual flashing.`;
             const answer = approved
                 ? await vscode.window.showWarningMessage(message, { modal: true }, 'Download pinned release', 'View release')
@@ -1876,12 +1876,12 @@ function activate(context) {
             const pick = await vscode.window.showQuickPick([
                 {
                     label: '$(circuit-board) Raspberry Pi Pico / STM32 / Standard Board',
-                    description: 'Flash firmware via standard mpflash wizard',
+                    description: 'Install standard MicroPython (not debugger firmware) via mpflash',
                     type: 'standard'
                 },
                 {
                     label: '$(chip) ESP32 / ESP8266 (Espressif Board)',
-                    description: 'Flash firmware using the ESP Flash Download Tool (esptool)',
+                    description: 'Manual ESP binary flashing (expert mode; not verified firmware)',
                     type: 'esp'
                 }
             ], {
@@ -1891,18 +1891,8 @@ function activate(context) {
             if (!pick) return;
 
             if (pick.type === 'standard') {
-                const terminal = getMpremoteTerminal();
-                const result = await flashFirmware(outputChannel, terminal);
-                if (result && gDeviceCodeDir) {
-                    // Record the flashed version in device.cfg
-                    const cfgPath = path.join(path.dirname(gDeviceCodeDir), 'device.cfg');
-                    await updateCfgComponent(cfgPath, 'device', 'last_flashed_version', result.version);
-                    await updateCfgComponent(cfgPath, 'device', 'last_flashed_board', result.board);
-                    // Update status bar tooltip to show firmware version
-                    if (deviceStatusBarItem) {
-                        deviceStatusBarItem.tooltip = `Connected to ${redactDevicePort(result.port)} — firmware ${result.version}`;
-                    }
-                }
+                await flashFirmware(outputChannel);
+                // No device.cfg or status-bar update without post-flash runtime identity.
             } else {
                 const { openEspFlashTool } = require('./espFlashTool');
                 openEspFlashTool(context, outputChannel, gRemoteDevicePort);
@@ -1913,8 +1903,7 @@ function activate(context) {
     // Download firmware only (no flash)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.downloadFirmware', async () => {
-            const terminal = getMpremoteTerminal();
-            await downloadFirmware(outputChannel, terminal);
+            await downloadFirmware(outputChannel);
         })
     );
 

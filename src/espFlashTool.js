@@ -159,9 +159,20 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 context.globalState.update('espFlash.advanced', message.settings.advanced);
                 break;
 
-            case 'startFlash':
-                runEsptool(message.settings, 'flash');
+            case 'startFlash': {
+                // This is an explicitly unmanaged expert path, not a verified release installer.
+                const settings = message.settings;
+                if (activeProcess || !settings || !Array.isArray(settings.rows)) break;
+                const rows = settings.advanced ? settings.rows.filter(row => row.enabled && row.path.trim()) : settings.rows.slice(0, 1);
+                const layout = rows.map(row => row.offset + ' : ' + path.basename(row.path)).join('\n');
+                const confirm = await vscode.window.showWarningMessage(
+                    'Manual UNVERIFIED firmware flash on ' + settings.port + ' (' + settings.chipType + ')\n' +
+                    layout + '\nVerify exact board, firmware type, image checksum and offsets against the publisher instructions. ' +
+                    'This can replace debugger firmware and affect device files. Back up files first.',
+                    { modal: true }, 'Flash Unverified Binary');
+                if (confirm === 'Flash Unverified Binary') runEsptool(settings, 'flash');
                 break;
+            }
 
             case 'eraseFlash':
                 const confirm = await vscode.window.showWarningMessage(
@@ -230,6 +241,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         }
 
         if (action === 'erase') {
+            if (settings.chipType) args.push('--chip', settings.chipType);
             args.push('erase_flash');
             sendLog(`Executing: python -m esptool --port ${settings.port} erase_flash\n`);
             sendProgress(0, 'Erasing flash...');
@@ -316,8 +328,8 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             activeProcess = null;
 
             if (code === 0) {
-                sendProgress(100, action === 'erase' ? 'Erase Complete' : 'Flash Complete');
-                sendLog(action === 'erase' ? '\n[SUCCESS] Flash erased successfully!\n' : '\n[SUCCESS] MicroPython firmware flashed successfully!\n');
+                sendProgress(100, action === 'erase' ? 'Erase Complete' : 'Write Complete — Runtime Unverified');
+                sendLog(action === 'erase' ? '\n[SUCCESS] Flash erased successfully!\n' : '\n[NOTICE] esptool write completed; firmware type and runtime identity are UNVERIFIED.\n');
             } else {
                 sendProgress(0, 'Failed');
                 sendLog(`\n[ERROR] esptool exited with code ${code}\n`);
