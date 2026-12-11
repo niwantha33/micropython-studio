@@ -121,6 +121,60 @@ command registration or a successful build. The report's existing
 `desktop_qualification` and `physical_hardware_qualification` remain
 NOT RUN by the host runner.
 
+## QA-07 — Full Pico firmware-target regression
+
+Use the matching frozen debugger firmware on each dedicated board. The four
+firmware targets are Pico, Pico W, Pico 2 and Pico 2 W; H/WH header variants
+share those images but must be selected explicitly and tested separately to
+claim physical-profile coverage. Firmware cannot distinguish the header
+variant. No automatic flash or firmware changes are made by this runner.
+
+After plugging in the board, close other serial clients and enumerate ports:
+
+```powershell
+python -m serial.tools.list_ports -v
+npm run qualify:hardware -- --pico-profile "Pico" --port COM7 --debug-port COM5 --confirm-dedicated-board
+```
+
+Replace the example COM ports with the actual REPL/debug pair. Use the
+same command for "Pico 2". For "Pico W" and "Pico 2 W", add
+`--confirm-trusted-network --wifi-join` (the join is optional if connected).
+For example:
+
+```powershell
+npm run qualify:hardware -- --pico-profile "Pico W" --port COM7 --debug-port COM5 --confirm-dedicated-board --confirm-trusted-network --wifi-join
+```
+
+Profile mode selects 100 COM handoffs, USB files, native debugger,
+all seven RTA stress windows (25,598 target events), and QA-05 on wireless
+boards. It requires the scope/step API, native RTA revision 1, pump/CDC
+transport revision 2, zero native loss, exact transport byte conservation,
+and matching USB and runtime identity before and after. The RP2350 ring
+must report revision 1 and usable capacity 32767. The existing RP2040 4 KiB
+candidate may lack ring capacity telemetry; that is explicitly unavailable,
+not an invented measurement. If it fails the unchanged burst workload,
+retain the failure and diagnose before changing firmware.
+
+Each report is stored in
+`reports/qualification/pico-matrix/<run-id>/report.json`; prior QA-04 and
+QA-05 files are not overwritten. To collect the latest evidence:
+
+```powershell
+python test/qualification/pico_matrix.py --require-pass
+```
+
+This read-only hardware collector writes matrix.json and exits nonzero
+until all four firmware targets have passing complete runs from the
+current source commit, clean working trees and distinct MCU identities.
+A later failing run blocks that target. Dirty runs retain functional
+evidence but cannot pass the matrix. The eight physical profiles are
+reported individually; a passing target does not certify its header
+variant. Use a clean checkout/worktree for the final matrix; do not
+delete untracked developer files. Earlier archived Pico 2 W evidence
+remains valid for its original scope, but cannot be combined as a
+current-commit run. This does not establish actual flashed binary hash,
+visual GUI acceptance, indefinite endurance or release qualification.
+
 ## Firmware
 ESP32-S3: explicit local .bin, independently obtained SHA-256 and documented sector-aligned offset, typed FLASH <COM> confirmation. Qualification requires an existing readable MicroPython REPL and unambiguous USB identity. The sandbox snapshots and hashes the image, captures a digest of the MCU unique ID, probes the chip, writes and separately verifies the flash. No automatic erase, force, or image selection; flashing can still overwrite firmware/device data. Verification failure or interface change prevents a receipt. A successful receipt is retained in memory for the next manual run only. Refresh COM ports, select the same MCU and run the core group without intervening reflashes. Only matching MCU identity, source commit, clean working tree, successful core evidence and final runtime identity promote flash to PASS. The receipt is not cryptographic attestation of running firmware and cannot prove that no external reflash occurred. Recovery of blank or non-MicroPython targets is outside this qualification workflow.
 
