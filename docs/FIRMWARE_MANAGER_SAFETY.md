@@ -2,7 +2,7 @@
 
 **Not release qualified.** Managed installation remains unavailable until the exact
 artifact can be bound to physical bootloader identity, verified writes and runtime
-receipt. This document describes the draft FW-01 through FW-06 increments.
+receipt. This document describes the draft FW-01 through FW-07 increments.
 
 | Channel | Operation | Evidence |
 | --- | --- | --- |
@@ -55,3 +55,47 @@ References: [UF2 format](https://github.com/microsoft/uf2),
 - Inspect installed Pico debugger firmware: read loaded pump metadata, compare protocol 5 and build `2026-10-07-rta-viewer-v5`. This is not a debugger CDC handshake, scope/step qualification, frozen-module attestation, or exact image identification. No firmware installed. Raw REPL may interrupt execution, even with mpremote `resume`.
 - A local extension-host lease serializes these firmware operations; it is not an operating-system port lock or protection against concurrent external programs or all Studio connection paths.
 - Logs are observations only. No verified installed-version metadata is persisted. Pico readback, managed signed/pinned standard artifacts, bootloader correlation, retries across USB re-enumeration, recovery and physical qualification remain release gates.
+
+
+## FW-07 backup, preservation and recovery
+
+- Before any Pico expert standard write, ESP expert write or ESP erase, Studio
+  requires an idle readable MicroPython runtime, same MCU/USB identity, and two
+  matching recursive snapshots of the mounted root filesystem. The raw REPL
+  may interrupt code; concurrent device activity is unsupported. The snapshot
+  includes regular binary/text files and directories, including empty files.
+- Limits: 4 MiB total file data, 512 entries, directory depth 12, conservative
+  portable ASCII paths; unknown file types, unsafe paths and case collisions
+  block the operation rather than skip entries. Non-filesystem flash data,
+  ESP NVS, unmounted volumes, timestamps and permissions are not included.
+  Two matching reads detect ordinary concurrent changes, not atomicity or
+  malicious firmware. External writes remain possible.
+- Backups are local, unencrypted JSON under extension global storage
+  `firmware-backups/fw-*/backup.json`. They can include passwords, tokens
+  and other device secrets. Do not share or commit them. File permissions are
+  best effort, OS-dependent. No automatic pruning; manually export or remove
+  records when no longer needed. A failed backup or journal write prevents
+  destructive operations. Per-file SHA-256, snapshot and metadata digests,
+  and host readback detect accidental corruption, not malicious replacement.
+- Recovery journal files: `write-started.json` (intent before invoking writer),
+  `write-observed.json` (command/runtime observations), and when possible
+  `write-unknown.json` (failure after invoking writer). A started record without
+  a final observation must be treated as unknown; unknown takes precedence.
+  No guarantee of durability after host or device power loss.
+- After successful Pico/ESP write and runtime check, Studio compares the
+  readable filesystem against the original snapshot, writes
+  `filesystem-after.json`, and warns about missing/changed/added paths.
+  Erase intentionally destroys the filesystem and does not attempt a
+  post-erase runtime probe.
+- **Firmware Manager → Recover files from firmware backup**: select backup.json,
+  validate all digests and export into a newly created local folder, with
+  verified file readback. No existing host files are overwritten. An export
+  failure may leave a partial recovery folder. Inspect the recorded original
+  board/MCU and manually restore compatible files; do not blindly restore
+  boot.py/main.py or ABI-specific .mpy files. No on-device files are written
+  by recovery export.
+- This is **filesystem backup, not a backup of the installed firmware image**.
+  Automatic reflash/rollback and automatic device restore are deliberately
+  unavailable. Recovery of a blank or non-MicroPython target, raw flash
+  backup, authenticated prior-image selection and verified restoration
+  require additional board-specific implementation and hardware acceptance.
