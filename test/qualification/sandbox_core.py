@@ -755,7 +755,8 @@ def run_sandbox(config, emit):
                 close_session()
                 # Real extension JS client, exact nonce response; reconnect twice.
                 for _ in range(2):
-                    node_request("remote-run", host=wifi_ip, password=password)
+                    if node_request("remote-run", host=wifi_ip, password=password).get("ok") is not True:
+                        raise RuntimeError("WebREPL login or execution failed")
                 return "Production WebReplClient authenticated and executed a nonce twice"
             authenticated = check("remote", "WebREPL login / run / reconnect", remote_test, sensitive=True)
             if authenticated:
