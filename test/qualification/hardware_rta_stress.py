@@ -1,0 +1,174 @@
+"""Opt-in RTA stress qualification; no hardware access on import."""
+import re
+import time
+
+STRESS_SOURCE = """
+def stress_outer(value):
+    return worker(value)
+
+def stress_raise(value):
+    raise ValueError(value)
+
+def stress_caught(value):
+    try:
+        stress_raise(value)
+    except ValueError:
+        return value + 3
+    return -1
+
+def stress_end():
+    return 73419
+"""
+
+# Each sustained window is bounded below the existing daemon completion
+# timeout. Reconnect between windows; this is not a continuous 15 s capture.
+CASES = (
+    ("HIL-021 nested RTA", "stress_outer", "worker", 100, 2000),
+    ("HIL-022 exception RTA", "stress_caught", "stress_raise", 100, 2000),
+    ("HIL-023 burst RTA", "stress_outer", "worker", 64, 0),
+    ("HIL-024 high-rate RTA", "stress_outer", "worker", 1000, 1000),
+    ("HIL-025 sustained RTA window 1", "stress_outer", "worker", 1000, 5000),
+    ("HIL-026 sustained RTA window 2", "stress_outer", "worker", 1000, 5000),
+    ("HIL-027 sustained RTA window 3", "stress_outer", "worker", 1000, 5000),
+)
+NAMES = ("worker", "stress_outer", "stress_raise", "stress_caught", "stress_end")
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+class TraceAudit:
+    """Match exact nested target order through a unique end-of-work marker."""
+    def __init__(self, ids, outer, inner, count):
+        require(set(ids) == set(NAMES) and len(set(ids.values())) == len(NAMES)
+                and all(type(v) is int and v > 0 for v in ids.values()),
+                "Invalid or ambiguous fixture function IDs")
+        self.ids = ids
+        self.names = {value: name for name, value in ids.items()}
+        self.expected = ([("rta_entry", outer), ("rta_entry", inner),
+                          ("rta_exit", inner), ("rta_exit", outer)] * count +
+                         [("rta_entry", "stress_end"), ("rta_exit", "stress_end")])
+        self.index = 0
+        self.stack = []
+        self.durations = {name: [] for name in NAMES}
+        self.other_events = 0
+
+    @property
+    def done(self):
+        return self.index == len(self.expected)
+
+    def feed(self, event):
+        kind = event.get("evt")
+        if kind not in ("rta_entry", "rta_exit"):
+            return False
+        name = self.names.get(event.get("fun"))
+        if name is None:
+            self.other_events += 1
+            return False
+        actual = (kind, name)
+        require(not self.done and self.expected[self.index] == actual,
+                "Unexpected target event at %d: %r (expected %r)" %
+                (self.index, actual, None if self.done else self.expected[self.index]))
+        timestamp = event.get("ts")
+        require(type(timestamp) is int and 0 <= timestamp <= 0xffffffff,
+                "Invalid RTA timestamp")
+        if kind == "rta_entry":
+            self.stack.append((name, timestamp))
+        else:
+            require(bool(self.stack) and self.stack[-1][0] == name,
+                    "Unbalanced nested RTA stack")
+            _, start = self.stack.pop()
+            duration = (timestamp - start) & 0xffffffff
+            require(duration < 1000000, "Invalid fixture duration")
+            self.durations[name].append(duration)
+        self.index += 1
+        return self.done
+
+    def evidence(self):
+        require(self.done and not self.stack, "Incomplete RTA target sequence")
+        stats = {}
+        for name, values in self.durations.items():
+            if values:
+                ordered = sorted(values)
+                stats[name] = {"calls": len(values), "min_us": ordered[0],
+                               "max_observed_us": ordered[-1],
+                               "mean_us": sum(values) / len(values),
+                               "p95_us": ordered[(95 * len(values) + 99) // 100 - 1]}
+        return {"target_events": self.index, "other_events": self.other_events,
+                "function_ids": self.ids, "functions": stats}
+
+
+def fixture_identity(session, module, worker_id):
+    reply = session.code("print(" + ",".join("id(" + module + "." + name + ")" for name in NAMES) + ")")
+    values = [int(v) for v in reply.split()]
+    require(len(values) == len(NAMES), "Missing fixture function identities")
+    ids = dict(zip(NAMES, values))
+    require(ids["worker"] == worker_id, "Python id differs from breakpoint-confirmed worker")
+    # Optional transport revision is evidence, not a substitute for a binary hash.
+    identity = session.code("import dbg; print(dbg.rta_transport_revision() if hasattr(dbg, 'rta_transport_revision') else None)").strip()
+    require(identity == "None" or identity.isdigit(), "Invalid transport revision")
+    return ids, None if identity == "None" else int(identity)
+
+
+def run_case(bridge, session, module, ids, revision, case, set_running):
+    _, outer, inner, count, pace_us = case
+    audit = TraceAudit(ids, outer, inner, count)
+    lost_before = int(session.code("import dbg; print(dbg.lost_count())").strip())
+    require(0 <= lost_before <= 0xffffffff, "Invalid initial loss counter")
+    code = ("import time as _hil_time\n"
+            "_hil_time.sleep_ms(200)\n"
+            "_hil_start = _hil_time.ticks_us()\n"
+            "for _hil_i in range(" + str(count) + "):\n"
+            " assert " + module + "." + outer + "(_hil_i) == _hil_i + 3\n" +
+            (" _hil_time.sleep_us(" + str(pace_us) + ")\n" if pace_us else "") +
+            "_hil_elapsed = _hil_time.ticks_diff(_hil_time.ticks_us(), _hil_start)\n"
+            "assert " + module + ".stress_end() == 73419\n"
+            "print('HIL_STRESS_DONE', " + str(count) + ", _hil_elapsed)")
+    error = None
+    started = time.monotonic()
+    bridge.reply("rta_on", "RTA trace enabled")
+    try:
+        session.output.clear()
+        set_running(True)
+        session.send(action="run_in_terminal", code=code)
+        session.event("terminal_run_started")
+        try:
+            bridge.wait(audit.feed, timeout=10)
+        except (RuntimeError, TimeoutError) as exc:
+            error = str(exc)
+        result = session.event("terminal_run_finished")
+        set_running(False)
+        matches = re.findall(rb"HIL_STRESS_DONE (\d+) (\d+)\r?\n", session.output)
+        require(result.get("success") and len(matches) == 1 and int(matches[0][0]) == count,
+                "Stress fixture did not complete with exact iteration count")
+        elapsed_us = int(matches[0][1])
+    finally:
+        # The marker exit proves that preceding fixture frames have crossed
+        # the FIFO. Keep auditing through OFF and the subsequent reply.
+        def reply_after(op, prefix):
+            bridge.send(op)
+            def predicate(event):
+                nonlocal error
+                try:
+                    audit.feed(event)
+                except RuntimeError as exc:
+                    error = error or str(exc)
+                return event.get("evt") == "reply" and event.get("text", "").startswith(prefix)
+            return bridge.wait(predicate, timeout=5)
+        reply_after("rta_off", "RTA trace disabled")
+        reply_after("pump_info", "pump_info=")
+    lost_after = int(session.code("print(dbg.lost_count())").strip())
+    require(0 <= lost_after <= 0xffffffff, "Invalid final loss counter")
+    delta = (lost_after - lost_before) & 0xffffffff
+    loss = {"ring_lost_before": lost_before, "ring_lost_after": lost_after,
+            "ring_lost_delta_bytes": delta}
+    require(not error and delta == 0 and not bridge.overflow.is_set(),
+            "RTA stress failure: " + repr({"error": error, "target_events": audit.index,
+                                           "expected_events": len(audit.expected), **loss}))
+    require(elapsed_us > 0, "Invalid fixture elapsed time")
+    return dict(audit.evidence(), **loss, iterations=count, pace_us=pace_us,
+                target_elapsed_us=elapsed_us, observed_iterations_per_s=count * 1e6 / elapsed_us,
+                host_seconds=round(time.monotonic()-started, 3),
+                rta_transport_revision=revision, fixture_finished=True)
