@@ -89,13 +89,17 @@ class Session:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
-    parser.add_argument("--board", choices=["auto", "rp2040", "rp2350", "esp32"], default="auto")
+    parser.add_argument("--board", choices=["auto", "rp2040", "rp2350", "esp32", "esp32s3", "esp32c3"], default="auto")
     parser.add_argument("--confirm-dedicated-board", action="store_true")
     parser.add_argument("--cycles", type=int, choices=range(1, 101), default=10, metavar="1..100")
     parser.add_argument("--files", action="store_true", help="Write and remove only a unique test directory")
-    parser.add_argument("--debug-port", help="Optional dedicated debug CDC port for protocol probe")
+    parser.add_argument("--debug-port", help="Optional dedicated debug serial port for protocol probe")
+    parser.add_argument("--confirm-separate-debug-adapter", action="store_true",
+                        help="Confirm the separately enumerated ESP32 debugger is wired to the same dedicated board")
+    parser.add_argument("--debug-baud", type=int, choices=[115200, 921600],
+                        help="Debug serial baud; defaults to 921600 for C3, 115200 otherwise")
     parser.add_argument("--debug-execution", action="store_true", help="Run temporary breakpoint and RTA fixture")
-    parser.add_argument("--rta-stress", action="store_true", help="Opt-in extended RTA stress on dedicated RP2 hardware")
+    parser.add_argument("--rta-stress", action="store_true", help="Opt-in extended RTA stress on dedicated supported hardware")
     parser.add_argument("--compare-baseline", action="store_true", help="Compare matching measured RP2350 timing baseline")
     parser.add_argument("--debug-first", action="store_true", help="Probe debugger immediately after MCU identification, before REPL stress tests")
     parser.add_argument("--debug-live-diagnostics", action="store_true", help="Read pump state over REPL while debug CDC is open")
@@ -111,8 +115,17 @@ def main():
         parser.error("--debug-first requires --debug-port")
     if args.debug_first and args.compare_baseline:
         parser.error("Early debug probe changes the baseline workload order")
-    if args.rta_stress and (not args.debug_execution or args.board not in ("rp2040", "rp2350")):
-        parser.error("--rta-stress requires --debug-execution and explicit RP2 board selection")
+    if args.rta_stress and (not args.debug_execution or args.board not in ("rp2040", "rp2350", "esp32s3", "esp32c3")):
+        parser.error("--rta-stress requires --debug-execution and an explicit supported board")
+    if args.confirm_separate_debug_adapter and (args.board not in ("esp32s3", "esp32c3") or not args.debug_port):
+        parser.error("--confirm-separate-debug-adapter requires explicit ESP32-S3/C3 and --debug-port")
+    if args.board in ("esp32s3", "esp32c3") and args.debug_port and not args.confirm_separate_debug_adapter:
+        parser.error("Confirm separate debugger wiring with --confirm-separate-debug-adapter")
+    if args.debug_baud is not None and not args.debug_port:
+        parser.error("--debug-baud requires --debug-port")
+    debug_baud = args.debug_baud or (921600 if args.board == "esp32c3" else 115200)
+    if args.board == "esp32c3" and debug_baud != 921600:
+        parser.error("C3 candidate UART1 requires 921600 baud")
     if args.rta_stress and args.compare_baseline:
         parser.error("Stress workload is not comparable with the standard timing baseline")
     if args.debug_execution and not args.debug_port:
@@ -132,7 +145,10 @@ def main():
         parser.error("Selected port does not have Raspberry Pi USB VID")
     if args.debug_port:
         args.debug_port = args.debug_port.upper() if os.name == "nt" else args.debug_port
-        peers = [p for p in usb_ports if p.device == args.debug_port and p.device != port and p.vid is not None and p.vid == device.vid and p.pid == device.pid and p.serial_number and p.serial_number == device.serial_number]
+        if args.confirm_separate_debug_adapter:
+            peers = [p for p in usb_ports if p.device == args.debug_port and p.device != port]
+        else:
+            peers = [p for p in usb_ports if p.device == args.debug_port and p.device != port and p.vid is not None and p.vid == device.vid and p.pid == device.pid and p.serial_number and p.serial_number == device.serial_number]
         if len(peers) != 1:
             parser.error("Debug port %s must be a separate USB interface with matching board identity. USB ports detected: %s." % (args.debug_port, inventory))
     report = {"board": args.board, "port": port, "usb_vid_pid": "%04x:%04x" % (device.vid, device.pid),
@@ -142,6 +158,11 @@ def main():
               "cycles": args.cycles,
               "debug_port": args.debug_port, "debug_first": args.debug_first,
               "tests": [], "status": "FAIL"}
+    if args.debug_port:
+        report["debug_baud"] = debug_baud
+        report["debug_adapter_pairing"] = "operator_confirmed_separate" if args.confirm_separate_debug_adapter else "matching_usb_identity"
+        # Child bridge processes only; the normal REPL uses its own serial settings.
+        os.environ["MPS_DEBUG_BAUD"] = str(debug_baud)
     if args.rta_stress:
         report["rta_stress"] = True
     session = None
@@ -173,14 +194,16 @@ def main():
         def identify():
             value = session.code("import os,sys; print(sys.implementation.name); print(os.uname())")
             require("micropython" in value.lower(), "Not MicroPython")
-            detected = next((b for b in ("rp2350", "rp2040", "esp32") if b in value.lower()), None)
+            identity = value.lower().replace("-", "").replace("_", "")
+            detected = next((b for b in ("rp2350", "rp2040", "esp32s3", "esp32c3", "esp32") if b in identity), None)
             require(detected is not None, "Unsupported board: " + value)
-            require(args.board == "auto" or args.board == detected, "Board identity mismatch: " + value)
+            require(args.board == "auto" or args.board == detected or
+                    (args.board == "esp32" and detected.startswith("esp32")), "Board identity mismatch: " + value)
             report["board"] = detected
             return value.strip()
         check("HIL-002 board identity", identify)
 
-        if args.debug_execution and report["board"] in ("rp2040", "rp2350"):
+        if args.debug_execution and report["board"] in ("rp2040", "rp2350", "esp32s3", "esp32c3"):
             from hardware_debug import require_fixed_firmware
             check("HIL-020 scope/step firmware identity", lambda: require_fixed_firmware(session))
 
