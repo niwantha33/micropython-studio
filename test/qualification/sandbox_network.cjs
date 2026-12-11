@@ -7,7 +7,18 @@ const { buildWifiScanScript, parseWifiScanOutput } = require('../../src/wifiScan
 const session = require('../../src/webreplSession');
 const { WebReplClient } = require('../../src/webreplClient');
 
-async function remoteRun(host, password, identity) {
+// Only these fixed codes are returned to the qualification report.
+// Never relay a host address, exception text, password or terminal buffer.
+function connectionFailure(reason, phase) {
+    if (/password rejected/i.test(reason || '')) return 'PASSWORD_REJECTED';
+    if (/Cannot reach WebREPL/.test(reason || '')) return 'TCP_UNREACHABLE';
+    if (/rejected WebSocket upgrade|Invalid WebREPL WebSocket handshake/.test(reason || '')) return 'HTTP_UPGRADE_FAILED';
+    if (/within 12 seconds/.test(reason || '')) return 'LOGIN_TIMEOUT';
+    if (/binary response during WebREPL login/.test(reason || '')) return 'LOGIN_PROTOCOL_ERROR';
+    return phase === 'login' ? 'LOGIN_DISCONNECTED' : 'REPL_DISCONNECTED';
+}
+
+async function remoteRun(host, password, identity, port = 8266) {
     if (net.isIP(host) !== 4 || typeof password !== 'string' || password.length < 4 || password.length > 9) {
         throw new Error('Invalid WebREPL configuration');
     }
@@ -23,31 +34,60 @@ async function remoteRun(host, password, identity) {
         command = 'print("MPS_HIL_"+open(' + JSON.stringify(identity.path)
             + ',"r").read()+"' + token + '")';
     }
-    const client = new WebReplClient(host, password);
-    await new Promise((resolve, reject) => {
+    const client = new WebReplClient(host, password, port);
+    return new Promise(resolve => {
         let data = '';
         let done = false;
-        const settle = err => {
+        let phase = 'login';
+        let timer;
+        const settle = code => {
             if (done) return;
             done = true;
             clearTimeout(timer);
             client.disconnect();
-            if (err) reject(err); else resolve();
+            resolve(code ? { ok: false, code } : { ok: true });
         };
-        const timer = setTimeout(() => settle(new Error('Remote execution timeout')), 18000);
-        client.onDisconnect = () => settle(new Error('WebREPL disconnected'));
+        const deadline = (ms, code) => {
+            clearTimeout(timer);
+            timer = setTimeout(() => settle(code), ms);
+        };
+        deadline(15000, 'LOGIN_TIMEOUT');
+        client.onDisconnect = reason => settle(connectionFailure(reason, phase));
         client.onConnect = () => {
-            // Split the marker so echoed command cannot satisfy the assertion.
-            client.sendText('\x03\x03\r' + command + '\r');
+            phase = 'welcome';
+            deadline(5000, 'WELCOME_TIMEOUT');
         };
         client.onData = chunk => {
             data += chunk.toString('utf8');
-            if (data.length > 16384) return settle(new Error('Unexpected terminal output'));
-            if (data.split(/\r?\n/).some(line => line.trim() === marker)) settle();
+            if (data.length > 16384) return settle('TERMINAL_OUTPUT_LIMIT');
+            // The login banner itself contains >>>. Consume the entire
+            // welcome before asking for a fresh prompt from the actual VM.
+            if (phase === 'welcome') {
+                if (!/>>> ?$/.test(data)) return;
+                data = '';
+                phase = 'prompt';
+                deadline(5000, 'REPL_PROMPT_TIMEOUT');
+                client.sendText('\x03\x03\x02\r');
+                return;
+            }
+            if (phase === 'prompt') {
+                if (!/>>> ?$/.test(data)) return;
+                data = '';
+                phase = 'identity';
+                deadline(8000, 'IDENTITY_TIMEOUT');
+                client.sendText(command + '\r');
+                return;
+            }
+            if (phase !== 'identity') return;
+            if (data.split(/\r?\n/).some(line => line.trim() === marker)) return settle();
+            // Only the exact returned marker proves the board identity;
+            // echoed command and Python tracebacks are never evidence.
+            if (/Traceback \(most recent call last\):/.test(data) && />>> ?$/.test(data))
+                return settle('IDENTITY_COMMAND_ERROR');
+            if (/>>> ?$/.test(data)) return settle('IDENTITY_MISMATCH');
         };
         client.connect();
     });
-    return { ok: true };
 }
 
 async function rejectPassword(host, password) {
@@ -88,8 +128,10 @@ async function main() {
     }
 }
 
-main().then(result => process.stdout.write(JSON.stringify(result))).catch(() => {
+if (require.main === module) main().then(result => process.stdout.write(JSON.stringify(result))).catch(() => {
     // Do not include incoming JSON, credentials or echoed REPL content.
     process.stderr.write('Sandbox network operation failed\n');
     process.exitCode = 1;
 });
+
+module.exports = { remoteRun, connectionFailure };
