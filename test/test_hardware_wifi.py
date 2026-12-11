@@ -61,6 +61,38 @@ class FakeSession:
 
 
 class WifiTests(unittest.TestCase):
+    def test_production_status_script_checks_socket_not_reference(self):
+        from contextlib import redirect_stdout
+        import io
+        listener = object()
+        station = SimpleNamespace(isconnected=lambda: True, ifconfig=lambda: ["192.168.4.10"])
+        net = SimpleNamespace(STA_IF=0, WLAN=lambda _: station)
+        web = SimpleNamespace(listen_s=listener, client_s=None)
+        class Poll:
+            def register(self, sock, flags):
+                self.sock = sock
+            def poll(self, timeout):
+                assert timeout == 0 and self.sock is listener
+                return [(self.sock, event)] if event else []
+        select = SimpleNamespace(POLLIN=1, POLLERR=8, POLLHUP=16, POLLNVAL=32, poll=Poll)
+        script = wifi.node_request("status-script")["script"]
+        for event, expected in ((0, "RUNNING"), (1, "RUNNING"), (32, "STOPPED"), (8, "UNKNOWN"), (16, "UNKNOWN")):
+            buf = io.StringIO()
+            with patch.dict(sys.modules, {"network": net, "webrepl": web, "select": select}), redirect_stdout(buf):
+                exec(compile(script, "<production status>", "exec"), {})
+            self.assertEqual(wifi.node_request("parse-status", raw=buf.getvalue())["state"], expected)
+            self.assertIs(web.listen_s, listener)
+        stopped = []
+        web.stop = lambda: stopped.append(True)
+        buf = io.StringIO()
+        stop_script = wifi.node_request("stop-script")["script"]
+        with patch.dict(sys.modules, {"webrepl": web}), redirect_stdout(buf):
+            exec(compile(stop_script, "<production stop>", "exec"), {})
+        self.assertEqual(stopped, [True])
+        self.assertIsNone(web.listen_s)
+        self.assertIsNone(web.client_s)
+        self.assertIn("MPS_WEBREPL_STOP_OK", buf.getvalue())
+
     def test_invalid_address_rejected(self):
         for address in ("", "127.0.0.1", "0.0.0.0", "999.1.1.1", "169.254.1.2", "224.0.0.1", "255.255.255.255"):
             self.assertIsNone(wifi.valid_ip(address))
