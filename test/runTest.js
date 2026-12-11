@@ -2,24 +2,60 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { runTests } = require('@vscode/test-electron');
+const { spawnSync } = require('child_process');
+
+// Build an offline, disposable interpreter at the production Studio path.
+// Do not run the environment installer or use the developer's Studio home.
+function prepareHostPython(home) {
+    const venv = path.join(home, '.micropython-studio', '.venv');
+    const candidates = process.env.MPS_QUALIFY_PYTHON
+        ? [[process.env.MPS_QUALIFY_PYTHON]]
+        : process.platform === 'win32' ? [['python'], ['py', '-3']] : [['python3'], ['python']];
+    for (const [command, ...prefix] of candidates) {
+        const result = spawnSync(command, [...prefix, '-m', 'venv', '--without-pip', venv],
+            { encoding: 'utf8', timeout: 60000, windowsHide: true });
+        if (result.error?.code === 'ENOENT') continue;
+        if (result.error || result.status !== 0) {
+            throw new Error('Could not create isolated qualification Python: ' +
+                (result.error?.message || result.stderr || String(result.status)));
+        }
+        const python = path.join(venv, process.platform === 'win32' ? 'Scripts' : 'bin',
+            process.platform === 'win32' ? 'python.exe' : 'python');
+        const probe = spawnSync(python, ['-I', '-S', '-B', '-c', 'print("MPS_QA06")'],
+            { encoding: 'utf8', timeout: 10000, windowsHide: true });
+        if (probe.status !== 0 || probe.stdout.trim() !== 'MPS_QA06') {
+            throw new Error('Isolated qualification Python did not execute');
+        }
+        return;
+    }
+    throw new Error('Python 3 is required for desktop workflow qualification');
+}
 
 async function main() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-ui-'));
     try {
+        const home = path.join(root, 'home');
+        fs.mkdirSync(home);
+        prepareHostPython(home);
         const workspace = path.join(root, 'workspace');
         fs.mkdirSync(workspace);
         fs.writeFileSync(path.join(workspace, 'device.cfg'),
             '[device]\nmcu = Raspberry Pi Pico 2 W\nport = NOT_SET\n');
         fs.writeFileSync(path.join(workspace, 'main.py'), 'print(42)\n');
+        fs.mkdirSync(path.join(workspace, '.vscode'));
+        fs.writeFileSync(path.join(workspace, '.vscode', 'settings.json'), JSON.stringify({
+            'files.autoSave': 'off', 'micropython-ide.liveSyntaxChecking': true
+        }));
         await runTests({
             extensionDevelopmentPath: path.resolve(__dirname, '..'),
             extensionTestsPath: path.resolve(__dirname, 'suite', 'index'),
             version: process.env.MPS_TEST_VSCODE_VERSION || '1.105.1',
-            extensionTestsEnv: { MPS_UI_FIXTURE: workspace },
+            extensionTestsEnv: { MPS_UI_FIXTURE: workspace, MPS_UI_HOME: home,
+                HOME: home, USERPROFILE: home },
             launchArgs: [workspace, '--user-data-dir', path.join(root, 'user-data'),
                 '--extensions-dir', path.join(root, 'extensions'),
                 '--disable-extensions', '--skip-welcome', '--skip-release-notes',
-                '--disable-workspace-trust'],
+                '--disable-workspace-trust', '--locale=en'],
         });
     } finally {
         fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
