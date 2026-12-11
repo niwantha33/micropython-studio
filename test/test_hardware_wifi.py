@@ -39,6 +39,7 @@ class FakeSession:
             return "STARTED"
         if "webrepl.stop()" in source:
             self.service = "STOPPED"
+            return "MPS_WEBREPL_STOP_OK"
         if "os.mkdir(" in source:
             self.created = True
         if "with open(" in source and "f.write(" in source:
@@ -60,6 +61,38 @@ class FakeSession:
 
 
 class WifiTests(unittest.TestCase):
+    def test_production_status_script_checks_socket_not_reference(self):
+        from contextlib import redirect_stdout
+        import io
+        listener = object()
+        station = SimpleNamespace(isconnected=lambda: True, ifconfig=lambda: ["192.168.4.10"])
+        net = SimpleNamespace(STA_IF=0, WLAN=lambda _: station)
+        web = SimpleNamespace(listen_s=listener, client_s=None)
+        class Poll:
+            def register(self, sock, flags):
+                self.sock = sock
+            def poll(self, timeout):
+                assert timeout == 0 and self.sock is listener
+                return [(self.sock, event)] if event else []
+        select = SimpleNamespace(POLLIN=1, POLLERR=8, POLLHUP=16, POLLNVAL=32, poll=Poll)
+        script = wifi.node_request("status-script")["script"]
+        for event, expected in ((0, "RUNNING"), (1, "RUNNING"), (32, "STOPPED"), (8, "UNKNOWN"), (16, "UNKNOWN")):
+            buf = io.StringIO()
+            with patch.dict(sys.modules, {"network": net, "webrepl": web, "select": select}), redirect_stdout(buf):
+                exec(compile(script, "<production status>", "exec"), {})
+            self.assertEqual(wifi.node_request("parse-status", raw=buf.getvalue())["state"], expected)
+            self.assertIs(web.listen_s, listener)
+        stopped = []
+        web.stop = lambda: stopped.append(True)
+        buf = io.StringIO()
+        stop_script = wifi.node_request("stop-script")["script"]
+        with patch.dict(sys.modules, {"webrepl": web}), redirect_stdout(buf):
+            exec(compile(stop_script, "<production stop>", "exec"), {})
+        self.assertEqual(stopped, [True])
+        self.assertIsNone(web.listen_s)
+        self.assertIsNone(web.client_s)
+        self.assertIn("MPS_WEBREPL_STOP_OK", buf.getvalue())
+
     def test_invalid_address_rejected(self):
         for address in ("", "127.0.0.1", "0.0.0.0", "999.1.1.1", "169.254.1.2", "224.0.0.1", "255.255.255.255"):
             self.assertIsNone(wifi.valid_ip(address))
@@ -120,8 +153,9 @@ class WifiTests(unittest.TestCase):
         self.assertTrue(results["HIL-037 wireless cleanup and USB recovery"]["usb_reusable"])
 
     def test_success_and_wrong_remote_identity_cleanup(self):
-        for bad_identity in (False, True):
+        for bad_identity, restart in ((False, False), (True, False), (False, True)):
             session = FakeSession()
+            session.service = 'RUNNING' if restart else 'STOPPED'
             results = {}
             connections = []
             def node(op, **fields):
@@ -129,6 +163,7 @@ class WifiTests(unittest.TestCase):
                 if op == "parse-scan": return {"count": 4}
                 if op == "status-script": return {"script": "STATUS"}
                 if op == "parse-status": return {"state": fields["raw"], "ip": "192.168.4.10"}
+                if op == "stop-script": return {"script": "webrepl.stop()"}
                 if op == "start-script": return {"script": "START"}
                 if op == "parse-start": return {"ip": "192.168.4.10"}
                 if op == "remote-run":
@@ -154,20 +189,26 @@ class WifiTests(unittest.TestCase):
             def check(name, fn):
                 results[name] = fn()
             with patch.object(wifi, "node_request", node), patch.object(wifi.time, "sleep"), patch.dict(
-                    sys.modules, {"mps_backend": SimpleNamespace(WebReplConnection=Connection)}):
+                    sys.modules, {"mps_backend": SimpleNamespace(WebReplConnection=Connection)}), patch.object(
+                    wifi.sys.stdin, "isatty", return_value=True), patch.object(
+                    wifi.getpass, "getpass", return_value="testpass"):
                 if bad_identity:
                     with self.assertRaisesRegex(wifi.CheckFailure, "Remote board identity"):
                         wifi.run(None, session, check)
                     self.assertEqual(connections, [])
                 else:
-                    wifi.run(None, session, check, reconnects=3)
+                    wifi.run(None, session, check, reconnects=3, restart_listener=restart)
                     self.assertEqual(len(results), 8)
                     self.assertEqual(results["HIL-034 WebREPL reconnect"]["cycles"], 3)
                     self.assertEqual(results["HIL-035 WebREPL upload"]["sha256"],
                                      results["HIL-036 WebREPL download"]["sha256"])
                     self.assertTrue(all(conn.closed for conn in connections))
             self.assertFalse(session.created)
-            self.assertEqual(session.service, "STOPPED")
+            self.assertEqual(session.service, "RUNNING" if restart else "STOPPED")
+            self.assertEqual(results["HIL-031 WebREPL runtime setup"]["listener_restarted"], restart)
+            self.assertIn("START", session.commands)
+            if restart:
+                self.assertNotIn("webrepl.stop()", session.commands)
             self.assertEqual(session.actions, ["suspend", "resume"])
             self.assertTrue(results["HIL-037 wireless cleanup and USB recovery"]["usb_reusable"])
 

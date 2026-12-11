@@ -82,6 +82,31 @@ fail the report and may require manual recovery of the named owned directory.
 
 Host regression: `python -m unittest discover -s test -p test_hardware_wifi.py -v`.
 
+### Recover an existing WebREPL listener (QA-05)
+
+The pinned MicroPython library can retain a closed socket object in
+`webrepl.listen_s` after `webrepl.stop()`. Studio now polls socket state
+without consuming network data, and clears closed handles after its own
+successful stop. A listener object alone is not a successful login.
+
+For a dedicated board with repeated login failures, explicitly allow an
+existing listener to restart:
+
+```powershell
+npm run qualify:hardware -- --port COM7 --board rp2350 --confirm-dedicated-board --wifi-webrepl --confirm-trusted-network --wifi-join --webrepl-restart
+```
+
+This disconnects existing WebREPL clients and uses the entered password
+as the runtime password. Enter the original password to retain it; a
+previously running listener is left running. A stopped listener instead
+gets an isolated random password and is stopped at cleanup. No boot.py,
+webrepl_cfg.py or firmware changes. Verify actual login and original
+listener state separately. The new diagnostics distinguish TCP connection,
+HTTP upgrade, password prompt, and password acknowledgement timeouts.
+For a TCP timeout, ensure Windows can reach the Pico's assigned IPv4
+address on TCP 8266 (same reachable LAN; hotspot client isolation or
+routing can block it). Do not expose WebREPL to the public Internet.
+
 ## QA-06 — Desktop GUI qualification
 
 Run `npm run qualify` from the repository root (full mode, not quick).

@@ -86,7 +86,7 @@ def device_identity(session):
     return hashlib.sha256(bytes.fromhex(raw)).hexdigest()
 
 
-def run(root, session, check, *, allow_join=False, reconnects=5):
+def run(root, session, check, *, allow_join=False, reconnects=5, restart_listener=False):
     from mps_backend import WebReplConnection
     remote = "/mps_wifi_" + uuid.uuid4().hex[:16]
     identity_path = remote + "/identity.txt"
@@ -162,11 +162,12 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
         require(original_service["ip"] == ip, "USB-reported IP mismatch")
         state = original_service["state"]
         require(state in ("RUNNING", "STOPPED"), "Unknown WebREPL state")
-        # Never overwrite an existing listener/password. An isolated temporary
-        # service gets a random ASCII password; a running service needs its owner.
+        # Preserve existing listeners by default. Explicit restart consent
+        # permits restarting with the password supplied by the operator.
         if state == "RUNNING":
             require(sys.stdin.isatty(), "Interactive terminal required for existing WebREPL password")
-            password = getpass.getpass("Existing board WebREPL password (4-9 characters): ")
+            password = getpass.getpass(("Restart WebREPL with runtime password" if restart_listener else
+                                         "Existing board WebREPL password") + " (4-9 characters): ")
             require(4 <= len(password) <= 9 and password.isascii() and password.isprintable(),
                     "Unsupported password format")
         else:
@@ -176,19 +177,25 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
         session.code("import os; os.mkdir(" + repr(remote) + ")")
         owned = True
         session.code("with open(" + repr(identity_path) + ",'w') as f: f.write(" + repr(token) + ")")
-        if state == "STOPPED":
-            started = True
+        if state == "STOPPED" or restart_listener:
+            # Explicit restart uses the operator-entered existing password.
+            # Keep a previously running listener running after the test.
+            started = state == "STOPPED"
             result = node_request("parse-start", raw=session.code(node_request("start-script", password=password)["script"]))
             require(result["ip"] == ip, "WebREPL startup address changed")
+            observed = node_request("parse-status", raw=session.code(node_request("status-script")["script"]))
+            require(observed == {"state": "RUNNING", "ip": ip}, "New listener not running")
         session.send(action="suspend")
         suspended = True
         session.event("suspended")
-        return {"previous_service": state, "temporary_service": started, "usb_suspended": True}
+        return {"previous_service": state, "temporary_service": started, "usb_suspended": True,
+                "listener_restarted": state == "RUNNING" and restart_listener}
 
     def login():
         result = node_request("remote-run", host=ip, password=password, identity=identity)
         codes = {"PASSWORD_REJECTED", "TCP_UNREACHABLE", "HTTP_UPGRADE_FAILED",
                  "LOGIN_TIMEOUT", "LOGIN_PROTOCOL_ERROR", "LOGIN_DISCONNECTED",
+                 "TCP_CONNECT_TIMEOUT", "HTTP_UPGRADE_TIMEOUT", "PASSWORD_PROMPT_TIMEOUT", "PASSWORD_REPLY_TIMEOUT",
                  "WELCOME_TIMEOUT", "REPL_PROMPT_TIMEOUT", "REPL_DISCONNECTED",
                  "TERMINAL_OUTPUT_LIMIT", "IDENTITY_TIMEOUT", "IDENTITY_COMMAND_ERROR",
                  "IDENTITY_MISMATCH"}
@@ -283,9 +290,20 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
                 failures.append("owned files")
         if started:
             try:
-                session.code("import webrepl; webrepl.stop()")
+                result = session.code(node_request("stop-script")["script"])
+                require("MPS_WEBREPL_STOP_OK" in result.splitlines(), "WebREPL stop not acknowledged")
             except Exception:
                 failures.append("temporary WebREPL")
+        # Verify the listener while Wi-Fi still has an IP. In particular a
+        # failed explicit restart must not be reported as successful cleanup.
+        if original_service is not None:
+            try:
+                current = node_request("parse-status", raw=session.code(node_request("status-script")["script"]))
+                require(current == original_service, "Original listener state not restored")
+            except CheckFailure as exc:
+                failures.append("listener state: " + str(exc))
+            except Exception as exc:
+                failures.append("listener state: " + safe_usb_error(exc))
         if original_active is not None:
             try:
                 session.code("import network; _qa_sta=network.WLAN(network.STA_IF)")
@@ -298,9 +316,6 @@ def run(root, session, check, *, allow_join=False, reconnects=5):
                 if original_connected:
                     require(valid_ip(session.code("print(_qa_sta.ifconfig()[0])")) == original_ip,
                             "Original WLAN IP not restored")
-                    if original_service is not None:
-                        current = node_request("parse-status", raw=session.code(node_request("status-script")["script"]))
-                        require(current == original_service, "Original listener state not restored")
                 elif started:
                     require(session.code("import webrepl; print(int(webrepl.listen_s is None))").strip() == "1",
                             "Temporary WebREPL still active")

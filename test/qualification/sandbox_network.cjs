@@ -9,7 +9,8 @@ const { WebReplClient } = require('../../src/webreplClient');
 
 // Only these fixed codes are returned to the qualification report.
 // Never relay a host address, exception text, password or terminal buffer.
-function connectionFailure(reason, phase) {
+function connectionFailure(reason, phase, code) {
+    if (['TCP_CONNECT_TIMEOUT', 'HTTP_UPGRADE_TIMEOUT', 'PASSWORD_PROMPT_TIMEOUT', 'PASSWORD_REPLY_TIMEOUT'].includes(code)) return code;
     if (/password rejected/i.test(reason || '')) return 'PASSWORD_REJECTED';
     if (/Cannot reach WebREPL/.test(reason || '')) return 'TCP_UNREACHABLE';
     if (/rejected WebSocket upgrade|Invalid WebREPL WebSocket handshake/.test(reason || '')) return 'HTTP_UPGRADE_FAILED';
@@ -52,7 +53,7 @@ async function remoteRun(host, password, identity, port = 8266) {
             timer = setTimeout(() => settle(code), ms);
         };
         deadline(15000, 'LOGIN_TIMEOUT');
-        client.onDisconnect = reason => settle(connectionFailure(reason, phase));
+        client.onDisconnect = (reason, code) => settle(connectionFailure(reason, phase, code));
         client.onConnect = () => {
             phase = 'welcome';
             deadline(5000, 'WELCOME_TIMEOUT');
@@ -120,6 +121,7 @@ async function main() {
     case 'parse-scan': return { count: parseWifiScanOutput(input.raw).length };
     case 'status-script': return { script: session.buildWebReplStatusScript() };
     case 'parse-status': return session.parseWebReplStatus(input.raw);
+    case 'stop-script': return { script: session.buildWebReplStopScript() };
     case 'start-script': return { script: session.buildSessionWebReplScript(input.password) };
     case 'parse-start': return { ip: session.parseSessionWebReplResult(input.raw) };
     case 'remote-run': return remoteRun(input.host, input.password, input.identity);

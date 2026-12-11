@@ -106,6 +106,7 @@ def main():
     parser.add_argument("--rta-stress", action="store_true", help="Opt-in extended RTA stress on dedicated supported hardware")
     parser.add_argument("--wifi-webrepl", action="store_true", help="Run QA-05 Wi-Fi and WebREPL on the dedicated board")
     parser.add_argument("--confirm-trusted-network", action="store_true", help="Confirm isolated/trusted LAN (unencrypted WebREPL)")
+    parser.add_argument("--webrepl-restart", action="store_true", help="Explicitly restart existing listener using entered runtime password; disconnects remote clients")
     parser.add_argument("--wifi-join", action="store_true", help="Allow temporary connection to an interactively entered test network")
     parser.add_argument("--wifi-reconnects", type=int, choices=range(1, 21), default=5, metavar="1..20")
     parser.add_argument("--compare-baseline", action="store_true", help="Compare matching measured RP2350 timing baseline")
@@ -154,6 +155,8 @@ def main():
         parser.error("C3 candidate UART1 requires 921600 baud")
     if args.wifi_webrepl and not args.confirm_trusted_network:
         parser.error("QA-05 requires --confirm-trusted-network; WebREPL is unencrypted")
+    if args.webrepl_restart and not args.wifi_webrepl:
+        parser.error("--webrepl-restart requires --wifi-webrepl")
     if args.wifi_join and not args.wifi_webrepl:
         parser.error("--wifi-join requires --wifi-webrepl")
     if args.wifi_webrepl and args.compare_baseline:
@@ -388,7 +391,8 @@ def main():
         if args.wifi_webrepl:
             sys.path.insert(0, str(ROOT / "src"))
             from hardware_wifi import run
-            run(ROOT, session, check, allow_join=args.wifi_join, reconnects=args.wifi_reconnects)
+            run(ROOT, session, check, allow_join=args.wifi_join, reconnects=args.wifi_reconnects,
+                restart_listener=args.webrepl_restart)
         if args.pico_profile:
             check("HIL-039 Pico runtime identity after", profile_snapshot)
         if args.compare_baseline:
