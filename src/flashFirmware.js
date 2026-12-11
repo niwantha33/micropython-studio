@@ -168,7 +168,7 @@ function runMpflash(executable, args, outputChannel) {
  * Download firmware only (no flashing).
  * @param {vscode.OutputChannel} outputChannel
  */
-async function downloadFirmware(outputChannel) {
+async function downloadFirmware(outputChannel, stableOnly = false) {
     const mpflashExe = getVenvToolPath(getVenvPythonPathFolder(), 'mpflash');
 
     outputChannel.show(true);
@@ -206,8 +206,8 @@ async function downloadFirmware(outputChannel) {
         vscode.window.showErrorMessage('Invalid board identifier.');
         return;
     }
-    const version = await pickVersion(selectedBoard);
-    if (!validVersion(version, true)) return;
+    const version = await pickVersion(selectedBoard, stableOnly);
+    if (!validVersion(version, !stableOnly)) return;
 
     const destUri = await vscode.window.showOpenDialog({
         canSelectFiles: false,
