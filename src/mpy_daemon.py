@@ -508,11 +508,11 @@ class MpyDaemon:
         self._raw_payload_open = False
         self._read_until(b'\x04')
 
-    def exec_raw_paste(self, code: str) -> Tuple[str, str]:
+    def exec_raw_paste(self, code: str, timeout: float = 5.0) -> Tuple[str, str]:
         self._do_raw_paste(code)
 
         # Execution output: <stdout>\x04<stderr>\x04>
-        out_data = self._read_until(b'\x04')
+        out_data = self._read_until(b'\x04', timeout=timeout)
         stdout = out_data[:-1].decode('utf-8', errors='replace')
         
         err_data = self._read_until(b'\x04')
@@ -682,7 +682,13 @@ class MpyDaemon:
                     self.enter_raw_repl()
                     if generation != self._stop_generation:
                         raise InterruptedError('Device operation cancelled by Stop')
-                    stdout, stderr = self.exec_raw_paste(code)
+                    # Explicit bounded timeout for operations such as WLAN join.
+                    # Ordinary IDE commands retain the original five-second limit.
+                    timeout = cmd.get("execution_timeout", 5)
+                    if type(timeout) not in (int, float) or not 5 <= timeout <= 45:
+                        raise ValueError("Invalid raw execution timeout")
+                    stdout, stderr = (self.exec_raw_paste(code) if timeout == 5
+                                      else self.exec_raw_paste(code, timeout=timeout))
                     self.send_event("run_result", {
                         "id": req_id,
                         "success": True,
