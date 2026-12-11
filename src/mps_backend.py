@@ -409,23 +409,39 @@ class WebReplConnection:
 
     # ── Connect and authenticate ─────────────────────────────────────────────
 
+    def _auth_until(self, marker: bytes, timeout: float) -> bytes:
+        # Server prompts may be split across WebSocket frames. Do not treat a
+        # generic REPL prompt as authentication or expose any terminal bytes.
+        data = bytearray()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            chunk = self._ws_recv(max(0.01, min(1, deadline - time.monotonic())))
+            if chunk:
+                data.extend(chunk)
+                if len(data) > 8192:
+                    raise ConnectionError("WebREPL login response exceeded limit")
+                if b"Access denied" in data:
+                    raise ConnectionError("WebREPL password rejected")
+                if marker in data:
+                    return bytes(data)
+            else:
+                time.sleep(.01)
+        raise ConnectionError("WebREPL password prompt timeout" if marker == b"Password:" else
+                              "WebREPL authentication reply timeout")
+
     def connect(self):
         import websocket as _wslib  # type: ignore[import]
         url = f'ws://{self.host}:{self.port}'
-        self.ws = _wslib.create_connection(url, timeout=25)
-
-        # Read password prompt — comes as a WebSocket TEXT frame
-        prompt = self._ws_recv(8)
-        if b'Password' not in prompt:
-            raise ConnectionError(f'Expected password prompt, got: {prompt!r}')
-
-        # Authenticate
-        self._ws_send(self.password + '\r\n')
-        time.sleep(0.3)
-        resp = self._ws_recv(5)
-        if b'connected' not in resp:
-            raise ConnectionError(
-                f'WebREPL authentication failed. Check password. Got: {resp!r}')
+        try:
+            self.ws = _wslib.create_connection(url, timeout=25)
+            self._auth_until(b"Password:", 8)
+            # Match the upstream WebREPL client: CR terminates the password.
+            # Avoid leaving a second LF for the freshly attached interpreter.
+            self._ws_send(self.password + '\r')
+            self._auth_until(b"WebREPL connected", 12)
+        except Exception:
+            self.close()
+            raise
 
     def close(self):
         try:
