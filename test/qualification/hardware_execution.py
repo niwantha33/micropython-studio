@@ -170,9 +170,6 @@ def exercise(root, port, session, check, rta_stress=False):
               "    local += 1\n"
               "    local += 2\n"
               "    return local\n")
-    if rta_stress:
-        from hardware_rta_stress import STRESS_SOURCE
-        source += STRESS_SOURCE
     # Exclusive creation; no existing file can be overwritten.
     session.code("import os\nassert " + repr(module+".py") + " not in os.listdir('/')\n"
                  "f=open(" + repr(path) + ",'w')\nf.write(" + repr(source) + ")\nf.close()")
@@ -294,7 +291,12 @@ def exercise(root, port, session, check, rta_stress=False):
         check("HIL-015 physical RTA events", rta)
 
         if rta_stress:
-            from hardware_rta_stress import CASES, fixture_identity, run_case
+            from hardware_rta_stress import CASES, STRESS_SOURCE, fixture_identity, run_case
+
+            # Keep the original two-symbol module unchanged during HIL-018.
+            # Add functions only after all baseline scope/step/RTA checks.
+            # Execute into the owned module dictionary, preserving worker identity.
+            session.code("exec(" + repr(STRESS_SOURCE) + ", " + module + ".__dict__)")
 
             def set_running(value):
                 nonlocal running
