@@ -54,38 +54,53 @@ async function remoteRun(host, password, identity, port = 8266) {
         };
         deadline(15000, 'LOGIN_TIMEOUT');
         client.onDisconnect = (reason, code) => settle(connectionFailure(reason, phase, code));
+        let identityError = null;
+        const rawBanner = 'raw REPL; CTRL-B to exit\r\n>';
         client.onConnect = () => {
-            phase = 'welcome';
-            deadline(5000, 'WELCOME_TIMEOUT');
+            // Authentication's >>> is a synthetic banner, not a VM reply.
+            // Ctrl+C clears pending input, Ctrl+A requests a distinct raw
+            // REPL banner. Never infer execution from a friendly prompt.
+            phase = 'raw-entry';
+            deadline(5000, 'REPL_PROMPT_TIMEOUT');
+            client.sendText('\x03\x03\x01');
         };
         client.onData = chunk => {
             data += chunk.toString('utf8');
             if (data.length > 16384) return settle('TERMINAL_OUTPUT_LIMIT');
-            // The login banner itself contains >>>. Consume the entire
-            // welcome before asking for a fresh prompt from the actual VM.
-            if (phase === 'welcome') {
-                if (!/>>> ?$/.test(data)) return;
-                data = '';
-                phase = 'prompt';
-                deadline(5000, 'REPL_PROMPT_TIMEOUT');
-                client.sendText('\x03\x03\x02\r');
-                return;
-            }
-            if (phase === 'prompt') {
-                if (!/>>> ?$/.test(data)) return;
+            if (phase === 'raw-entry') {
+                if (!data.includes(rawBanner)) return;
                 data = '';
                 phase = 'identity';
                 deadline(8000, 'IDENTITY_TIMEOUT');
-                client.sendText(command + '\r');
+                // Nonempty command and EOT in one ordered TEXT frame.
+                // No Ctrl+D is sent before the raw-entry acknowledgement.
+                client.sendText(command + '\n\x04');
                 return;
             }
-            if (phase !== 'identity') return;
-            if (data.split(/\r?\n/).some(line => line.trim() === marker)) return settle();
-            // Only the exact returned marker proves the board identity;
-            // echoed command and Python tracebacks are never evidence.
-            if (/Traceback \(most recent call last\):/.test(data) && />>> ?$/.test(data))
-                return settle('IDENTITY_COMMAND_ERROR');
-            if (/>>> ?$/.test(data)) return settle('IDENTITY_MISMATCH');
+            if (phase === 'identity') {
+                // Raw response is OK + stdout + EOT + stderr + EOT + >.
+                // Wait for the full envelope, including split frames.
+                const first = data.indexOf('\x04');
+                if (first < 0) return;
+                const second = data.indexOf('\x04', first + 1);
+                if (second < 0 || data.length <= second + 1) return;
+                if (!data.startsWith('OK') || data.slice(second + 1) !== '>') {
+                    identityError = 'IDENTITY_PROTOCOL_ERROR';
+                } else if (data.slice(first + 1, second).length) {
+                    identityError = 'IDENTITY_COMMAND_ERROR';
+                } else if (data.slice(2, first).trim() !== marker) {
+                    identityError = 'IDENTITY_MISMATCH';
+                }
+                // Restore friendly mode even on an invalid identity reply.
+                data = '';
+                phase = 'restore';
+                deadline(5000, 'REPL_RESTORE_TIMEOUT');
+                client.sendText('\x02');
+                return;
+            }
+            if (phase === 'restore' && /(?:^|\r?\n)>>> $/.test(data)) {
+                settle(identityError);
+            }
         };
         client.connect();
     });
