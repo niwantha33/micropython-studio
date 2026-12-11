@@ -1912,6 +1912,11 @@ function activate(context) {
                     type: 'experimental'
                 },
                 {
+                    label: '$(search) Inspect installed Pico debugger firmware',
+                    description: 'Observe runtime identity, debugger protocol and build; no flash',
+                    type: 'inspect'
+                },
+                {
                     label: '$(warning) Expert: Standard MicroPython flash (unverified image)',
                     description: 'Legacy mpflash workflow; not a managed verified install',
                     type: 'standard'
@@ -1925,6 +1930,9 @@ function activate(context) {
             if (!pick) return;
             if (pick.type === 'download') {
                 await downloadFirmware(outputChannel, true);
+            } else if (pick.type === 'inspect') {
+                const { inspectDebugFirmware } = require('./flashFirmware');
+                await inspectDebugFirmware(outputChannel);
             } else if (pick.type === 'debug' || pick.type === 'experimental') {
                 await vscode.commands.executeCommand('micropython-ide.flashDebugFirmware', pick.type);
             } else {
