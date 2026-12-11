@@ -7,6 +7,8 @@
  */
 
 const vscode = require('vscode');
+const path = require('path');
+const { createBackup, journal } = require('./firmwareBackup');
 const { execFile } = require('child_process');
 const { getVenvPythonPathFolder, getVenvToolPath } = require('./commonFxn');
 const { selectDetectedBoard, sameDetectedBoard, validVersion } = require('./firmwareSafety');
@@ -103,7 +105,7 @@ async function pickBoard(boards, outputChannel) {
  * @param {vscode.OutputChannel} outputChannel
  * @returns {Promise<null>}
  */
-async function flashFirmware(outputChannel) {
+async function flashFirmware(outputChannel, context) {
     if (flashInProgress) {
         vscode.window.showWarningMessage('A standard firmware operation is already in progress.');
         return null;
@@ -114,6 +116,8 @@ async function flashFirmware(outputChannel) {
         return null;
     }
     flashInProgress = true;
+    let backup;
+    let writeStarted = false;
     try {
         const mpflashExe = getVenvToolPath(getVenvPythonPathFolder(), 'mpflash');
         outputChannel.show(true);
@@ -137,7 +141,7 @@ async function flashFirmware(outputChannel) {
         const version = await pickVersion(selected.board, true);
         if (!validVersion(version, false)) return null;
         const confirm = await vscode.window.showWarningMessage(
-            `Install STANDARD MicroPython ${version} on ${selected.board} (${selected.port})${selected.variant ? ' variant ' + selected.variant : ''}? This can replace debugger firmware, remove debugging capability and affect device files. Back up files first. The idle-board REPL probe may interrupt running code. Studio delegates image selection to mpflash; exact image and readback are not independently verified.`,
+            `Install STANDARD MicroPython ${version} on ${selected.board} (${selected.port})${selected.variant ? ' variant ' + selected.variant : ''}? This can replace debugger firmware, remove debugging capability and affect device files. Studio requires two matching filesystem snapshots before writing. Backup is unencrypted host storage and may contain credentials. The idle-board REPL probe may interrupt running code. Studio delegates image selection to mpflash; exact image and readback are not independently verified.`,
             { modal: true }, 'Install Standard Firmware'
         );
         if (confirm !== 'Install Standard Firmware') return null;
@@ -153,20 +157,31 @@ async function flashFirmware(outputChannel) {
         };
         const before = await probeRuntime(selected.port, initialUsb, guard);
         if (!runtimeMatchesBoard(before, selected.board)) throw new Error('Pre-flash runtime board mismatch');
+        backup = await createBackup({root:path.join(context.globalStorageUri.fsPath,'firmware-backups'),
+            port:selected.port,usb:initialUsb,before,board:selected.board,
+            intent:{action:'standard-flash',version},guard});
+        outputChannel.appendLine('Verified filesystem backup: ' + backup.file);
+        const finalBefore = await probeRuntime(selected.port, initialUsb, guard);
+        if (finalBefore.deviceId !== before.deviceId || !runtimeMatchesBoard(finalBefore, selected.board)) throw new Error('Target changed after backup');
+        await journal(backup,'write-started');
         guard();
+        writeStarted = true;
         const args = ['flash', '--serial', selected.port, '--board', selected.board, '--version', version];
         if (selected.variant) args.push('--variant', selected.variant);
         await runMpflash(mpflashExe, args, outputChannel);
         outputChannel.appendLine('mpflash exited successfully; runtime identity is UNVERIFIED until the follow-up probe completes.');
         const after = await probeRuntime(selected.port, initialUsb, guard);
         const receipt = verifyRuntime({ before, after, board: selected.board, channel: 'standard', version });
+        await journal(backup,'write-observed');
         outputChannel.appendLine('Runtime observation: ' + JSON.stringify(receipt));
         vscode.window.showWarningMessage('Same MCU and runtime board observed; version ' + receipt.version +
             '. Exact image and flash readback are unverified. No verified installation recorded.');
         return null; // Never return a verified flash receipt without runtime evidence.
     } catch (error) {
+        if (backup && writeStarted) await journal(backup,'write-unknown').catch(() => {});
         outputChannel.appendLine('[ERROR] Flash failed or was interrupted: ' + error.message);
-        vscode.window.showErrorMessage('Firmware operation failed or was interrupted. Device state is unknown; use board-specific recovery instructions.');
+        if (backup) outputChannel.appendLine('Recovery backup retained: ' + backup.file);
+        vscode.window.showErrorMessage(writeStarted ? 'Firmware operation failed or was interrupted. Device state is unknown; use board-specific recovery instructions.' : 'Firmware operation blocked before write: ' + error.message);
         return null;
     } finally {
         flashInProgress = false;
