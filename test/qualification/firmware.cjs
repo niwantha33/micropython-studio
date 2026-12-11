@@ -10,6 +10,11 @@ const required=['firmwareSafety.test.js','firmwareIdentityArtifact.test.js','fir
     'firmwareRuntime.test.js','firmwareBackup.test.js','firmwareWorkflow.test.js',
     'simpleFirmwareDownload.test.js','debugFirmwareSafety.test.js'];
 async function main(){
+    const arg=process.argv.slice(2);
+    if(arg.length && (arg.length!==2 || arg[0]!=='--report'))throw Error('Usage: firmware.cjs [--report FILE]');
+    const target=arg.length?path.resolve(arg[1]):path.join(root,'reports','qualification','firmware-host.json');
+    fs.mkdirSync(path.dirname(target),{recursive:true});
+    fs.rmSync(target,{force:true}); // Never let a failed run reuse old evidence.
     const tests=[];
     const records=[];
     let group='';
@@ -46,9 +51,7 @@ async function main(){
         desktop:'NOT RUN',physicalHardware:'NOT RUN',managedFirmwareRelease:'BLOCKED',
         total:records.length,passed:records.filter(x=>x.status==='PASS').length,
         failed:records.filter(x=>x.status==='FAIL').length,records};
-    const target=path.join(root,'reports','qualification','firmware-host.json');
-    fs.mkdirSync(path.dirname(target),{recursive:true});
-    fs.writeFileSync(target,JSON.stringify(report,null,2)+'\n');
+    fs.writeFileSync(target,JSON.stringify(report,null,2)+'\n',{flag:'wx'});
     console.log('Firmware host qualification: '+report.status+' ('+report.passed+'/'+report.total+')');
     console.log('Physical hardware: NOT RUN; managed firmware release: BLOCKED');
     process.exitCode=report.status==='PASS'?0:1;
