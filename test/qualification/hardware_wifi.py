@@ -1,0 +1,238 @@
+"""Opt-in physical Wi-Fi/WebREPL checks using the production transports."""
+import contextlib
+import getpass
+import hashlib
+import io
+import ipaddress
+from pathlib import Path
+import secrets
+import sys
+import tempfile
+import time
+import uuid
+
+from sandbox_core import node_request, verify_uploaded_bytes
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def private_call(fn, message):
+    # Do not expose exceptions containing Wi-Fi credentials, SSIDs,
+    # WebREPL passwords or untrusted device output.
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return fn()
+    except Exception:
+        raise RuntimeError(message) from None
+
+
+def valid_ip(raw):
+    try:
+        addr = ipaddress.IPv4Address(raw.strip())
+        return str(addr) if not (addr.is_unspecified or addr.is_loopback or
+                                addr.is_multicast or addr.is_link_local or
+                                addr == ipaddress.IPv4Address("255.255.255.255")) else None
+    except ValueError:
+        return None
+
+
+def device_identity(session):
+    raw = session.code("import machine,binascii; print(binascii.hexlify(machine.unique_id()).decode())").strip()
+    require(bool(raw) and len(raw) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in raw),
+            "Invalid board unique identity")
+    return hashlib.sha256(bytes.fromhex(raw)).hexdigest()
+
+
+def run(root, session, check, *, allow_join=False, reconnects=5):
+    from mps_backend import WebReplConnection
+    remote = "/mps_wifi_" + uuid.uuid4().hex[:16]
+    identity_path = remote + "/identity.txt"
+    payload_path = remote + "/payload.bin"
+    token = secrets.token_hex(16)
+    identity = {"path": identity_path, "token": token}
+    original_active = None
+    original_connected = False
+    joined = started = owned = suspended = False
+    original_ip = ip = original_service = None
+    password = None
+    board_id = device_identity(session)
+
+    def guarded(name, fn):
+        check(name, lambda: private_call(fn, name + " failed (sensitive details withheld)"))
+
+    def wifi():
+        nonlocal original_active, original_connected, original_ip, joined, ip
+        state = session.code("import network; _qa_sta=network.WLAN(network.STA_IF); print(int(_qa_sta.active()),int(_qa_sta.isconnected()))").split()
+        require(len(state) == 2 and all(x in ("0", "1") for x in state), "Invalid WLAN state")
+        original_active, original_connected = map(int, state)
+        if original_connected:
+            original_ip = valid_ip(session.code("print(_qa_sta.ifconfig()[0])"))
+            require(original_ip is not None, "Invalid existing WLAN address")
+        # Scanning can activate the station. Restore the original state even on failure.
+        scan = node_request("scan-script")
+        count = node_request("parse-scan", raw=session.code(scan["script"]))["count"]
+        require(type(count) is int and count > 0, "No access points observed")
+        if not original_connected:
+            require(allow_join, "Wi-Fi disconnected; use --wifi-join to consent to temporary connection")
+            ssid = input("Test Wi-Fi SSID: ").strip()
+            secret = getpass.getpass("Test Wi-Fi password: ")
+            require(bool(ssid) and len(ssid.encode()) <= 32, "Invalid SSID")
+            joined = True
+            session.code("_qa_sta.active(True); _qa_sta.connect(" + repr(ssid) + "," + repr(secret) + ")")
+        for _ in range(30):
+            ip = valid_ip(session.code("print(_qa_sta.ifconfig()[0] if _qa_sta.isconnected() else '')"))
+            if ip:
+                break
+            time.sleep(.5)
+        require(ip is not None and (not original_connected or ip == original_ip),
+                "No valid WLAN connection or original address changed")
+        return {"access_points": count, "connected": True, "joined_temporarily": joined}
+
+    def prepare():
+        nonlocal original_service, started, owned, password, suspended
+        original_service = node_request("parse-status", raw=session.code(node_request("status-script")["script"]))
+        require(original_service["ip"] == ip, "USB-reported IP mismatch")
+        state = original_service["state"]
+        require(state in ("RUNNING", "STOPPED"), "Unknown WebREPL state")
+        # Never overwrite an existing listener/password. An isolated temporary
+        # service gets a random ASCII password; a running service needs its owner.
+        if state == "RUNNING":
+            password = getpass.getpass("Existing board WebREPL password (4-9 characters): ")
+            require(4 <= len(password) <= 9 and password.isascii() and password.isprintable(),
+                    "Unsupported password format")
+        else:
+            password = secrets.token_hex(4)
+            require(session.code("import webrepl; print(int(hasattr(webrepl,'stop')))").strip() == "1",
+                    "No runtime stop API")
+        session.code("import os; os.mkdir(" + repr(remote) + ")")
+        owned = True
+        session.code("with open(" + repr(identity_path) + ",'w') as f: f.write(" + repr(token) + ")")
+        if state == "STOPPED":
+            started = True
+            result = node_request("parse-start", raw=session.code(node_request("start-script", password=password)["script"]))
+            require(result["ip"] == ip, "WebREPL startup address changed")
+        session.send(action="suspend")
+        suspended = True
+        session.event("suspended")
+        return {"previous_service": state, "temporary_service": started, "usb_suspended": True}
+
+    def login():
+        require(node_request("remote-run", host=ip, password=password, identity=identity).get("ok") is True,
+                "Remote board identity not verified")
+        time.sleep(.3)
+        return {"authenticated": True, "usb_fixture_identity_verified": True}
+
+    def reject():
+        wrong = secrets.token_hex(4)
+        while wrong == password:
+            wrong = secrets.token_hex(4)
+        require(node_request("reject-password", host=ip, password=wrong).get("rejected") is True,
+                "Wrong password not explicitly rejected")
+        time.sleep(.3)
+        # Prove the listener remains usable after the failed login.
+        login()
+        return {"explicit_rejection": True, "valid_login_after_rejection": True}
+
+    def reconnect():
+        for _ in range(reconnects):
+            login()
+        return {"cycles": reconnects, "identity_verified_each_cycle": True}
+
+    sample = bytes(range(256)) * 8
+
+    def with_connection(action):
+        conn = WebReplConnection(ip, password)
+        try:
+            conn.connect()
+            rc, data, stderr = conn.exec_code("with open(" + repr(identity_path) + ",'r') as f: print(f.read())",
+                                              stream_stdout=False)
+            require(rc == 0 and not stderr and data.strip() == token.encode(), "Wrong remote board")
+            return action(conn)
+        finally:
+            conn.close()
+            time.sleep(.3)
+
+    def upload():
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "payload.bin"
+            source.write_bytes(sample)
+            def transfer(conn):
+                require(conn.upload_file(source, payload_path) == 0, "Production upload failed")
+                rc, data, stderr = conn.exec_code("import binascii; print(binascii.hexlify(open(" +
+                    repr(payload_path) + ",'rb').read()).decode())", stream_stdout=False)
+                require(rc == 0 and not stderr and data.strip() == sample.hex().encode(), "Remote bytes differ")
+            with_connection(transfer)
+        return {"bytes": len(sample), "sha256": hashlib.sha256(sample).hexdigest(),
+                "method": "production upload (binary or supported fallback)"}
+
+    def download():
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "download.bin"
+            def transfer(conn):
+                require(conn.get_file(payload_path, target) == 0 and target.read_bytes() == sample,
+                        "Production binary download differs")
+            with_connection(transfer)
+        return {"bytes": len(sample), "sha256": hashlib.sha256(sample).hexdigest(),
+                "method": "production binary download with final ACK"}
+
+    def cleanup():
+        failures = []
+        if suspended:
+            try:
+                session.send(action="resume")
+                session.event("resumed")
+            except Exception:
+                raise RuntimeError("USB resume failed; do not assume cleanup") from None
+        require(device_identity(session) == board_id, "USB board changed; refusing cleanup")
+        if owned:
+            try:
+                # Known files only. Never recurse or remove unrelated paths.
+                session.code("import os\nfor p in " + repr([payload_path, identity_path]) +
+                    ":\n try: os.remove(p)\n except OSError as e:\n  if e.args[0] != 2: raise\nos.rmdir(" + repr(remote) + ")")
+            except Exception:
+                failures.append("owned files")
+        if started:
+            try:
+                session.code("import webrepl; webrepl.stop()")
+            except Exception:
+                failures.append("temporary WebREPL")
+        if original_active is not None:
+            try:
+                if joined:
+                    session.code("_qa_sta.disconnect()")
+                if original_active == 0:
+                    session.code("_qa_sta.active(False)")
+                state = session.code("print(int(_qa_sta.active()),int(_qa_sta.isconnected()))").split()
+                require(state == [str(original_active), str(original_connected)], "WLAN state not restored")
+                if original_connected:
+                    require(valid_ip(session.code("print(_qa_sta.ifconfig()[0])")) == original_ip,
+                            "Original WLAN IP not restored")
+                    if original_service is not None:
+                        current = node_request("parse-status", raw=session.code(node_request("status-script")["script"]))
+                        require(current == original_service, "Original listener state not restored")
+                elif started:
+                    require(session.code("import webrepl; print(int(webrepl.listen_s is None))").strip() == "1",
+                            "Temporary WebREPL still active")
+            except Exception:
+                failures.append("WLAN/listener restoration")
+        if failures:
+            raise RuntimeError("Cleanup failed: " + ", ".join(failures))
+        marker = secrets.token_hex(8)
+        require(session.code("print(" + repr(marker) + ")").strip() == marker, "USB REPL not reusable")
+        return {"usb_identity_verified": True, "usb_reusable": True, "owned_files_removed": owned,
+                "temporary_service_stopped": started, "wlan_state_restored": original_active is not None}
+
+    try:
+        guarded("HIL-030 Wi-Fi scan and connection", wifi)
+        guarded("HIL-031 WebREPL runtime setup", prepare)
+        guarded("HIL-032 WebREPL authentication and board identity", login)
+        guarded("HIL-033 WebREPL wrong password rejection", reject)
+        guarded("HIL-034 WebREPL reconnect", reconnect)
+        guarded("HIL-035 WebREPL upload", upload)
+        guarded("HIL-036 WebREPL download", download)
+    finally:
+        # Cleanup is part of qualification, not an optional best effort.
+        guarded("HIL-037 wireless cleanup and USB recovery", cleanup)
