@@ -8,7 +8,7 @@
 
 const vscode = require('vscode');
 const path = require('path');
-const { createBackup, journal } = require('./firmwareBackup');
+const { createBackup, journal, compareAfter } = require('./firmwareBackup');
 const { execFile } = require('child_process');
 const { getVenvPythonPathFolder, getVenvToolPath } = require('./commonFxn');
 const { selectDetectedBoard, sameDetectedBoard, validVersion } = require('./firmwareSafety');
@@ -172,7 +172,10 @@ async function flashFirmware(outputChannel, context) {
         outputChannel.appendLine('mpflash exited successfully; runtime identity is UNVERIFIED until the follow-up probe completes.');
         const after = await probeRuntime(selected.port, initialUsb, guard);
         const receipt = verifyRuntime({ before, after, board: selected.board, channel: 'standard', version });
+        const filesystem = await compareAfter(backup, selected.port, initialUsb, guard);
         await journal(backup,'write-observed');
+        outputChannel.appendLine('Filesystem comparison: ' + JSON.stringify(filesystem));
+        if (!filesystem.unchanged) vscode.window.showWarningMessage('Device filesystem changed. Review the saved backup before restoring files.');
         outputChannel.appendLine('Runtime observation: ' + JSON.stringify(receipt));
         vscode.window.showWarningMessage('Same MCU and runtime board observed; version ' + receipt.version +
             '. Exact image and flash readback are unverified. No verified installation recorded.');
