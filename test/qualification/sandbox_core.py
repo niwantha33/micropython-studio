@@ -815,7 +815,7 @@ def run_sandbox(config, emit):
     finally:
         cleanup = []
         if started_webrepl:
-            cleanup.append(("runtime WebREPL", "import webrepl; webrepl.stop()"))
+            cleanup.append(("runtime WebREPL", "import webrepl; webrepl.stop(); webrepl.listen_s = None; webrepl.client_s = None"))
         if created:
             cleanup.append(("owned files", cleanup_script(remote)))
         if joined or wlan_was_active == 0:
