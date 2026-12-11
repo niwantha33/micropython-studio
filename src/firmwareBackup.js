@@ -65,10 +65,11 @@ function validateEntries(entries) {
     if (!Array.isArray(entries) || entries.length > MAX_ENTRIES) throw new Error('Invalid backup entry count');
     let total = 0;
     const names = new Map();
+    const exactNames = new Map();
     for (const e of entries) {
         if (!e || !validPath(e.path) || names.has(e.path.toLowerCase())) throw new Error('Invalid or colliding backup path');
         const parent = e.path.slice(0,e.path.lastIndexOf('/'));
-        if (parent && names.get(parent.toLowerCase()) !== 'directory') throw new Error('Missing backup parent directory');
+        if (parent && exactNames.get(parent) !== 'directory') throw new Error('Missing backup parent directory');
         if (e.type === 'file') {
             if (typeof e.data !== 'string' || e.data.length > MAX_BYTES * 2 || !validDigest(e.sha256)) throw new Error('Invalid backup file');
             const bytes = Buffer.from(e.data,'base64');
@@ -77,6 +78,7 @@ function validateEntries(entries) {
             if (total > MAX_BYTES) throw new Error('Backup byte limit');
         } else if (e.type !== 'directory') throw new Error('Invalid backup entry type');
         names.set(e.path.toLowerCase(), e.type);
+        exactNames.set(e.path, e.type);
     }
     return total;
 }
