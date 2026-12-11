@@ -13,6 +13,7 @@ const { selectDetectedBoard, sameDetectedBoard, validVersion } = require('./firm
 const connectionManager = require('./connectionManager');
 const { usbIdentity, sameUsbIdentity, picoProfile, scanUsb } = require('./firmwareIdentity');
 const { probeRuntime, verifyRuntime, runtimeMatchesBoard } = require('./firmwareRuntime');
+const { acquireFirmwareOperation } = require('./firmwareOperation');
 let flashInProgress = false;
 
 const FIRMWARE_VERSIONS = [
@@ -107,6 +108,11 @@ async function flashFirmware(outputChannel) {
         vscode.window.showWarningMessage('A standard firmware operation is already in progress.');
         return null;
     }
+    const release = acquireFirmwareOperation();
+    if (!release) {
+        vscode.window.showWarningMessage('Another firmware operation is in progress.');
+        return null;
+    }
     flashInProgress = true;
     try {
         const mpflashExe = getVenvToolPath(getVenvPythonPathFolder(), 'mpflash');
@@ -164,6 +170,7 @@ async function flashFirmware(outputChannel) {
         return null;
     } finally {
         flashInProgress = false;
+        release();
     }
 }
 
@@ -248,6 +255,11 @@ async function inspectDebugFirmware(outputChannel) {
         vscode.window.showWarningMessage('Stop debugging and disconnect Studio REPL before inspecting firmware.');
         return;
     }
+    const release = acquireFirmwareOperation();
+    if (!release) {
+        vscode.window.showWarningMessage('Another firmware operation is in progress.');
+        return null;
+    }
     flashInProgress = true;
     try {
         const target = await pickBoard(await listBoards(outputChannel), outputChannel);
@@ -270,6 +282,6 @@ async function inspectDebugFirmware(outputChannel) {
     } catch (error) {
         outputChannel.appendLine('[ERROR] Debugger runtime inspection: ' + error.message);
         vscode.window.showErrorMessage('Debugger runtime inspection failed: ' + error.message);
-    } finally { flashInProgress = false; }
+    } finally { flashInProgress = false; release(); }
 }
 module.exports = { flashFirmware, downloadFirmware, inspectDebugFirmware };
