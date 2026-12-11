@@ -12,7 +12,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const { createBackup, journal } = require('./firmwareBackup');
+const { createBackup, journal, compareAfter } = require('./firmwareBackup');
 const { scanUsb, usbIdentity, sameUsbIdentity } = require('./firmwareIdentity');
 const { probeRuntime, runtimeMatchesBoard, verifyRuntime } = require('./firmwareRuntime');
 const { verifyEspBin } = require('./firmwareBinary');
@@ -335,7 +335,10 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             const after = await probeRuntime(settings.port, original, guard);
             const receipt = verifyRuntime({ before, after, board: settings.chipType });
             guard();
+            const filesystem = await compareAfter(backup,settings.port,original,guard);
             await journal(backup,'write-observed');
+            log('Filesystem comparison: ' + JSON.stringify(filesystem) + '\n');
+            if (!filesystem.unchanged) vscode.window.showWarningMessage('Device filesystem changed. Review the saved backup before restoring files.');
             log('Flash observation: ' + JSON.stringify({ ...receipt, writeReadbackVerified: true,
                 localImageSha256: digest, approvedImage: false, offset: row.offset }) + '\n');
             progress(100, 'Readback and runtime observed — image approval unverified');
