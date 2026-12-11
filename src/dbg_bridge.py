@@ -68,8 +68,12 @@ def say(**kw):
         sys.stdout.flush()
 
 
-def reader_loop(ser, stop_evt):
+def reader_loop(ser, stop_evt, stream_stats=None):
     buf = bytearray()
+    def account(key, count):
+        if stream_stats is not None:
+            with stream_stats["lock"]:
+                stream_stats[key] += count
     while not stop_evt.is_set():
         try:
             data = ser.read(128)
@@ -79,12 +83,14 @@ def reader_loop(ser, stop_evt):
             return
         if not data:
             continue
+        account('received_bytes', len(data))
         buf.extend(data)
         while buf:
             # Resynchronize before parsing, in this same read. A complete
             # handshake/breakpoint behind noise must not wait for more bytes.
             if buf[0] != 0xAA:
                 del buf[0]
+                account('discarded_bytes', 1)
                 continue
             if len(buf) < 3:
                 break
@@ -109,12 +115,14 @@ def reader_loop(ser, stop_evt):
 
             if not is_valid:
                 buf.pop(0)
+                account('discarded_bytes', 1)
                 continue
 
             total = 3 + n
             if len(buf) < total:
                 break
             payload = bytes(buf[3:total])
+            account('frame_bytes', total)
             if t == 0x01 and n == 3:
                 ip = payload[0] | (payload[1] << 8)
                 say(evt="trace", ip=ip, op=payload[2])
@@ -264,7 +272,9 @@ def main():
     say(evt="open", port=port)
 
     stop_evt = threading.Event()
-    t = threading.Thread(target=reader_loop, args=(ser, stop_evt), daemon=True)
+    stream_stats = {"lock": threading.Lock(), "received_bytes": 0,
+                    "discarded_bytes": 0, "frame_bytes": 0}
+    t = threading.Thread(target=reader_loop, args=(ser, stop_evt, stream_stats), daemon=True)
     t.start()
 
     try:
@@ -280,6 +290,11 @@ def main():
             op = msg.get("op")
             if op == "quit":
                 break
+            if op == "stream_stats":
+                with stream_stats["lock"]:
+                    snapshot = {k: v for k, v in stream_stats.items() if k != "lock"}
+                say(evt="stream_stats", **snapshot)
+                continue
             code = CMDS.get(op)
             if code is None and op not in ("set_bp", "clear_bp", "poke_local", "poke_global"):
                 say(evt="error", msg=f"unknown op: {op}")
