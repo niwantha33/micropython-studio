@@ -198,6 +198,40 @@ class QualificationReportTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Invalid native ring telemetry"):
             module.ring_snapshot(Session("1 32767 32768"))
 
+    def test_rta_transport_detects_loss_at_each_boundary(self):
+        import copy
+        spec = importlib.util.spec_from_file_location(
+            "hardware_rta_stress_test", SOURCE.parent / "hardware_rta_stress.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        before = {
+            "pump": {"revision": 2, "trace_drained": 100, "trace_written": 100,
+                     "trace_dropped": 0, "reply_dropped": 0},
+            "cdc": {"revision": 2, "accepted": 150, "completed": 150, "pending": 0,
+                    "submit_errors": 0, "callback_errors": 0, "xfer_errors": 0},
+            "host": {"received_bytes": 120, "discarded_bytes": 0, "frame_bytes": 120},
+        }
+        after = copy.deepcopy(before)
+        for part, fields in (("pump", ("trace_drained", "trace_written")),
+                             ("cdc", ("accepted", "completed")),
+                             ("host", ("received_bytes", "frame_bytes"))):
+            for key in fields:
+                after[part][key] += 110
+        self.assertEqual(module.verify_transport(before, after)["status"], "PASS")
+        self.assertEqual(module.verify_transport(None, None), {"status": "UNAVAILABLE"})
+        for part, key in (("pump", "trace_dropped"), ("pump", "reply_dropped"),
+                          ("cdc", "submit_errors"), ("cdc", "callback_errors"),
+                          ("cdc", "xfer_errors"), ("host", "discarded_bytes")):
+            damaged = copy.deepcopy(after)
+            damaged[part][key] += 1
+            with self.assertRaisesRegex(RuntimeError, "integrity failure"):
+                module.verify_transport(before, damaged)
+        damaged = copy.deepcopy(after)
+        damaged["host"]["received_bytes"] -= 22
+        damaged["host"]["frame_bytes"] -= 22
+        with self.assertRaisesRegex(RuntimeError, "integrity failure"):
+            module.verify_transport(before, damaged)
+
     def test_status_never_invents_pass(self):
         self.assertEqual(runner.feature_status([], {}), "NOT COVERED")
         self.assertEqual(runner.feature_status(["a"], {}), "NOT RUN")
