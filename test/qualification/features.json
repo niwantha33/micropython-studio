@@ -220,7 +220,9 @@
       ],
       "paths": [
         "package.json",
-        "src/extension.js"
+        "src/extension.js",
+        "test/runTest.js",
+        "test/extension.test.js"
       ],
       "critical": false
     },
@@ -249,7 +251,8 @@
       "id": "SANDBOX",
       "name": "Hardware sandbox orchestration / host-only safety",
       "python": [
-        "test_hardware_sandbox.py"
+        "test_hardware_sandbox.py",
+        "test_hardware_wifi.py"
       ],
       "js": [],
       "paths": [
@@ -260,7 +263,8 @@
         "test/qualification/hardware.py",
         "test/qualification/sandbox_auto.py",
         "test/qualification/qualify.py",
-        "test/qualification/sandbox_matrix.py"
+        "test/qualification/sandbox_matrix.py",
+        "test/qualification/hardware_wifi.py"
       ],
       "critical": true
     },
