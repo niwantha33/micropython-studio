@@ -78,14 +78,14 @@ async function pickVersion(boardName, stableOnly = false) {
 
 /**
  * Show a board selector from mpflash list results.
- * Falls back to manual text input if no boards found.
+ * Refuses ambiguous or absent targets; manual recovery is separate.
  * @returns {Promise<{port: string, board: string}|null>}
  */
 async function pickBoard(boards, outputChannel) {
     const detected = boards.map(b => selectDetectedBoard(b, boards)).filter(Boolean);
     if (!detected.length) {
         outputChannel.appendLine('No unambiguous supported board detected. Use the board-specific manual recovery instructions.');
-        vscode.window.showWarningMessage('No verified board selection is available. Automatic flashing is blocked; use the exact board recovery instructions.');
+        vscode.window.showWarningMessage('No unambiguous detected board is available. Automatic flashing is blocked; use the exact board recovery instructions.');
         return null;
     }
     const pick = await vscode.window.showQuickPick(detected.map(board => ({
