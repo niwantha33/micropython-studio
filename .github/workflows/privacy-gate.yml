@@ -29,6 +29,8 @@ jobs:
         run: python -m unittest discover -s scripts -p 'test_privacy_gate.py'
       - name: Public evidence export regression tests
         run: python -m unittest discover -s scripts -p 'test_public_qualification.py'
+      - name: Historical audit regression tests
+        run: python -m unittest discover -s scripts -p 'test_history_privacy_audit.py'
       - name: Scan without publishing sensitive findings
         run: python scripts/privacy_gate.py --ci
   current-source-audit:
