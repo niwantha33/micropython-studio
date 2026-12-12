@@ -15,10 +15,10 @@ python -m unittest discover -s scripts -p test_privacy_gate.py
 python scripts/privacy_gate.py --staged --with-secrets
 ```
 
-Optional local pre-commit integration: first check the existing Git hooks;
-if none need preserving, set `git config core.hooksPath .githooks`.
-On Windows, install Git for Windows and make Python and Gitleaks available
-on PATH. The hook is not automatically installed and can be bypassed.
+Optional local pre-commit integration: review existing Git hooks first, install
+pre-commit (`python -m pip install pre-commit`), then run `pre-commit install`.
+Make Python and Gitleaks available on PATH. The hook is not automatically
+installed and can be bypassed. Do not replace existing hooks without review.
 
 ## Server gate and history audit
 
