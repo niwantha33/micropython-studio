@@ -19,7 +19,8 @@ const { isSavedUsbPort } = require('./devicePortSelection');
 const { getVenvPythonPathFolder, getVenvPythonPath, getVenvToolPath, getConfigValue, updateCfgComponent, redactDevicePort } = require('./commonFxn');
 const { DeviceFileExplorerProvider, readDeviceFile, deleteDeviceFile, deleteDeviceFolder, renameDeviceFile, uploadToDeviceFolder, newDeviceFolder } = require('./deviceFileExplorer');
 const { openPackageManager, openCircuitPythonPackageManager } = require('./packageManager');
-const { flashFirmware, downloadFirmware } = require('./flashFirmware');
+const { downloadFirmware } = require('./flashFirmware');
+const { BLOCKED_MESSAGE } = require('./firmwareReleasePolicy');
 const { openDeviceDashboard } = require('./deviceDashboard');
 const { openDeviceTerminal } = require('./deviceTerminal');
 const connectionManager = require('./connectionManager');
@@ -1919,14 +1920,9 @@ function activate(context) {
                     type: 'recovery'
                 },
                 {
-                    label: '$(warning) Expert: Standard MicroPython flash (unverified image)',
-                    description: 'Legacy mpflash workflow; not a managed verified install',
-                    type: 'standard'
-                },
-                {
-                    label: '$(warning) Expert: ESP binary flash (unverified image)',
-                    description: 'Limited structural preflight; not a managed verified install',
-                    type: 'esp'
+                    label: '$(shield) Flash / erase disabled in this release',
+                    description: 'Use board-specific publisher instructions; FW-09 qualification pending',
+                    type: 'blocked'
                 }
             ], { placeHolder: 'Firmware Manager — choose firmware channel and operation' });
             if (!pick) return;
@@ -1963,16 +1959,7 @@ function activate(context) {
             } else if (pick.type === 'debug' || pick.type === 'experimental') {
                 await vscode.commands.executeCommand('micropython-ide.flashDebugFirmware', pick.type);
             } else {
-                const answer = await vscode.window.showWarningMessage(
-                    'Managed firmware flashing is not yet qualified. This expert operation cannot prove the exact firmware image and physical board match. Back up files and follow the publisher instructions.',
-                    { modal: true }, 'Continue to Expert Tool');
-                if (answer !== 'Continue to Expert Tool') return;
-                if (pick.type === 'standard') {
-                    await flashFirmware(outputChannel, context);
-                } else if (pick.type === 'esp') {
-                    const { openEspFlashTool } = require('./espFlashTool');
-                    openEspFlashTool(context, outputChannel, gRemoteDevicePort);
-                }
+                vscode.window.showWarningMessage(BLOCKED_MESSAGE);
             }
         })
     );
