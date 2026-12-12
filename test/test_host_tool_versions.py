@@ -13,10 +13,10 @@ from host_tool_versions import read_pins, check_pins
 class HostToolVersionsTests(unittest.TestCase):
     def test_shipped_baseline_is_exact_and_includes_runtime_tools(self):
         pins = read_pins(ROOT / "requirements.txt")
-        self.assertEqual(set(pins), {"pyserial", "esptool", "mpremote", "mpflash",
+        self.assertEqual(set(pins), {"pyserial", "esptool", "mpremote",
                          "circup", "websocket-client", "digi-xbee", "adafruit-ampy",
-                         "requests", "code2flow"})
-        self.assertEqual(pins["mpflash"], "1.29.4")
+                         "requests", "code2flow", "setuptools"})
+        self.assertNotIn("mpflash", pins)
         self.assertEqual(check_pins(pins, lookup=pins.__getitem__), [])
 
     def test_missing_and_wrong_versions_fail_closed(self):
@@ -31,6 +31,11 @@ class HostToolVersionsTests(unittest.TestCase):
         self.assertIn("NOT INSTALLED", failures[1])
         self.assertEqual(check_pins(pins, ["unknown"], lookup=lookup),
                          ["Unknown host tool: unknown"])
+
+    def test_retired_dependency_blocks_full_environment_validation(self):
+        pins = {"circup": "3.2.1"}
+        installed = {**pins, "mpflash": "1.29.4", "diskcache": "5.6.3"}
+        self.assertEqual(len(check_pins(pins, lookup=installed.__getitem__)), 2)
 
     def test_unpinned_duplicate_and_empty_manifests_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
