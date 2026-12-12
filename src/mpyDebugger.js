@@ -360,7 +360,11 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
     const script = path.join(context.extensionPath, 'src', 'dbg_bridge.py');
     const pyCmd = venvPython || (process.platform === 'win32' ? 'python' : 'python3');
     const workspaceFolder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0] ? vscode.workspace.workspaceFolders[0].uri.fsPath : '';
-    let bridge = spawn(pyCmd, [script, port, workspaceFolder], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const connection = require('./connectionManager');
+    const shared = connection.sharedSerial && connection.isConnected &&
+        require('./devicePortSelection').samePort(connection.portName, port);
+    let bridge = shared ? require('./sharedDebugBridge').createSharedDebugBridge(connection, port) :
+        spawn(pyCmd, [script, port, workspaceFolder], { stdio: ['pipe', 'pipe', 'pipe'] });
 
     activeBridge = bridge;
     const child = bridge;

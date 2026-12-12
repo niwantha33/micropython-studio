@@ -71,8 +71,8 @@ class NativeMicroPythonAdapter {
                 category: 'console',
                 output: 'MicroPython Studio ' + (build.version || 'development') +
                     ' (commit ' + (build.commitShort || 'unknown') + ')\n' +
-                    'Attached to MicroPython debug CDC ' + this.config.debugPort +
-                    '. Breakpoints are armed; run your program on the separate REPL port ' +
+                    (this.config.sharedSerial ? 'Attached to shared serial ' : 'Attached to MicroPython debug CDC ') + this.config.debugPort +
+                    '. Breakpoints are armed; run your program on the REPL port ' +
                     (this.config.replPort || '(not selected)') +
                     '. Attach does not automatically execute main.py or functions.\n'
             });
@@ -214,7 +214,14 @@ class NativeMicroPythonAdapter {
                     break;
                 case 'launch':
                 case 'attach':
-                    if (!this.config.debugPort) throw new Error('Dedicated debugger COM port is required.');
+                    if (!this.config.debugPort) throw new Error('Debugger connection is required.');
+                    if (this.config.sharedSerial === true) {
+                        const connection = require('./connectionManager');
+                        if (!connection.sharedSerial || !connection.isConnected ||
+                            !require('./devicePortSelection').samePort(connection.portName, this.config.debugPort)) {
+                            throw new Error('Open experimental shared serial session first.');
+                        }
+                    }
                     connectNativeDebugger(this.context, this.config.debugPort, this.venvPython, evt => this._onBridgeEvent(evt));
                     this.connected = true;
                     this.respond(request);
@@ -336,7 +343,12 @@ function registerNativeDebugger(context, getReplPort, getPython) {
                     );
                     return undefined;
                 }
-                const debugPort = await resolveDebugPort(folder, repl, config.debugPort);
+                const connection = require('./connectionManager');
+                const shared = connection.sharedSerial && connection.isConnected &&
+                    require('./devicePortSelection').samePort(connection.portName, repl);
+                if (config.sharedSerial === true && !shared) throw new Error('Open the experimental shared serial session first.');
+                const debugPort = shared ? repl : await resolveDebugPort(folder, repl, config.debugPort);
+                config.sharedSerial = !!shared;
                 if (!debugPort) return undefined;
                 config.replPort = repl;
                 config.debugPort = debugPort;

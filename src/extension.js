@@ -1517,6 +1517,48 @@ function activate(context) {
 
     // Native VS Code Run & Debug uses the existing firmware-first debug bridge.
     context.subscriptions.push(
+        vscode.commands.registerCommand('micropython-ide.connectSharedSerial', async () => {
+            try {
+                const port = gRemoteDevicePort;
+                if (!port || !(/^(?:COM[1-9][0-9]*|\/dev\/[^\s]+)$/i.test(port))) throw new Error('Select the physical ESP32 serial port first.');
+                if (gDeviceFirmware === 'CircuitPython') throw new Error('Requires MicroPython shared serial candidate firmware.');
+                if (connectionManager.isConnected || connectionManager.daemonProcess) throw new Error('Close/disconnect the existing Studio connection first.');
+                const consent = await vscode.window.showWarningMessage(
+                    'Experimental ESP32-C3 native USB / classic ESP32 UART0. Confirm candidate credit-revision-2 firmware, idle friendly REPL, empty input line and no other serial tool. Hardware reset required after disconnect.',
+                    { modal: true }, 'Connect Shared Serial');
+                if (consent !== 'Connect Shared Serial') return;
+                await connectionManager.connect(port, 115200, { sharedSerial: true, confirmIdle: true });
+                const result = await connectionManager.runCodeSilently('import mpy_studio_mux_start; mpy_studio_mux_start.start()');
+                if (result.stderr && result.stderr.trim()) throw new Error(result.stderr);
+                await openDeviceTerminal(context, port);
+                await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], {
+                    type: 'micropython-studio', request: 'attach',
+                    name: 'MicroPython Studio: Shared Serial (Experimental)',
+                    replPort: port, debugPort: port, sharedSerial: true
+                });
+            } catch (error) {
+                if (connectionManager.sharedSerial) {
+                    try { await connectionManager.disconnect(); } catch (_) {}
+                }
+                vscode.window.showErrorMessage('Shared serial: ' + error.message);
+            }
+        }),
+        vscode.commands.registerCommand('micropython-ide.confirmSharedSerialReset', async () => {
+            if (!gRemoteDevicePort) return;
+            const consent = await vscode.window.showWarningMessage(
+                'Disconnect Studio and physically reset the board first. Confirm only after the hardware reset is complete.',
+                { modal: true }, 'Board Reset Completed');
+            if (consent !== 'Board Reset Completed') return;
+            try { connectionManager.confirmSharedReset(gRemoteDevicePort); }
+            catch (error) { vscode.window.showErrorMessage(error.message); }
+        }),
+        vscode.commands.registerCommand('micropython-ide.disconnectSharedSerial', async () => {
+            if (!connectionManager.sharedSerial) return;
+            try {
+                await connectionManager.disconnect();
+                vscode.window.showInformationMessage('Shared serial disconnected. Reset the board before reconnecting.');
+            } catch (error) { vscode.window.showErrorMessage(error.message); }
+        }),
         vscode.commands.registerCommand('micropython-ide.startDebug', async () => {
             await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], {
                 type: 'micropython-studio',
@@ -2014,6 +2056,10 @@ function activate(context) {
 
             const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
             const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
+            if (connectionManager.sharedSerial) {
+                vscode.window.showWarningMessage('Whole-device download is not yet available in shared serial mode. Use Device Files to download individual files, or disconnect and reset first.');
+                return;
+            }
             const dlArgs = [scriptPath, '--python', venvPython, 'download', '--port', gRemoteDevicePort, '--dest', dest];
 
             _runDownloadQueued(venvPython, dlArgs);

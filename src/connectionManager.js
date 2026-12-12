@@ -64,6 +64,8 @@ class ConnectionManager extends EventEmitter {
     constructor() {
         super();
         this.portName = null;
+        this.sharedSerial = false;
+        this._sharedResetRequired = new Set();
         this.isConnected = false;
         
         this.daemonProcess = null;
@@ -84,13 +86,20 @@ class ConnectionManager extends EventEmitter {
         this._connectingPort = null;
     }
 
-    async connect(portName, baudRate = 115200) {
+    async connect(portName, baudRate = 115200, options = {}) {
+        if (options.sharedSerial === true && options.confirmIdle !== true) throw new Error('Confirm idle friendly REPL before shared serial activation.');
+        if (this.sharedSerial && this.isConnected && require('./devicePortSelection').samePort(this.portName, portName)) return;
+        if (this.sharedSerial && this.isConnected) throw new Error('Disconnect shared serial before changing ports.');
+        if (this._sharedResetRequired.has(String(portName).trim().toUpperCase())) throw new Error('Shared serial session ended. Reset the board and use Confirm Shared Serial Reset before reconnecting.');
         if (this._connectPromise) {
-            if (this._connectingPort === portName) return this._connectPromise;
+            if (this._connectingPort === portName) {
+                if (options.sharedSerial === true) throw new Error('Wait for the existing connection attempt before changing transport.');
+                return this._connectPromise;
+            }
             try { await this._connectPromise; } catch (_) { /* retry the requested port */ }
         }
         this._connectingPort = portName;
-        const task = this._connectInternal(portName, baudRate);
+        const task = this._connectInternal(portName, baudRate, options);
         this._connectPromise = task;
         try { return await task; }
         finally {
@@ -101,9 +110,10 @@ class ConnectionManager extends EventEmitter {
         }
     }
 
-    async _connectInternal(portName, baudRate) {
+    async _connectInternal(portName, baudRate, options = {}) {
         logMsg(`[ConnectionManager] Connecting to port ${portName}...`);
-        if (this.isConnected && this.portName === portName) {
+        if (this.isConnected && this.portName === portName &&
+            (options.sharedSerial !== true || this.sharedSerial)) {
             logMsg(`[ConnectionManager] Already connected to ${portName}`);
             return;
         }
@@ -114,6 +124,7 @@ class ConnectionManager extends EventEmitter {
         }
 
         this.portName = portName;
+        this.sharedSerial = options.sharedSerial === true;
 
         // Never kill a live PID from a lock file. It may belong to another
         // Studio window or a legitimate serial owner.
@@ -212,7 +223,9 @@ class ConnectionManager extends EventEmitter {
             // Send initialization config
             const vscode = require('vscode');
             const verbose = vscode.workspace.getConfiguration('micropython-studio').get('verboseLogging', false);
-            const initConfig = { port: portName, baudrate: baudRate, verbose: verbose };
+            const initConfig = { port: portName, baudrate: baudRate, verbose: verbose,
+                ...(this.sharedSerial ? { shared_serial: true, confirm_idle_friendly_repl: true } : {}) };
+            if (this.sharedSerial) this._sharedResetRequired.add(String(portName).trim().toUpperCase());
             logMsg(`[ConnectionManager] Sending initConfig: ${JSON.stringify(initConfig)}`);
             daemon.stdin.write(JSON.stringify(initConfig) + '\n', err => {
                 if (err) settle(err);
@@ -238,6 +251,18 @@ class ConnectionManager extends EventEmitter {
                     if (this.listenerCount('error')) this.emit('error', error);
                 }
                 break;
+            case 'debug_event':
+                if (this.sharedSerial && msg.event && typeof msg.event.evt === 'string') this.emit('debug-event', msg.event);
+                break;
+            case 'transport_lost': {
+                const error = new Error(msg.message || 'Shared serial transport lost. Hardware reset required.');
+                this.emit('debug-event', { evt: 'transport_lost', msg: error.message });
+                this._daemonGone(error);
+                if (!connected) reject(error);
+                if (this.listenerCount('error')) this.emit('error', error);
+                void this.disconnect().catch(() => {});
+                break;
+            }
             case 'terminal_data':
                 if (msg.data) {
                     const buf = Buffer.from(msg.data, 'base64');
@@ -396,6 +421,7 @@ class ConnectionManager extends EventEmitter {
     }
 
     async suspend() {
+        if (this.sharedSerial) throw new Error('Shared serial does not allow external port handoff. Use Device Files.');
         if (!this.isConnected) return;
         if (this.isSuspended) return;
         await this._requestTransition('suspend');
@@ -423,6 +449,10 @@ class ConnectionManager extends EventEmitter {
 
     _daemonGone(error) {
         this.stopAutoResumeCheck();
+        if (this.sharedSerial) {
+            this.sharedSerial = false;
+            this.emit('debug-event', { evt: 'closed', msg: error.message });
+        }
         this.isScriptRunning = false;
         this._rejectForegroundStart(error);
         this.isConnected = false;
@@ -456,14 +486,27 @@ class ConnectionManager extends EventEmitter {
                     daemon.removeListener('close', closed);
                     reject(new Error('Serial daemon did not exit; its COM handle may still be open.'));
                 }, 1000);
-            }, 2500);
+            }, this.sharedSerial ? 5500 : 2500);
             daemon.once('close', closed);
-            try { if (!daemon.killed) daemon.kill(); } catch (error) {
+            try {
+                if (this.sharedSerial && !daemon.stdin.destroyed) daemon.stdin.end();
+                else if (!daemon.killed) daemon.kill();
+            } catch (error) {
                 clearTimeout(deadline);
                 daemon.removeListener('close', closed);
                 reject(error);
             }
         });
+    }
+
+    confirmSharedReset(port) {
+        if (this.daemonProcess || this.isConnected || this._connectPromise) throw new Error('Disconnect before confirming hardware reset.');
+        this._sharedResetRequired.delete(String(port).trim().toUpperCase());
+    }
+
+    sendSharedDebug(command) {
+        if (!this.sharedSerial || !this.isConnected || !this.daemonProcess) throw new Error('Shared debugger is disconnected.');
+        this.daemonProcess.stdin.write(JSON.stringify({ action: 'mux_debug', command }) + '\n');
     }
 
     // Never auto-reconnect a suspended REPL behind the active upload owner.
@@ -507,6 +550,7 @@ l()
      * Reads a file from the device using hex-encoding chunked transfer.
      */
     async catFile(deviceFilePath) {
+        if (this.sharedSerial) return require('./sharedSerialFiles').read(this, deviceFilePath);
         const code = `
 import binascii as _b, sys as _s, time as _t
 try:
@@ -551,6 +595,7 @@ except Exception as _e:
      * Writes a file to the device using hex-encoding chunked transfer.
      */
     async writeFile(deviceFilePath, buffer) {
+        if (this.sharedSerial) return require('./sharedSerialFiles').write(this, deviceFilePath, buffer);
         const hexStr = buffer.toString('hex');
         const chunks = [];
         for (let i = 0; i < hexStr.length; i += 1024) {
@@ -760,7 +805,7 @@ except Exception as e:
     /**
      * Executes code programmatically via raw paste in the background daemon.
      */
-    async runCodeSilently(codeString) {
+    async runCodeSilently(codeString, executionTimeout) {
         if (!this.isConnected || !this.daemonProcess) throw new Error('Not connected');
         if (this.isScriptRunning || this._foregroundPending) {
             throw new Error('MCU program is running. Press Ctrl+C in Shell before probing or transferring files.');
@@ -771,7 +816,8 @@ except Exception as e:
         const cmd = {
             action: 'run_code',
             id: reqId,
-            code: codeString
+            code: codeString,
+            ...(executionTimeout === undefined ? {} : { execution_timeout: executionTimeout })
         };
 
         return new Promise((resolve, reject) => {

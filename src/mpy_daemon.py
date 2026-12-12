@@ -444,7 +444,11 @@ class MpyDaemon:
         time.sleep(0.1)
         
         # Flush input
-        if self.serial.in_waiting > 0:
+        if self.shared_serial:
+            with self._rx_lock:
+                self._rx_queue.clear()
+                self._read_buf = b""
+        elif self.serial.in_waiting > 0:
             self.serial.read(self.serial.in_waiting)
 
         # Enter raw REPL
@@ -454,9 +458,14 @@ class MpyDaemon:
     def exit_raw_repl(self):
         self.serial.write(b'\r\x02')
         try:
-            self._read_until(b'>>>', timeout=1.0)
-        except:
-            pass
+            self._read_until(b'>>> ' if self.shared_serial else b'>>>', timeout=2.0 if self.shared_serial else 1.0)
+        except Exception as error:
+            if self.shared_serial:
+                self.mux._fault("Cannot recover friendly REPL: " + str(error))
+                raise
+        if self.shared_serial:
+            # Do not race the daemon RX thread by reading its logical endpoint.
+            return
         try:
             while self.serial.in_waiting > 0:
                 self.serial.read(self.serial.in_waiting)
@@ -661,8 +670,11 @@ class MpyDaemon:
             try:
                 if self.serial and self.serial.is_open:
                     self.exit_raw_repl()
-            except Exception:
-                pass
+                elif self.shared_serial and failure is None:
+                    failure = "Shared serial session lost before REPL recovery"
+            except Exception as error:
+                if self.shared_serial and failure is None:
+                    failure = str(error)
             with self._state_lock:
                 self._foreground_executing = False
                 self._foreground_active = False
@@ -738,6 +750,7 @@ class MpyDaemon:
 
             with self._lock:
                 self.in_raw_repl = True
+                recovered = False
                 try:
                     self.enter_raw_repl()
                     if generation != self._stop_generation:
@@ -749,6 +762,11 @@ class MpyDaemon:
                         raise ValueError("Invalid raw execution timeout")
                     stdout, stderr = (self.exec_raw_paste(code) if timeout == 5
                                       else self.exec_raw_paste(code, timeout=timeout))
+                    if self.shared_serial:
+                        # Never acknowledge successful file/run operation until
+                        # the friendly prompt has been observed.
+                        self.exit_raw_repl()
+                        recovered = True
                     self.send_event("run_result", {
                         "id": req_id,
                         "success": True,
@@ -763,7 +781,8 @@ class MpyDaemon:
                     })
                 finally:
                     try:
-                        self.exit_raw_repl()
+                        if not recovered and (not self.shared_serial or self.mux.active):
+                            self.exit_raw_repl()
                     except:
                         pass
                     self.in_raw_repl = False
