@@ -6,7 +6,8 @@ const vscode = require('vscode');
 const { findPythonCommand } = require('./pythonCommand');
 const path = require('path');
 const fs = require('fs').promises;
-const { runCommand } = require('./runCommand');
+const { runSetupCommand: runCommand } = require('./runCommand');
+const { listUsers, assertNoUsers, clearInterruptedUsers } = require('./environmentUse');
 const { getMicropythonStudioPath, getVenvPythonPath } = require('./commonFxn');
 const { inspectEnvironment, verifyBasePython, withSetupLock, prepareEnvironment } = require('./environmentMigration');
 const { readJournal, writeJournal, newAttempt, requiresRestart, requiresRepair, failureState } = require('./environmentRecovery');
@@ -25,7 +26,7 @@ function ensureIdle() {
     }
 }
 
-async function setupVirtualEnv(context, outputChannel) {
+async function setupVirtualEnv(context, outputChannel, options = {}) {
     const studio = getMicropythonStudioPath();
     const root = path.join(studio, '.venv');
     const python = getVenvPythonPath(root);
@@ -34,6 +35,17 @@ async function setupVirtualEnv(context, outputChannel) {
     let restartConfirmed = false;
     let attempt = null;
     let failure = null;
+    let stage = 'CHECK';
+    const report = (phase, message) => {
+        stage = phase;
+        outputChannel.appendLine('[Environment] ' + message);
+        if (options.progress) options.progress.report({ message });
+    };
+    const checkIdle = () => {
+        ensureIdle();
+        if (options.ensureIdle) options.ensureIdle();
+        assertNoUsers(studio);
+    };
 
     async function confirmRecovery() {
         if (restartConfirmed) return true;
@@ -53,7 +65,8 @@ async function setupVirtualEnv(context, outputChannel) {
     }
 
     async function validate() {
-        ensureIdle();
+        report('VALIDATE', 'Validating installed packages and Python compatibility...');
+        checkIdle();
         await runCommand(outputChannel, python, ['-I', '-m', 'pip', 'check'], studio);
         await runCommand(outputChannel, python, ['-I', checker], studio);
         const diagnosis = await inspectEnvironment(root, python);
@@ -62,17 +75,26 @@ async function setupVirtualEnv(context, outputChannel) {
 
     try {
         // Verify the shipped inputs before making any environment changes.
+        report('CHECK', 'Checking Studio installation and environment...');
         await fs.access(requirements);
         await fs.access(checker);
         return await withSetupLock(studio, async () => {
             ensureIdle();
+            if (options.ensureIdle) options.ensureIdle();
+            const users = listUsers(studio);
+            if (users.some(user => user.live)) throw new Error('Studio host tools are still active. Close device terminals and other Studio windows, then retry.');
+            if (users.length) {
+                if (!await confirmRecovery()) return null;
+                clearInterruptedUsers(studio);
+            }
+            checkIdle();
             const previous = await readJournal(studio);
             if (requiresRestart(previous) && !await confirmRecovery()) {
                 outputChannel.appendLine('Interrupted setup recovery deferred. Existing files preserved.');
                 return null;
             }
 
-            let forceRepair = requiresRepair(previous);
+            let forceRepair = options.forceRepair === true || requiresRepair(previous);
             const initial = await inspectEnvironment(root, python);
             // Never update a working environment in place. Reuse it only if
             // the actual shipped pins and compatibility checks already pass.
@@ -95,7 +117,7 @@ async function setupVirtualEnv(context, outputChannel) {
             const inspect = async () => {
                 const result = await inspectEnvironment(root, python);
                 if (forceRepair && result.state === 'COMPATIBLE') {
-                    return { state: 'INCOMPLETE', reason: 'Previous setup or dependency validation did not complete successfully.' };
+                    return { state: 'INCOMPLETE', reason: options.forceRepair ? 'You requested a clean environment repair.' : 'Previous setup or dependency validation did not complete successfully.' };
                 }
                 return result;
             };
@@ -104,7 +126,7 @@ async function setupVirtualEnv(context, outputChannel) {
                 const prepared = await prepareEnvironment({
                     root, python, inspect,
                     verifyCreated: () => inspectEnvironment(root, python),
-                    ensureIdle,
+                    ensureIdle: checkIdle,
                     consent: async (diagnosis) => {
                         const answer = await vscode.window.showWarningMessage(
                             'MicroPython Studio environment repair required. ' + diagnosis.reason +
@@ -113,23 +135,25 @@ async function setupVirtualEnv(context, outputChannel) {
                             { modal: true }, 'Repair Environment');
                         return answer === 'Repair Environment';
                     },
-                    basePython: async () => verifyBasePython(await findPythonCommand({
-                        pythonPath: getConfiguredPythonPath()
-                    })),
+                    basePython: async () => {
+                        report('PYTHON', 'Checking base CPython installation...');
+                        return verifyBasePython(await findPythonCommand({ pythonPath: getConfiguredPythonPath() }));
+                    },
                     beforeMutation: async () => {
                         // Persist intent before any rename, directory creation or installer.
+                        report('PRESERVE', 'Preparing safe environment replacement...');
                         const next = newAttempt();
                         await writeJournal(studio, next);
                         attempt = next;
                     },
                     onBackup: async (backup) => {
                         await save({ backup: path.basename(backup) });
-                        outputChannel.appendLine('Previous environment preserved in a unique .venv-backup directory.');
+                        report('PRESERVE', 'Previous environment safely preserved.');
                     },
                     create: async (host, destination) => {
                         await save({ phase: 'CREATE' });
-                        ensureIdle();
-                        outputChannel.appendLine('Creating clean Studio Python environment...');
+                        checkIdle();
+                        report('CREATE', 'Creating clean Python environment...');
                         await runCommand(outputChannel, host.command, [...host.args, '-I', '-m', 'venv', destination], studio);
                         await runCommand(outputChannel, python, ['-I', '-m', 'pip', 'install', '--upgrade', 'pip'], studio);
                     }
@@ -141,13 +165,14 @@ async function setupVirtualEnv(context, outputChannel) {
                 // A concurrent external edit may have changed the diagnosis.
                 // Do not mutate a compatible environment without a journal.
                 if (!attempt) throw new Error('Environment changed during setup. Run setup again.');
-                ensureIdle();
+                checkIdle();
                 await save({ phase: 'INSTALL' });
-                outputChannel.appendLine('Installing Studio host-tool requirements...');
+                report('INSTALL', 'Installing approved Python dependencies...');
                 await runCommand(outputChannel, python, ['-I', '-m', 'pip', 'install', '-r', requirements], studio);
                 await save({ phase: 'VALIDATE' });
                 await validate();
                 await save({ state: 'READY', phase: 'COMPLETE' });
+                report('COMPLETE', 'Environment verified and ready.');
                 vscode.window.showInformationMessage(prepared.backup || forceRepair
                     ? 'Environment repaired successfully. Previous backups preserved.'
                     : 'MicroPython Studio environment is ready.');
@@ -168,15 +193,24 @@ async function setupVirtualEnv(context, outputChannel) {
     } catch (error) {
         if (failure === 'FAILED') {
             outputChannel.appendLine('Installation did not complete. Previous backups and incomplete environment retained.');
+            const guidance = stage === 'INSTALL' ? 'Check internet access, proxy settings and available disk space.' :
+                stage === 'VALIDATE' ? 'Dependency validation failed. A fresh repair is required.' :
+                    'Check free disk space, permissions and whether another application holds the environment open.';
             const action = await vscode.window.showErrorMessage(
-                'Environment setup failed. Studio preserved existing files. Check internet access, disk space or permissions, then retry.',
-                'Retry Setup');
+                'Environment setup failed (' + stage + '). Existing files are preserved. ' + guidance,
+                'Retry Setup', 'Show Output');
+            if (action === 'Show Output') outputChannel.show(true);
             // The previous lease has been released. Retry starts a fresh preflight.
-            if (action === 'Retry Setup') return setupVirtualEnv(context, outputChannel);
+            if (action === 'Retry Setup') return setupVirtualEnv(context, outputChannel, options);
         } else if (failure === 'UNCERTAIN') {
-            vscode.window.showErrorMessage('Environment setup was interrupted. Restart your computer, then run Setup Development Environment again. Previous backups are preserved.');
+            const action = await vscode.window.showErrorMessage('Environment setup was interrupted. Restart your computer, then run Repair Development Environment. Previous backups are preserved.', 'Show Output');
+            if (action === 'Show Output') outputChannel.show(true);
         } else {
-            vscode.window.showErrorMessage('Environment setup failed: ' + error.message);
+            outputChannel.appendLine('[Environment] Setup stopped at ' + stage + '. Details are local; review before sharing.');
+            const action = await vscode.window.showErrorMessage('Environment setup stopped (' + stage + '). ' +
+                (error.code === 'ENOENT' ? 'Studio setup files are missing. Reinstall the extension.' :
+                    error.code === 'EACCES' || error.code === 'EPERM' ? 'Close other tools and check directory permissions.' : error.message), 'Show Output');
+            if (action === 'Show Output') outputChannel.show(true);
         }
         throw error;
     }
