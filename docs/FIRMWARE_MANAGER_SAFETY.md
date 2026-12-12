@@ -118,3 +118,32 @@ wrong write/readback results, cancellation, runtime mismatch, filesystem
 changes and recovery path collisions. No simulated successful write is
 a hardware result. FW-09 must establish actual device behavior and the
 remaining exact-image/rollback gates before managed release approval.
+
+
+## FW-10 exact debugger distribution routing
+
+All debugger download entry points (Start Debug → Download firmware,
+debugger panel, command palette and Firmware Manager) use one exact-board
+route allowlist. Sole distribution repository:
+https://github.com/niwantha33/micropython_live_dbg_firmware
+
+| Board | Approved release | Experimental destination |
+| --- | --- | --- |
+| Pico | None | TestBuilds/Pico |
+| Pico W | v2.6.0 pinned UF2 | TestBuilds/Picow |
+| Pico 2 | None | TestBuilds/Pico2 |
+| Pico 2 W | None | TestBuilds/Pico2w |
+| ESP32-S3 | None | v2.6.0-esp32s3-preview instructions or TestBuilds/ESP32S3 |
+| ESP32-S2/C3 | None | No debugger download |
+
+Weekly candidate directories are browse-only, not automatically downloaded
+or flashed. Check LATEST.json and VERSION.txt against the selected exact board
+and checksum. The December 7, 2026 distribution LATEST.json identifies all
+five candidate paths and marks all five hardware_validated=false. Pico W
+approved version, source commit, digest, binary name and page are checked
+against the one-time release workflow. A catalog mismatch blocks navigation.
+Normal MicroPython downloads use mpflash and are separate from the debugger
+distribution. Do not use the development source repository as a download
+destination. Release asset availability/actual bytes and installed desktop
+workflow must still be verified; this navigation audit is not physical
+firmware qualification.
