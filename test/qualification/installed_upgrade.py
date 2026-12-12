@@ -21,11 +21,26 @@ SCENARIOS = (
     "studio_workflows_after_upgrade", "no_automatic_backup_reactivation",
 )
 HEX = re.compile(r"[0-9a-f]{64}\Z")
+RETIRED = frozenset({"mpflash", "diskcache"})
 
 
 def require(value, message):
     if not value:
         raise ValueError(message)
+
+
+def baseline_retired(names):
+    observed = sorted(RETIRED.intersection(names))
+    require(observed, "Baseline must contain at least one actual retired package (MPFlash or DiskCache).")
+    return observed
+
+
+def validate_baseline_retired(receipt):
+    observed = receipt.get("retired_packages")
+    require(isinstance(observed, list) and observed and all(isinstance(name, str) for name in observed)
+            and observed == sorted(set(observed)) and set(observed) <= RETIRED,
+            "Invalid retired-package baseline; record a fresh baseline receipt.")
+    return observed
 
 
 def hash_file(file):
@@ -146,13 +161,13 @@ def main():
     require(not (studio / ".environment-setup.lock").exists(), "Close Studio and finish setup before inspection.")
     python, data = inspect(venv)
     names = set(data["names"])
-    retired = {"mpflash", "diskcache"}
+    retired = RETIRED
     if args.stage == "baseline":
         package = package_identity(args.vsix, args.installed_extension, "2.7.1")
-        require(retired <= names, "Baseline must have actual MPFlash and DiskCache installed.")
+        observed = baseline_retired(names)
         output(evidence, "rel14-baseline-", {
             "schema": 1, "baseline": package, "legacy_metadata_sha256": metadata(venv, data["version"]),
-            "python_version": data["version"], "status": "BASELINE_OBSERVED"})
+            "python_version": data["version"], "retired_packages": observed, "status": "BASELINE_OBSERVED"})
         return
     require(args.baseline is not None and args.baseline.resolve().parent == evidence
             and not args.baseline.is_symlink() and args.baseline.name.startswith("rel14-baseline-"),
@@ -161,6 +176,7 @@ def main():
     require(baseline.get("schema") == 1 and baseline.get("status") == "BASELINE_OBSERVED"
             and baseline.get("baseline", {}).get("version") == "2.7.1"
             and HEX.fullmatch(baseline.get("legacy_metadata_sha256", "")), "Invalid baseline receipt.")
+    observed = validate_baseline_retired(baseline)
     package = package_identity(args.vsix, args.installed_extension, "2.8.0")
     require(package["commit"] == git("rev-parse", "HEAD"), "Candidate must match exact checkout commit.")
     require(not retired.intersection(names), "Retired dependencies still installed.")
@@ -186,6 +202,7 @@ def main():
         "schema": 1, "status": "PASS", "scope": "WINDOWS_INSTALLED_OWNER_ATTESTED",
         "commit": package["commit"], "version": package["version"], "vsix_sha256": package["sha256"],
         "baseline_receipt_sha256": hash_file(args.baseline), "upgrade_from": "2.7.1",
+        "baseline_retired_packages": observed,
         "checks": {"installed_files": "PASS", "pins": "PASS", "pip_check": "PASS",
                    "retired_absent": "PASS", "journal": "PASS", "backup_metadata": "PASS"},
         "owner_scenarios": {name: "PASS" for name in SCENARIOS}

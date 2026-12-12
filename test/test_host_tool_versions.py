@@ -8,6 +8,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from host_tool_versions import read_pins, check_pins
+sys.path.insert(0, str(ROOT / "test" / "qualification"))
+from installed_upgrade import baseline_retired, validate_baseline_retired
 
 
 class HostToolVersionsTests(unittest.TestCase):
@@ -36,6 +38,21 @@ class HostToolVersionsTests(unittest.TestCase):
         pins = {"circup": "3.2.1"}
         installed = {**pins, "mpflash": "1.29.4", "diskcache": "5.6.3"}
         self.assertEqual(len(check_pins(pins, lookup=installed.__getitem__)), 2)
+
+    def test_installed_upgrade_accepts_each_retired_dependency_independently(self):
+        for names, expected in [
+            ({"mpflash", "pip"}, ["mpflash"]),
+            ({"diskcache", "pip"}, ["diskcache"]),
+            ({"mpflash", "diskcache"}, ["diskcache", "mpflash"]),
+        ]:
+            with self.subTest(names=names):
+                self.assertEqual(baseline_retired(names), expected)
+                self.assertEqual(validate_baseline_retired({"retired_packages": expected}), expected)
+        with self.assertRaises(ValueError):
+            baseline_retired({"pip", "mpremote"})
+        for invalid in [None, [], ["pip"], ["mpflash", "mpflash"], ["mpflash", "diskcache"], [{}]]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate_baseline_retired({"retired_packages": invalid})
 
     def test_unpinned_duplicate_and_empty_manifests_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
