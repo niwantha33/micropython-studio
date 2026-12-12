@@ -78,6 +78,12 @@ async function setupVirtualEnv(context, outputChannel, options = {}) {
         report('CHECK', 'Checking Studio installation and environment...');
         await fs.access(requirements);
         await fs.access(checker);
+        // Avoid publishing a maintenance lease if a covered operation is already active.
+        ensureIdle();
+        if (options.ensureIdle) options.ensureIdle();
+        if (listUsers(studio).some(user => user.live)) {
+            throw new Error('Studio host tools are still active. Close device terminals and other Studio windows, then retry.');
+        }
         return await withSetupLock(studio, async () => {
             ensureIdle();
             if (options.ensureIdle) options.ensureIdle();
