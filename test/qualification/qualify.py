@@ -3,6 +3,7 @@ import argparse
 import html
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -89,6 +90,81 @@ def js_suite_results(files, records):
                    else "NOT RUN", "tests": rows}
             for name, rows in grouped.items()}
 
+
+
+
+def safe_js_diagnostics(files, records, source_dir, commands, job):
+    """Public CI diagnostics are a projection of repository-owned test labels.
+
+    Never print report-supplied titles, errors, stacks, paths or process output.
+    For dynamic or hook failures use an allowlisted suite and event ordinal.
+    """
+    allowed = set(files)
+    states = {"pass", "fail", "pending"}
+    counts = {status: 0 for status in sorted(states)}
+    per_file = {}
+    failures = []
+    labels = {}
+    for name in sorted(allowed):
+        source = (source_dir / name).read_text(encoding="utf-8")
+        # Only literal labels from the committed test source may be emitted.
+        labels[name] = set(re.findall(
+            r"""\btest\s*\(\s*(['"])([A-Za-z0-9 ._:/(),+&=-]{1,180})\1\s*,""",
+            source))
+        labels[name] = {value for _, value in labels[name]}
+    if "extension.test.js" in labels:
+        for command in commands:
+            name = command.get("command")
+            if isinstance(name, str) and re.fullmatch(r"micropython-ide\.[A-Za-z0-9_-]+", name):
+                labels["extension.test.js"].add("registered " + name)
+                labels["extension.test.js"].add("executed " + name)
+    for row in records:
+        if not isinstance(row, dict) or row.get("status") not in states:
+            continue
+        state = row["status"]
+        counts[state] += 1
+        file = row.get("file")
+        if not isinstance(file, str) or file not in allowed:
+            file = "UNKNOWN_SUITE"
+        per_file[file] = per_file.get(file, 0) + 1
+        if state == "pass":
+            continue
+        title = row.get("title")
+        matches = [label for label in labels.get(file, set())
+                   if isinstance(title, str) and (title == label or title.endswith(" " + label))]
+        # Longest exact suffix is unambiguous for literal labels.
+        label = max(matches, key=lambda value: (len(value), value)) if matches else "UNMAPPED_TEST_OR_HOOK"
+        error = row.get("error")
+        reason = "UNCLASSIFIED"
+        if isinstance(error, str):
+            if "Timed out:" in error or "Timeout of " in error:
+                reason = "TIMEOUT"
+            elif "Expected values to be strictly equal" in error or "Expected values to be strictly deep-equal" in error:
+                reason = "ASSERT_EQUALITY"
+            elif "Refusing to run desktop checks" in error:
+                reason = "FIXTURE_HOME_MISMATCH"
+            elif "EPERM" in error or "EBUSY" in error:
+                reason = "FILE_ACCESS"
+            elif "ENOENT" in error:
+                reason = "MISSING_FILE_OR_COMMAND"
+        failures.append({"suite": file, "event": per_file[file], "test": label,
+                         "status": state.upper(), "reason": reason})
+    missing = sorted(allowed - set(per_file))
+    stage = "TEST_RESULTS_AVAILABLE" if records else "NO_TEST_RESULTS"
+    log = job.get("log", "")
+    if not records and isinstance(log, str):
+        if "Could not create isolated qualification Python" in log or "Isolated qualification Python did not execute" in log:
+            stage = "FIXTURE_PYTHON_SETUP"
+        elif "Failed to run VS Code extension tests" in log:
+            stage = "EXTENSION_HOST_LAUNCH_OR_EXIT"
+        elif "ESLint" in log or "eslint" in log:
+            stage = "LINT_OR_PRETEST"
+    print("VS Code diagnostic counts:", json.dumps(counts, sort_keys=True), flush=True)
+    print("VS Code diagnostic stage:", stage, flush=True)
+    for row in failures:
+        print("VS Code diagnostic:", json.dumps(row, sort_keys=True), flush=True)
+    if missing:
+        print("VS Code suites without results:", json.dumps(missing), flush=True)
 
 
 def command_evidence(commands, records):
@@ -220,11 +296,12 @@ def main():
         result_file.unlink(missing_ok=True)
         env = dict(os.environ, MPS_QUALIFY_JS_RESULTS=str(result_file), MPS_QUALIFY_PYTHON=sys.executable)
         results["VS Code suite"] = run_job("VS Code suite", argv, timeout=600, env=env)
+        records = []
+        commands = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["contributes"]["commands"]
         if result_file.exists():
             try:
                 records = json.loads(result_file.read_text(encoding="utf-8"))
                 js_results = js_suite_results(js_files, records)
-                commands = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["contributes"]["commands"]
                 command_rows = command_evidence(commands, records)
                 desktop_rows = desktop_workflow_evidence(records)
                 required = {"micropython-ide.refreshMcuSidebar", "micropython-ide.openMcuConfig",
@@ -241,6 +318,18 @@ def main():
         if not js_results or any(r["status"] != "PASS" for r in js_results.values()):
             if results["VS Code suite"]["status"] == "PASS":
                 results["VS Code suite"]["status"] = "ERROR"
+        if results["VS Code suite"]["status"] != "PASS":
+            try:
+                safe_js_diagnostics(js_files, records if isinstance(records, list) else [], TEST,
+                                    commands, results["VS Code suite"])
+                for row in command_rows:
+                    if row["registration_status"] != "PASS":
+                        print("VS Code command registration:", row["command"], row["registration_status"])
+                for row in desktop_rows:
+                    if row["status"] != "PASS":
+                        print("VS Code desktop evidence:", row["id"], row["status"])
+            except (OSError, ValueError, TypeError, KeyError):
+                print("VS Code diagnostics unavailable (details withheld)")
     audit_data = None
     try:
         audit_data = json.loads(results["Feature inventory audit"]["log"])
