@@ -33,7 +33,9 @@ function firmwareRoutes(boards, request) {
         }
         if (board.id === 'picow') {
             if (board.ready_for_release !== true || board.channel !== 'debug-release' ||
-                board.version !== 'v2.6.0' || board.download_url !== binary) throw new Error('Invalid approved Pico W release');
+                board.version !== 'v2.6.0' || board.download_url !== binary ||
+                board.sha256 !== 'f60599ccbb1e5ede74a87349b21e10a013d80e7b869aa1ee3072b7cdfa072630' ||
+                board.source_commit !== 'fa76d1d54fa6dfcfd390c43e363d1a343d5e6825') throw new Error('Invalid approved Pico W release');
             if (channel !== 'experimental') routes.push({board,kind:'approved',label:board.label,description:'Approved v2.6.0 — pinned UF2',page:release});
         } else if (board.ready_for_release !== false || board.download_url !== null) {
             throw new Error('Unvalidated board has a release link');
