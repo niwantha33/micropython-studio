@@ -90,7 +90,6 @@
         "src/onboardingPorts.js",
         "src/createNewProject.js",
         "requirements.txt",
-        "test/qualification/mpflash_cli.py",
         ".github/workflows/ci.yml",
         "src/host_tool_versions.py",
         "src/packageManager.js",
@@ -203,7 +202,6 @@
         "test/qualification/firmware.cjs",
         "src/firmwareRoutes.js",
         "requirements.txt",
-        "test/qualification/mpflash_cli.py",
         ".github/workflows/ci.yml",
         "src/firmwareReleasePolicy.js"
       ],
