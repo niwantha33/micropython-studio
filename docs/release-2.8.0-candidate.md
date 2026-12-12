@@ -208,3 +208,33 @@ recovery, full operation coordination, repair command and exact installed
 upgrade acceptance. The publication hold stays false until the entire
 REL-14 implementation is qualified.
 
+### REL-14C recovery candidate
+
+Setup persists a local journal before moving an environment or invoking
+an installer. The journal uses an atomic replacement and distinguishes
+RUNNING, FAILED, UNCERTAIN and READY. A normal installation failure offers
+Retry Setup; retry preserves any partial replacement in another unique
+backup, creates at the canonical path and repeats full validation. Healthy
+environments are reused only when pinned dependency checks already pass;
+otherwise a replacement requires consent. There is no in-place package
+update or automatic activation of a retired backup.
+
+An interrupted or uncertain installer requires the customer to restart
+their computer and explicitly confirm recovery. Live setup owners block
+recovery even if the customer confirms. Setup uses a process-aware unique
+lease and the legacy lock; stale legacy locks are preserved, not recursively
+deleted. PID reuse, unknown lease contents or malformed journals fail closed
+and may require support. Restart confirmation is a customer attestation,
+not proof that orphaned subprocesses have terminated. Do not click recovery
+until the computer has actually restarted. Close other Studio windows and
+stop device/Python tools before repair.
+
+No package or project deletion, no automatic rollback, no background
+unbounded retries. Journal publication is atomic under normal filesystem
+semantics; power-loss durability on all filesystems has not been qualified.
+Full coordination with every device/terminal tool and cross-version window,
+a discoverable repair command, progress diagnostics and installed legacy
+upgrade acceptance remain pending REL-14D-F. Synthetic filesystem regression
+tests do not establish actual Windows interruption/reboot behavior.
+Publication hold remains active.
+
