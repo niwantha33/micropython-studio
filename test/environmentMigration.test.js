@@ -41,6 +41,34 @@ suite('REL-14A/B environment compatibility and migration', () => {
         assert.strictEqual((await inspect()).state, 'INCOMPATIBLE');
     });
 
+    test('real isolated Python metadata probe detects legacy package without importing it', async function () {
+        this.timeout(30000);
+        const { promisify } = require('util');
+        const exec = promisify(require('child_process').execFile);
+        const { findPythonCommand } = require('../src/pythonCommand');
+        const host = await verifyBasePython(await findPythonCommand({
+            pythonPath: process.env.MPS_QUALIFY_PYTHON || ''
+        }));
+        await exec(host.command, [...host.args, '-I', '-m', 'venv', '--without-pip', root],
+            { timeout: 20000, windowsHide: true });
+        const actualPython = path.join(root, process.platform === 'win32' ? 'Scripts' : 'bin',
+            process.platform === 'win32' ? 'python.exe' : 'python');
+        assert.strictEqual((await inspectEnvironment(root, actualPython)).state, 'INCOMPLETE');
+        const version = (await exec(actualPython, ['-I', '-S', '-c',
+            'import sys; print("python%d.%d" % sys.version_info[:2])'])).stdout.trim();
+        const site = process.platform === 'win32' ? path.join(root, 'Lib', 'site-packages')
+            : path.join(root, 'lib', version, 'site-packages');
+        async function metadata(name) {
+            const directory = path.join(site, name + '-0.0.dist-info');
+            await fs.mkdir(directory, { recursive: true });
+            await fs.writeFile(path.join(directory, 'METADATA'), 'Name: ' + name + '\nVersion: 0.0\n');
+        }
+        await metadata('pip');
+        assert.strictEqual((await inspectEnvironment(root, actualPython)).state, 'COMPATIBLE');
+        await metadata('diskcache');
+        assert.strictEqual((await inspectEnvironment(root, actualPython)).state, 'INCOMPATIBLE');
+    });
+
     test('rejects unexpected environment path without following it', async () => {
         await fs.writeFile(root, 'not a directory');
         assert.strictEqual((await inspect()).state, 'UNSAFE');
