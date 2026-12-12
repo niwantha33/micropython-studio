@@ -94,7 +94,10 @@ function track(start) {
     const release = beginUse();
     try {
         const proc = start();
-        proc.once('close', release);
+        proc.once('close', () => {
+            try { release(); }
+            catch (_) { console.warn('Studio environment-use lease could not be released; repair may require recovery.'); }
+        });
         return proc;
     } catch (error) {
         release();
