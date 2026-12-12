@@ -58,7 +58,7 @@ def path_rules(path):
     if any("/" + prefix + "/" in "/" + p for prefix in
            ("reports/qualification", "private-evidence", "security-evidence")):
         yield "private-evidence-path"
-    if (name.endswith((".raw", ".pcap", ".pcapng", ".dmp", ".key", ".p12", ".pfx", ".log"))
+    if (name.endswith((".raw", ".pcap", ".pcapng", ".dmp", ".key", ".pem", ".p12", ".pfx", ".log"))
         or name in PRIVATE_NAMES
         or (name.startswith(".env") and name not in {".env.example", ".env.sample", ".env.template"})):
         yield "private-file"
