@@ -37,6 +37,40 @@ only and suppresses raw Gitleaks output. No raw audit report is uploaded.
 Investigate failures locally and privately; do not paste matching lines into
 PRs, issues, or public CI logs.
 
+## SEC-PRIV-04 — Current committed source and credentials
+
+Run a separate audit of the complete tracked tree, including unchanged files:
+
+```powershell
+python scripts/privacy_gate.py --snapshot --with-secrets
+```
+
+This scans the selected commit (HEAD by default), not untracked workspace files
+or previous commits. It reports only counts and Gitleaks status. The snapshot
+is exported temporarily for the scanner, without checkout filters or symlink
+traversal; the temporary directory is removed when the scan finishes. Binary
+or non-text entries still require independent review. A successful source
+snapshot does not prove history is clean. The independent CI job
+`current-source-privacy-audit` runs on PRs and main pushes. Existing findings
+must be investigated rather than automatically suppressed.
+
+Keep MicroPython credentials in a project-local, untracked module such as
+`secrets.py` and use imports rather than literal assignments in application
+code. Use the device's `settings.toml` for CircuitPython and Studio's
+VS Code SecretStorage for WebREPL/Web Workflow passwords. Device-side
+credential files remain sensitive and must not be shared or backed up publicly.
+The root Git and VSIX exclusions and new project ignore template cover common
+credential filenames and private-key files. Existing project ignore files are
+not changed automatically; add these rules to them yourself. Ignore rules do
+not untrack already committed files; review tracked files privately before
+removing them from the index, without deleting the local copies.
+
+The incremental gate also detects explicit quoted credential assignments
+even when their values have low entropy. Placeholder values used in
+documentation are not evidence of a real credential; pattern matching does
+not cover all languages, encodings, dynamic values, or secret formats.
+Do not treat a passing check as a guarantee of complete protection.
+
 ## Public report export
 
 Keep raw evidence and flash backups in private storage. Export only a minimal
