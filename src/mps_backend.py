@@ -95,6 +95,18 @@ def _authorized_suspended_lock(port, owner_text):
     return same and int(match[1]) <= 0x7fffffff and _is_pid_running(int(match[1]))
 
 
+def _require_delegated_reservation(port):
+    if not os.environ.get("MPS_SERIAL_HANDOFF"):
+        return
+    try:
+        with open(_get_lock_path(port), "r", encoding="utf-8") as lock_file:
+            authorized = _authorized_suspended_lock(port, lock_file.read().strip())
+    except OSError:
+        authorized = False
+    if not authorized:
+        raise RuntimeError("Studio serial reservation changed before transport acquisition.")
+
+
 def _release_lock_if_owned(lock_path: str):
     """Never erase the VS Code suspended lock or another process's COM claim."""
     if not lock_path:
@@ -722,6 +734,7 @@ class SerialConnection:
         
         # ── Global File Lock ─────────────────────────────────────────────────
         self.lock_path = _get_lock_path(self.port)
+        _require_delegated_reservation(self.port)
         pid = os.getpid()
         if g_verbose:
             sys.stderr.write(f"[LOCK] PID {pid}: Trying to acquire lock for port {self.port} at {self.lock_path}\n")
@@ -1435,6 +1448,7 @@ def _acquire_port_friendly(python_exe, port, retries=4):
     import os
     
     lock_path = _get_lock_path(port)
+    _require_delegated_reservation(port)
     pid_curr = os.getpid()
     log_to_file(f"Checking lock in _acquire_port_friendly for port {port} at {lock_path}")
     if g_verbose:
@@ -1814,6 +1828,7 @@ def run_mpremote(python_exe, args_list, timeout=60):
 
     if port and not _is_ws_port(port) and not _is_tcp_port(port):
         lock_path = _get_lock_path(port)
+        _require_delegated_reservation(port)
         pid = os.getpid()
         if g_verbose:
             sys.stderr.write(f"[LOCK] PID {pid}: run_mpremote trying to acquire lock for port {port} at {lock_path}\n")
@@ -3184,7 +3199,7 @@ def main():
             if os.path.exists(lock_path):
                 with open(lock_path, 'r', encoding='utf-8') as lock_file:
                     owner_text = lock_file.read().strip()
-                parts = owner_text.split(':', 1)
+                parts = owner_text.split(':')
                 previous_pid = int(parts[0])
                 previous_role = parts[1] if len(parts) > 1 else 'unknown'
                 owned_by_parent = _authorized_suspended_lock(port, owner_text)
