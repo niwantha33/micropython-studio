@@ -96,7 +96,7 @@ class SerialPackageHandshakeTests(unittest.TestCase):
 
     def test_package_command_disables_reset_fallback(self):
         conn = Mock()
-        conn.exec_code.return_value = (0, b"Installation successful!\r\n<<MIP_DONE>>\r\n", b"")
+        conn.exec_code.return_value = (0, b"Done\r\n<<MIP_RETURNED>>\r\n<<MIP_DONE>>\r\n", b"")
         with patch.object(self.backend, "_acquire_port_friendly", return_value=True), \
                 patch.object(self.backend, "SerialConnection", return_value=conn):
             with self.assertRaises(SystemExit) as result:
@@ -105,6 +105,89 @@ class SerialPackageHandshakeTests(unittest.TestCase):
         self.assertFalse(conn.exec_code.call_args.kwargs["allow_soft_reset"])
         self.assertFalse(conn.exec_code.call_args.kwargs["soft_reset"])
         conn.close.assert_called_once()
+
+    def test_device_completion_requires_real_mip_success(self):
+        good = "Done\n<<MIP_RETURNED>>\n<<MIP_DONE>>\n"
+        self.assertTrue(self.backend._mip_device_success(good))
+        for bad in ("<<MIP_RETURNED>>\n<<MIP_DONE>>\n",
+                    "Package may be partially installed\n" + good,
+                    "Package not found: datetime\n" + good,
+                    "Done\n<<MIP_RETURNED>>\n"):
+            self.assertFalse(self.backend._mip_device_success(bad))
+
+    def test_device_failure_downloads_to_pc_then_pushes(self):
+        backend = self.backend
+        for response in ((0, b"Package may be partially installed\n<<MIP_DONE>>\n", b""),
+                         (1, b"", b"transport error"), RuntimeError("raw REPL failed")):
+            with self.subTest(response=response):
+                conn = Mock()
+                if isinstance(response, Exception):
+                    conn.exec_code.side_effect = response
+                else:
+                    conn.exec_code.return_value = response
+                mip = types.ModuleType("mpremote.mip")
+                mip._PACKAGE_INDEX = "https://example.org/pi"
+                def download(transport, package, index, dest, version, mpy):
+                    self.assertEqual(package, "datetime")
+                    self.assertFalse(mpy)
+                    conn.close.assert_called_once()
+                    transport.fs_writefile(dest + "/datetime.py", b"test")
+                mip._install_package = Mock(side_effect=download)
+                mpremote = types.ModuleType("mpremote")
+                mpremote.mip = mip
+                def push(python, port, source, dest):
+                    self.assertEqual((python, port, dest), ("python", "COM29", "/lib"))
+                    self.assertEqual((source / "datetime.py").read_bytes(), b"test")
+                with patch.dict(sys.modules, {"mpremote": mpremote, "mpremote.mip": mip}), \
+                        patch.object(backend, "_acquire_port_friendly", return_value=True), \
+                        patch.object(backend, "SerialConnection", return_value=conn), \
+                        patch.object(backend, "_push_staged_package", side_effect=push) as upload:
+                    with self.assertRaises(SystemExit) as result:
+                        backend.cmd_mip("python", "COM29", "datetime")
+                self.assertEqual(result.exception.code, 0)
+                mip._install_package.assert_called_once()
+                upload.assert_called_once()
+
+    def test_staged_upload_preserves_tree_and_requires_verification(self):
+        backend = self.backend
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)
+            (source / "datetime.py").write_bytes(b"abc")
+            (source / "pkg").mkdir()
+            (source / "pkg" / "dep.py").write_bytes(b"abcd")
+            for rc, output in ((0, "<<MPS_PACKAGE_VERIFIED>>\n"), (0, ""), (1, "<<MPS_PACKAGE_VERIFIED>>\n")):
+                with self.subTest(rc=rc, output=output), \
+                        patch.object(backend, "run_mpremote", return_value=backend.subprocess.CompletedProcess([], rc, output, "")) as run:
+                    if rc == 0 and output:
+                        backend._push_staged_package("python", "COM29", source, "/lib")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "not verified"):
+                            backend._push_staged_package("python", "COM29", source, "/lib")
+                    args = run.call_args.args[1]
+                    self.assertEqual(args[:3], ["resume", "connect", "COM29"])
+                    self.assertIn(str(source / "datetime.py"), args)
+                    self.assertIn(str(source / "pkg"), args)
+                    self.assertIn(":/lib/", args)
+                    self.assertIn("('/lib/pkg/dep.py', 4)", args[-1])
+                    self.assertTrue(run.call_args.kwargs["strict_completion"])
+
+    def test_strict_installer_timeout_preserves_delegated_lock(self):
+        import os
+        import uuid
+        backend = self.backend
+        token = "6540:suspended_lock:" + str(uuid.uuid4())
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "port.lock"
+            lock.write_text(token, encoding="utf-8")
+            env = {"MPS_SERIAL_HANDOFF": token, "MPS_SERIAL_HANDOFF_PORT": "COM29"}
+            args = ["resume", "connect", "COM29", "fs", "cp", "file", ":/lib/"]
+            with patch.dict(os.environ, env), \
+                    patch.object(backend, "_get_lock_path", return_value=str(lock)), \
+                    patch.object(backend, "_is_pid_running", return_value=True), \
+                    patch.object(backend.subprocess, "run", side_effect=backend.subprocess.TimeoutExpired(args, 180, output=b"Copying...\n")):
+                result = backend.run_mpremote("python", args, timeout=180, strict_completion=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(lock.read_text(encoding="utf-8"), token)
 
     def test_modem_lines_configured_before_open(self):
         events = []
