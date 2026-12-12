@@ -111,11 +111,23 @@ def _release_lock(port: str):
             sys.stderr.write(f"[LOCK] PID {pid}: Error releasing lock: {err}\n")
         pass
 
+def _native_usb_jtag(port):
+    """Espressif's integrated USB Serial/JTAG controller (not USB-UART bridges)."""
+    try:
+        from serial.tools import list_ports
+        return any(info.device.casefold() == port.casefold()
+                   and info.vid == 0x303A and info.pid == 0x1001
+                   for info in list_ports.comports())
+    except (ImportError, OSError, AttributeError):
+        return False
+
+
 class MpyDaemon:
     def __init__(self, port: str, baudrate: int = 115200, shared_serial=False):
         self.port = port
         self.baudrate = baudrate
         self.shared_serial = shared_serial is True
+        self.native_usb_jtag = _native_usb_jtag(port)
         self.mux = None
         self._mux_debug_stop = threading.Event()
         self._mux_debug_thread = None
@@ -260,6 +272,20 @@ class MpyDaemon:
             except Exception as e:
                 self.send_event("error", {"message": f"Buffered write error: {e}"})
 
+    def _open_passive_serial(self):
+        """Do not pulse reset lines on native Espressif USB or shared serial."""
+        self.serial.dtr = False
+        self.serial.rts = False
+        self.serial.open()
+        if not self.shared_serial and not self.native_usb_jtag:
+            # Preserve the legacy profile on ordinary UART/CDC adapters.
+            try:
+                self.serial.dtr = True
+                self.serial.rts = True
+            except Exception as error:
+                if g_verbose:
+                    sys.stderr.write(f"[DAEMON] Failed to configure legacy modem lines: {error}\n")
+
     def connect(self):
         self._read_buf = b""
         self._rx_queue = bytearray()
@@ -275,22 +301,8 @@ class MpyDaemon:
             self.serial.write_timeout = 1.0
             self.serial.exclusive = True
             
-            # Prevent asserting DTR/RTS during open()
-            self.serial.dtr = False
-            self.serial.rts = False
-            self.serial.open()
-            
-            # Shared serial uses native USB Serial/JTAG or UART0: DTR/RTS
-            # transitions can trigger reset/download mode. Preserve inactive
-            # lines throughout activation; legacy transport is unchanged.
-            if not self.shared_serial:
-                try:
-                    self.serial.dtr = True
-                    self.serial.rts = True
-                except Exception as e:
-                    if g_verbose:
-                        sys.stderr.write(f"[DAEMON] Failed to set DTR/RTS: {e}\n")
-            
+            self._open_passive_serial()
+
             if self.shared_serial:
                 from serial_mux_manager import SharedSerial
                 from dbg_bridge import reader_loop
@@ -366,6 +378,10 @@ class MpyDaemon:
         if self.shared_serial:
             return False
         with self._lock:
+            # RX recovery may have been queued before a suspend took the lock.
+            # Never reopen a COM port after handing it to a backend process.
+            if self.suspended or not self.running:
+                return False
             if self.serial:
                 try:
                     self.serial.close()
@@ -385,17 +401,7 @@ class MpyDaemon:
                     self.serial.timeout = 0.1
                     self.serial.write_timeout = 1.0
                     self.serial.exclusive = True
-                    self.serial.dtr = False
-                    self.serial.rts = False
-                    self.serial.open()
-                    
-                    # Post-open configuration: assert DTR/RTS to enable transmission
-                    try:
-                        self.serial.dtr = True
-                        self.serial.rts = True
-                    except Exception as e:
-                        if g_verbose:
-                            sys.stderr.write(f"[DAEMON] Failed to set DTR/RTS on reconnect: {e}\n")
+                    self._open_passive_serial()
                     return True
                 except (serial.SerialException, OSError, PermissionError):
                     time.sleep(delay)
@@ -449,13 +455,11 @@ class MpyDaemon:
         self.serial.write(b'\r\x03\x03')
         time.sleep(0.1)
         
-        # Flush input
-        if self.shared_serial:
-            with self._rx_lock:
-                self._rx_queue.clear()
-                self._read_buf = b""
-        elif self.serial.in_waiting > 0:
-            self.serial.read(self.serial.in_waiting)
+        # The RX worker is the sole reader for all serial profiles. Clear
+        # stale buffered bytes, not the physical port from a second thread.
+        with self._rx_lock:
+            self._rx_queue.clear()
+            self._read_buf = b""
 
         # Enter raw REPL
         self.serial.write(b'\r\x01')
@@ -469,15 +473,8 @@ class MpyDaemon:
             if self.shared_serial:
                 self.mux._fault("Cannot recover friendly REPL: " + str(error))
                 raise
-        if self.shared_serial:
-            # Do not race the daemon RX thread by reading its logical endpoint.
-            return
-        try:
-            while self.serial.in_waiting > 0:
-                self.serial.read(self.serial.in_waiting)
-                time.sleep(0.02)
-        except:
-            pass
+        # The RX worker remains the only reader. Leave subsequent output
+        # available for the terminal instead of discarding physical bytes.
 
     def _do_raw_paste(self, code: str):
         self._raw_uploading = True
@@ -835,21 +832,20 @@ class MpyDaemon:
                 self.suspended = True
                 if self.serial and self.serial.is_open:
                     self.serial.close()
+                with self._rx_lock:
+                    self._rx_queue.clear()
+                    self._read_buf = b""
                 _release_lock(self.port)
                 self.send_event("suspended", {})
         elif action == "resume":
             with self._lock:
                 if self.serial and not self.serial.is_open:
-                    # Explicitly set dtr/rts to avoid resetting
-                    self.serial.dtr = False
-                    self.serial.rts = False
-                    
                     # Robust retry to handle Windows port release delays
                     opened = False
                     for attempt in range(40):
                         if _acquire_lock(self.port):
                             try:
-                                self.serial.open()
+                                self._open_passive_serial()
                                 opened = True
                                 break
                             except (serial.SerialException, OSError, PermissionError):
@@ -860,14 +856,6 @@ class MpyDaemon:
                     if not opened:
                         self.send_event("error", {"message": f"Resume failed: Could not open port {self.port}"})
                         self.running = False
-                    else:
-                        # Post-open configuration: assert DTR/RTS to enable transmission
-                        try:
-                            self.serial.dtr = True
-                            self.serial.rts = True
-                        except Exception as e:
-                            if g_verbose:
-                                sys.stderr.write(f"[DAEMON] Failed to set DTR/RTS on resume: {e}\n")
                 if not self.running:
                     # Do not falsely acknowledge a failed resume.
                     return
