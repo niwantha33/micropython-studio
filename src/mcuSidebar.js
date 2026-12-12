@@ -102,6 +102,36 @@ function registerMcuSidebar(context, { connection, getSelection, memoryAnalyzer 
         if (owner) return findConfig(path.dirname(selected), owner.uri.fsPath);
         return folders.length === 1 ? findConfig(folders[0].uri.fsPath, folders[0].uri.fsPath) : null;
     }
+    // Resolve the command from the current editor/workspace, not the
+    // debounced sidebar cache. Opening a file must not depend on a pending
+    // refresh, and must never open a previous project's configuration.
+    function commandScope() {
+        const editor = vscode.window.activeTextEditor;
+        return JSON.stringify([
+            editor?.document.uri.toString() || null,
+            (vscode.workspace.workspaceFolders || []).map(folder => folder.uri.toString()),
+            editor?.document.uri.scheme === 'file' ? null : getSelection().configPath
+        ]);
+    }
+    async function openConfig() {
+        if (disposed) return false;
+        const scope = commandScope();
+        try {
+            const next = await locate();
+            if (disposed || scope !== commandScope()) return false;
+            if (!next) {
+                void vscode.window.showWarningMessage('No device.cfg in the current MCU project.');
+                return false;
+            }
+            const document = await vscode.workspace.openTextDocument(vscode.Uri.file(next));
+            if (disposed || scope !== commandScope()) return false;
+            await vscode.window.showTextDocument(document, { preserveFocus: false });
+            return true;
+        } catch (_) {
+            if (!disposed) void vscode.window.showWarningMessage('Unable to open the current MCU project configuration.');
+            return false;
+        }
+    }
     async function refresh() {
         const request = ++revision;
         pending = true;
@@ -146,9 +176,7 @@ function registerMcuSidebar(context, { connection, getSelection, memoryAnalyzer 
         projectView.onDidChangeVisibility(e => { if (e.visible) render(); }),
         runtimeView.onDidChangeVisibility(e => { if (e.visible) render(); }),
         vscode.commands.registerCommand('micropython-ide.refreshMcuSidebar', refresh),
-        vscode.commands.registerCommand('micropython-ide.openMcuConfig', async () => {
-            if (!pending && configPath) await vscode.window.showTextDocument(vscode.Uri.file(configPath));
-        }),
+        vscode.commands.registerCommand('micropython-ide.openMcuConfig', openConfig),
         vscode.commands.registerCommand('micropython-ide.openMcuRuntimeTool', async command => {
             const current = selection();
             if (!allowed.has(command) || !selectedHere(current) || !current.port) return;
