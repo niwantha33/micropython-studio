@@ -13,6 +13,26 @@ const { validateManualPort } = require('./serialAdapterPicker');
 const DEBUG_SECTION = 'debug';
 const DEBUG_PORT_KEY = 'adapter_port';
 
+// A C3 project selection is a hint, not proof of firmware capabilities.
+// Never silently route the single native USB debug transport to another COM.
+function isEsp32C3Board(value) {
+    return /(?:^|[^a-z0-9])esp32[-_\s]*c3(?:$|[^a-z0-9])/i.test(String(value || '')) ||
+        /^ESP32_GENERIC_C3$/i.test(String(value || '').trim());
+}
+
+async function confirmDedicatedTransport(configPath, replPort, options = {}) {
+    const board = await getConfigValue(configPath, 'device', 'mcu');
+    if (!isEsp32C3Board(board)) return true;
+    const showWarning = options.showWarningMessage || vscode.window.showWarningMessage;
+    const choice = await showWarning(
+        'ESP32-C3 normally uses one native USB serial interface (' + replPort + '). ' +
+        'A saved second COM port does not establish a dedicated debugger. ' +
+        'For a verified shared-serial candidate, close the current connection and use Connect Shared Serial Debugger (Experimental). ' +
+        'Diagnostic-only firmware is not sufficient proof of shared-serial support. Continue only if you have a separately verified dedicated debug adapter.',
+        { modal: true }, 'Use Verified Dedicated Adapter');
+    return choice === 'Use Verified Dedicated Adapter';
+}
+
 function validateDebugPort(value, replPort) {
     const port = typeof value === 'string' ? value.trim() : '';
     if (!isSavedUsbPort(port) || validateManualPort(port) !== null || port.length > 256 ||
@@ -58,6 +78,8 @@ async function chooseDebugAdapter(configPath, replPort, options = {}) {
     if (!configPath) throw new Error('Open a MicroPython project containing device.cfg first.');
     const replError = validateDebugPort(replPort, '');
     if (replError) throw new Error('Select a USB REPL/upload port before configuring debugging.');
+
+    if (!await confirmDedicatedTransport(configPath, replPort, options)) return null;
 
     const primarySaved = (await getConfigValue(configPath, DEBUG_SECTION, DEBUG_PORT_KEY) || '').trim();
     // Older native attach sessions wrote [debug] port. Read it until the
@@ -159,5 +181,5 @@ async function chooseDebugAdapter(configPath, replPort, options = {}) {
 
 module.exports = {
     chooseDebugAdapter, findDebugConfigPath, findPotentialDebugPorts, validateDebugPort,
-    DEBUG_SECTION, DEBUG_PORT_KEY
+    DEBUG_SECTION, DEBUG_PORT_KEY, isEsp32C3Board
 };

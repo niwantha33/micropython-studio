@@ -154,6 +154,34 @@ suite('MicroPython debugger adapter selection and persistence', () => {
         assert.strictEqual(await getConfigValue(cfg, 'debug', 'port'), 'COM13');
     });
 
+    test('C3 saved and explicit dedicated COM are never reused without confirmation', async () => {
+        const { isEsp32C3Board } = require('../src/debugAdapterConfig');
+        for (const board of ['ESP32-C3', 'ESP32C3 module', 'ESP32_GENERIC_C3']) assert.ok(isEsp32C3Board(board));
+        for (const board of ['ESP32-S3', 'Pico 2 W', 'ESP32']) assert.ok(!isEsp32C3Board(board));
+        fs.writeFileSync(cfg, '[device]\nport = "COM29"\nmcu = ESP32-C3\n[debug]\nadapter_port = "COM31"\n');
+        let warnings = 0;
+        for (const requestedPort of ['', 'COM31']) {
+            const selected = await chooseDebugAdapter(cfg, 'COM29', {
+                requestedPort, devices: [{port: 'COM29'}, {port: 'COM31'}],
+                showWarningMessage: async message => {
+                    warnings++;
+                    assert.ok(message.includes('Diagnostic-only firmware'));
+                    return undefined;
+                },
+                showQuickPick: () => { throw new Error('must not pick before consent'); }
+            });
+            assert.strictEqual(selected, null);
+        }
+        assert.strictEqual(warnings, 2);
+        assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_port'), 'COM31');
+        assert.strictEqual(await getConfigValue(cfg, 'device', 'port'), 'COM29');
+        const selected = await chooseDebugAdapter(cfg, 'COM29', {
+            requestedPort: 'COM31',
+            showWarningMessage: async (_m, _o, button) => button
+        });
+        assert.strictEqual(selected, 'COM31');
+    });
+
     test('native debugger and legacy path use the shared saved adapter', async () => {
         const { resolveDebugPort } = require('../src/debugProjectConfig');
         fs.appendFileSync(cfg, '[debug]\nadapter_port = "COM13"\n');

@@ -733,7 +733,9 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
                         }, 2000);
                         startupTimer = setTimeout(() => {
                             if (!sessionReady && panel) {
-                                const error = 'Debugger port opened but firmware did not answer. Check the dedicated debug COM and matching debugger-enabled firmware.';
+                                const error = shared
+                                    ? 'Shared serial opened but firmware did not answer. Disconnect shared serial, reset the board and verify the exact credit-revision-2 candidate firmware. Do not switch to another COM automatically.'
+                                    : 'Debugger port opened but firmware did not answer. Verify the dedicated debug adapter and matching firmware. For single-port ESP32-C3, use a verified shared-serial candidate and Connect Shared Serial Debugger (Experimental). Stop this session before retrying.';
                                 logDebug(error);
                                 panel.webview.postMessage({ evt: 'handshake_timeout', msg: error });
                                 emitNative({ evt: 'handshake_timeout', msg: error });
