@@ -61,10 +61,62 @@ jobs:
           path: reports/qualification/
           if-no-files-found: warn
 
+  dependency-security:
+    name: Node dependency audit (including development)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Audit exact committed lockfile
+        run: |
+          mkdir -p security-evidence
+          npm audit --package-lock-only --omit=dev --audit-level=high --json > security-evidence/npm-production.json
+      - name: Audit full build dependency graph
+        if: always()
+        run: |
+          mkdir -p security-evidence
+          npm audit --package-lock-only --audit-level=high --json > security-evidence/npm-all.json
+      - name: Upload audit evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-dependency-security
+          path: security-evidence/
+          if-no-files-found: error
+
+  python-tool-security:
+    name: Python tools (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install and audit exact host-tool baseline
+        run: python test/qualification/host_tool_audit.py
+      - name: Upload resolved versions and advisory evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-dependency-security-${{ matrix.os }}-${{ matrix.python }}
+          path: security-evidence/
+          if-no-files-found: warn
+
   verify-release:
     name: Verify owner-approved candidate and exact VSIX
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: lint-and-test
+    needs: [lint-and-test, dependency-security, python-tool-security]
     runs-on: ubuntu-latest
     environment: release-approval
     permissions:
@@ -115,7 +167,7 @@ jobs:
   build-vsix:
     name: Build VSIX
     if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-    needs: lint-and-test
+    needs: [lint-and-test, dependency-security, python-tool-security]
     runs-on: ubuntu-latest
     outputs:
       vsix_path: ${{ steps.package.outputs.vsix_path }}
