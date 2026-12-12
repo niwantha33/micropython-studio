@@ -9,6 +9,7 @@
         "test_serial_streaming.py",
         "test_virtual_serial_baseline.py",
         "test_repl_reset_ownership.py",
+        "test_serial_package_handshake.py",
         "test_shared_serial_mux.py",
         "test_shared_serial_hil.py"
       ],
@@ -65,7 +66,8 @@
       "id": "FILE",
       "name": "Files / packages",
       "python": [
-        "test_upload_completion.py"
+        "test_upload_completion.py",
+        "test_serial_package_handshake.py"
       ],
       "js": [
         "deviceUploadPaths.test.js",
