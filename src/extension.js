@@ -305,11 +305,11 @@ function _extractDeviceError(output) {
  * @param {string[]} args
  * @returns {Promise<number|null>}
  */
-async function _spawnAsync(exe, args) {
+async function _spawnAsync(exe, args, { queueOwnsHandoff = false } = {}) {
     const channel = outputChannel;
     channel.show(true);
     channel.appendLine('─'.repeat(50));
-    const shouldResume = connectionManager.isConnected && !connectionManager.isSuspended;
+    const shouldResume = !queueOwnsHandoff && connectionManager.isConnected && !connectionManager.isSuspended;
     let fullOutput = '';
     let code = null;
     try {
@@ -1146,7 +1146,8 @@ function activate(context) {
             const venvFolder = getVenvPythonPathFolder();
             const venvPython = getVenvPythonPath(venvFolder);
             const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
-            const hrArgs = [scriptPath, '--python', venvPython, 'hard_reset', '--port', gRemoteDevicePort];
+            const resetPort = require('./devicePortSelection').normalizeSerialPort(gRemoteDevicePort);
+            const hrArgs = [scriptPath, '--python', venvPython, 'hard_reset', '--port', resetPort];
 
             vscode.window.showInformationMessage(`Sending hard reset to ${redactDevicePort(gRemoteDevicePort)}...`);
             try {
@@ -1154,8 +1155,8 @@ function activate(context) {
                 // protocol. The queue releases its COM handle BEFORE the
                 // backend opens it, then restores the shared REPL in finally.
                 const code = await wsQueue.run(
-                    () => _spawnAsync(venvPython, hrArgs),
-                    'Hard Reset (exclusive handoff)'
+                    () => _spawnAsync(venvPython, hrArgs, { queueOwnsHandoff: true }),
+                    'Hard Reset (exclusive handoff)', false, resetPort
                 );
                 if (code !== 0) {
                     throw new Error('Reset backend failed; see MicroPython IDE Output for details.');
