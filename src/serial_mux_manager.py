@@ -240,10 +240,13 @@ class SharedSerial:
                 if ping:
                     # CLOSE may race this decision. Recheck under the TX
                     # lock in the control sender; no new ping after CLOSE.
-                    with self._close_lock:
-                        if self.active:
-                            self._send(CONTROL, bytes((PING,)), control=True)
-                            self._last_ping = now
+                    if self._close_lock.acquire(blocking=False):
+                        try:
+                            if self.active:
+                                self._send(CONTROL, bytes((PING,)), control=True)
+                                self._last_ping = now
+                        finally:
+                            self._close_lock.release()
         except Exception as exc:
             self._fault(exc)
 
@@ -264,6 +267,7 @@ class SharedSerial:
                 if remaining is not None and remaining <= 0:
                     break
                 self._cv.wait(remaining)
+            self._require_active()
             q = self._queues[ch]
             data = bytes(q[:n])
             del q[:len(data)]

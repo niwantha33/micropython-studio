@@ -22,3 +22,18 @@ daemon and bridge. No second physical COM handle may be opened. Do not
 allow ordinary suspend/port handoff, mpremote external transfers, soft
 reset or separate debug adapter attach while a mux session is active.
 The opt-in daemon mode is a backend integration, not yet exposed in the GUI.
+
+## Development daemon contract
+
+Initialize src/mpy_daemon.py with the usual port/baud JSON plus
+"shared_serial": true and "confirm_idle_friendly_repl": true. The operator
+must verify a dedicated idle friendly REPL first. The daemon emits connected
+only after HELLO acknowledgement. Use normal run_code to start
+import mpy_studio_mux_start; mpy_studio_mux_start.start()
+before debugger commands. Use {"action":"mux_debug","command":{"op":"pump_info"}}
+and consume {"type":"debug_event","event":{...}}. Existing run_code,
+run_in_terminal and terminal_input use the logical REPL; external mpremote
+handoff is explicitly refused. EOF closes the session and physical COM.
+No GUI selector or file-transfer migration yet; do not open dbg_bridge.py
+as a second physical process. Wire CRC/sequence correctness does not prove
+firmware lossless RTA. Hardware reset required after close or fault.
