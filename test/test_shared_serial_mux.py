@@ -46,7 +46,7 @@ class Device:
                 self.inject(b"\r\n>>> ")
             elif data.startswith(b"import mps_serial_mux;"):
                 self.nonce = bytes.fromhex(re.search(rb"fromhex\('([0-9a-f]+)'\)", data)[1].decode())
-                self.inject(b"MPS-MUX-ARMED\r\n")
+                self.inject(b"MPS-MUX-CREDIT2\r\n")
             else:
                 for channel, seq, payload in self.decoder.feed(data):
                     if seq != self.host_seq[channel]:
@@ -56,12 +56,18 @@ class Device:
                         if payload[0] == 1:
                             assert payload[1:] == self.nonce
                             self.emit(CONTROL, b"\x01" + bytes(16) if self.bad_hello else payload)
+                            self.emit(CONTROL, b"\x04\x01\x00\x04")
+                            self.emit(CONTROL, b"\x04\x02\x00\x02")
                         elif payload[0] == 2 and self.pong:
                             self.emit(CONTROL, payload)
                         elif payload[0] == 3 and self.echo_close:
                             self.emit(CONTROL, payload)
+                        elif payload[0] == 4:
+                            self.emit(CONTROL, payload)
                     elif channel in (REPL, DEBUG):
+                        self.emit(CONTROL, bytes((5, channel)) + seq.to_bytes(2, "little"))
                         self.emit(channel, payload)
+                        self.emit(CONTROL, bytes((4, channel)) + len(payload).to_bytes(2, "little"))
             return len(data)
 
     def read(self, n):
@@ -90,6 +96,12 @@ class SharedSerialTests(unittest.TestCase):
         self.manager = SharedSerial(self.device, heartbeat=0.04, pong_timeout=0.12)
         self.addCleanup(self.manager.close)
 
+    def wait_credit(self, channel):
+        deadline = time.monotonic() + 1
+        while self.manager.snapshot()["host_credit"][channel] == 0 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertGreater(self.manager.snapshot()["host_credit"][channel], 0)
+
     def wait_fault(self):
         deadline = time.monotonic() + 1.5
         while self.manager.active and time.monotonic() < deadline:
@@ -114,6 +126,8 @@ class SharedSerialTests(unittest.TestCase):
         self.manager.debug.timeout = 1
         self.assertEqual(self.manager.repl.read(len(repl)), repl)
         self.assertEqual(self.manager.debug.read(len(debug)), debug)
+        snap = self.manager.snapshot()
+        self.assertEqual(snap["tx_payload"], snap["acked_payload"])
         with self.assertRaises(MuxError):
             self.manager.repl.close()
         self.assertTrue(self.manager.active)
@@ -138,6 +152,7 @@ class SharedSerialTests(unittest.TestCase):
 
     def test_duplicate_frame_fails_closed(self):
         self.manager.activate(confirm_idle=True)
+        self.wait_credit(REPL)
         self.device.emit(REPL, b"x")
         self.device.emit(REPL, b"y", seq=0)
         self.wait_fault()
@@ -153,6 +168,7 @@ class SharedSerialTests(unittest.TestCase):
     def test_queue_overflow_fails_closed(self):
         self.manager.queue_limit = 4
         self.manager.activate(confirm_idle=True)
+        self.wait_credit(DEBUG)
         self.device.emit(DEBUG, b"12345")
         self.wait_fault()
         self.assertIn("overflow", self.manager.snapshot()["error"])
