@@ -135,6 +135,15 @@ class SharedSerialTests(unittest.TestCase):
         self.assertTrue(self.device.closed)
         self.assertEqual(self.manager.snapshot()["state"], "closed")
 
+    def test_activation_write_failure_identifies_phase(self):
+        def fail(_):
+            raise OSError("Write timeout")
+        self.device.write = fail
+        with self.assertRaisesRegex(MuxError, r"activation \[friendly REPL write\]: Write timeout"):
+            self.manager.activate(confirm_idle=True)
+        self.assertTrue(self.device.closed)
+        self.assertEqual(self.manager.snapshot()["state"], "fault")
+
     def test_wrong_nonce_blocks_activation(self):
         self.device.bad_hello = True
         with self.assertRaises(MuxError):
