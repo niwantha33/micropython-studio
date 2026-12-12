@@ -30,6 +30,7 @@ function fixture() {
     };
     const queue = load('wsQueue.js', {
         './connectionManager': manager, './devicePortSelection': ports,
+        './environmentUse': { beginUse: () => () => {} },
         fs: { existsSync() { return lock !== null; }, readFileSync() { return lock; } }
     }, {
         process: { pid: 123, kill() {} }, Date: { now() { return clock; } },
@@ -53,7 +54,7 @@ function fixture() {
             },
             workspace: { async openTextDocument(doc) { return doc; } }
         },
-        child_process: { execFile },
+        './environmentUse': { execFile },
         './commonFxn': { getVenvPythonPathFolder() {}, getVenvPythonPath() { return 'python'; } },
         './wsQueue': queue, './connectionManager': manager,
         './pathSafety': {}, './devicePortSelection': ports,
