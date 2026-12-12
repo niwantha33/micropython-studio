@@ -49,6 +49,7 @@ const { startSimulator, stopSimulator } = require('./simulator');
 let outputChannel = require('./studioOutput').getStudioOutputChannel();
 
 let gMpremoteTerminal = null;
+let releaseMpremoteTerminal = null;
 let gRemoteDevicePort = null;
 let gDeviceCodeDir = null;
 let gDeviceConfigPath = null;
@@ -467,10 +468,18 @@ async function _runDownloadQueued(exe, baseArgs) {
 
 function getMpremoteTerminal() {
     if (!gMpremoteTerminal || gMpremoteTerminal.exitStatus) {
-        gMpremoteTerminal = vscode.window.createTerminal({
-            name: 'MicroPython Studio',
-            hideFromUser: false
-        });
+        if (releaseMpremoteTerminal) releaseMpremoteTerminal();
+        releaseMpremoteTerminal = beginUse();
+        try {
+            gMpremoteTerminal = vscode.window.createTerminal({
+                name: 'MicroPython Studio',
+                hideFromUser: false
+            });
+        } catch (error) {
+            releaseMpremoteTerminal();
+            releaseMpremoteTerminal = null;
+            throw error;
+        }
     }
     return gMpremoteTerminal;
 }
@@ -745,22 +754,33 @@ function activate(context) {
 
     // ── Register Commands ────────────────────────────────────────────────
 
-    // Setup Environment (with progress indicator)
+    // Setup and explicit repair share the same recovery and maintenance path.
+    async function runEnvironmentSetup(forceRepair) {
+        return vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification,
+            title: forceRepair ? 'MicroPython Studio: Repair Environment' : 'MicroPython Studio: Setup Environment',
+            cancellable: false
+        }, async progress => {
+            try {
+                const python = await setupVirtualEnv(context, getOutputChannel(), {
+                    forceRepair, progress,
+                    ensureIdle: () => {
+                        if (gMpremoteTerminal && !gMpremoteTerminal.exitStatus) {
+                            throw new Error('Close the MicroPython Studio terminal before repairing the environment.');
+                        }
+                    }
+                });
+                progress.report({ message: python ? 'Environment ready' : 'Setup cancelled or recovery deferred' });
+                return python;
+            } catch (_) {
+                // setupVirtualEnv already presented actionable recovery guidance.
+                return null;
+            }
+        });
+    }
     context.subscriptions.push(
-        vscode.commands.registerCommand('micropython-ide.setupEnvironment', async () => {
-            await vscode.window.withProgress(
-                {
-                    location: vscode.ProgressLocation.Notification,
-                    title: 'MicroPython Studio',
-                    cancellable: false
-                },
-                async (progress) => {
-                    progress.report({ message: 'Setting up virtual environment...' });
-                    const python = await setupVirtualEnv(context, getOutputChannel());
-                    progress.report({ message: python ? 'Done!' : 'Cancelled — no changes' });
-                }
-            );
-        })
+        vscode.commands.registerCommand('micropython-ide.setupEnvironment', () => runEnvironmentSetup(false)),
+        vscode.commands.registerCommand('micropython-ide.repairEnvironment', () => runEnvironmentSetup(true))
     );
 
     // Create New Project
@@ -2261,6 +2281,8 @@ function activate(context) {
     context.subscriptions.push(
         vscode.window.onDidCloseTerminal(terminal => {
             if (terminal === gMpremoteTerminal) {
+                if (releaseMpremoteTerminal) releaseMpremoteTerminal();
+                releaseMpremoteTerminal = null;
                 gMpremoteTerminal = null;
             }
         })
