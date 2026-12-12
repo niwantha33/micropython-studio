@@ -86,12 +86,16 @@
       "js": [
         "pythonCommand.test.js",
         "onboardingPorts.test.js", "environmentMigration.test.js",
-        "environmentRecovery.test.js"
+        "environmentRecovery.test.js",
+        "environmentUse.test.js"
       ],
       "paths": [
         "src/pythonCommand.js",
         "src/setupEnv.js", "src/environmentMigration.js",
         "src/environmentRecovery.js",
+        "src/environmentUse.js",
+        "src/wsQueue.js",
+        "src/connectionManager.js",
         "src/runCommand.js",
         "src/extension.js",
         "package.json",
