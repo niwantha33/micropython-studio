@@ -23,7 +23,7 @@ CREDENTIAL = re.compile(r"""(?ix)
     ["']?(?:wifi_password|wifi_pass|wlan_password|webrepl_password|
     webworkflow_password|circuitpy_wifi_password|circuitpy_web_api_password|
     api_key|access_token|client_secret|password|token)["']?
-    \s*[:=]\s*(?P<quote>["'])(?P<value>(?:\\.|(?!(?P=quote)).)*)(?P=quote)
+    \s*[:=]\s*(?P<quote>["'])(?P<value>(?:\\.|(?!(?P=quote))[^\\\r\n])*)(?P=quote)
     \s*(?:[,;]\s*)?(?:\#.*|//.*)?$
     """)
 PLACEHOLDERS = {"", "yourpassword", "your_password", "your_wifi_password",
