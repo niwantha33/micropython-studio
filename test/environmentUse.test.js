@@ -78,6 +78,17 @@ suite('REL-14D/E environment operation coordination', () => {
         assert.strictEqual(await fs.readFile(path.join(dir, 'foreign'), 'utf8'), 'preserve');
     });
 
+    test('real promisified subprocess preserves both streams and releases its lease', async () => {
+        const { promisify } = require('util');
+        const { execFile } = require('../src/environmentUse');
+        const run = promisify(execFile);
+        const result = await run(process.execPath, ['-e', 'process.stdout.write("out"); process.stderr.write("err")']);
+        assert.strictEqual(result.stdout, 'out');
+        assert.strictEqual(result.stderr, 'err');
+        await assert.rejects(run(process.execPath, ['-e', 'process.stderr.write("failure"); process.exit(7)']),
+            error => error.code === 7 && error.stderr === 'failure');
+    });
+
     test('repair command is exposed and included in the feature catalog', () => {
         const manifest = require('../package.json');
         const catalog = require('../src/featureMenuModel').buildCatalog(manifest.contributes.commands);

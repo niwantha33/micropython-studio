@@ -64,7 +64,7 @@ function fixture(withBreakpoint = false, sharedPort = null) {
         clearTimeout(timer) { timers.delete(timer); },
         require(name) {
             if (name === 'vscode') return vscode;
-            if (name === 'child_process') return { spawn };
+            if (name === './environmentUse') return { spawn };
             if (name === './connectionManager') return connection;
             if (name === './buildInfo') return { getBuildInfo: () => ({}) };
             if (name === 'fs') return { readFileSync(file, ...args) {

@@ -106,5 +106,21 @@ function track(start) {
 }
 function spawn(...args) { return track(() => child.spawn(...args)); }
 function execFile(...args) { return track(() => child.execFile(...args)); }
+ // Preserve Node's promisified execFile contract, including stdout/stderr
+ // and the child handle; the wrapper must not bypass the use lease.
+execFile[require('util').promisify.custom] = function (file, args, options) {
+    let proc;
+    const promise = new Promise((resolve, reject) => {
+        proc = execFile(file, args, options, (error, stdout, stderr) => {
+            if (error) {
+                error.stdout = stdout;
+                error.stderr = stderr;
+                reject(error);
+            } else resolve({ stdout, stderr });
+        });
+    });
+    promise.child = proc;
+    return promise;
+};
 
 module.exports = { beginUse, assertAvailable, listUsers, assertNoUsers, clearInterruptedUsers, spawn, execFile };

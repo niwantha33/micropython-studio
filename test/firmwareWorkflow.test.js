@@ -33,7 +33,7 @@ function pico(failure) {
             showWarningMessage:async (message,_options,button)=>{warnings.push(message);return button;},
             showErrorMessage:message=>events.push('error:'+message)
         }},
-        child_process:{execFile(_exe,args,_opts,cb){
+        './environmentUse':{execFile(_exe,args,_opts,cb){
             if(args[0]==='list'){scans++;cb(null,JSON.stringify([board]));}
             else if(args[0]==='flash'){
                 events.push('write');
@@ -79,7 +79,7 @@ function esp(root,failure) {
         './firmwareReleasePolicy':{destructiveFirmwareAllowed:()=>true,requireDestructiveFirmwareAllowed(){}}, // test-only loader injection
         vscode:{ViewColumn:{One:1},debug:{activeDebugSession:null},window:{createWebviewPanel:()=>panel,
             showWarningMessage:async(_m,_o,button)=>button}},
-        child_process:{
+        './environmentUse':{
             execFile(_exe,_args,_opts,cb){cb(null,JSON.stringify([{port:'COM22',desc:'Fixture'}]));},
             spawn(_exe,args){
                 const stage=['flash_id','write_flash','verify_flash','erase_flash'].find(x=>args.includes(x));
@@ -130,7 +130,7 @@ suite('Firmware workflow fault injection (host only)',()=>{
         const warnings=[];
         const deny=()=>{throw Error('Unexpected device or UI access');};
         const mock={vscode:{window:{showWarningMessage:msg=>warnings.push(msg),createWebviewPanel:deny}},
-            child_process:{execFile:deny,spawn:deny},'./connectionManager':{},
+            './environmentUse':{execFile:deny,spawn:deny},'./connectionManager':{},
             './commonFxn':{getVenvPythonPathFolder:deny,getVenvToolPath:deny,getVenvPythonPath:deny}};
         await load('flashFirmware.js',mock).flashFirmware(null,null);
         await load('espFlashTool.js',mock).openEspFlashTool(null,null,'COM22');
@@ -149,7 +149,7 @@ suite('Firmware workflow fault injection (host only)',()=>{
             showWarningMessage:async()=> 'Open Official Firmware Page',
             showErrorMessage:deny
         },Uri:{parse:url=>url},env:{openExternal:async url=>{opened.push(url);return true;}}},
-        child_process:{execFile:deny,spawn:deny}, './connectionManager':{isConnected:false},
+        './environmentUse':{execFile:deny,spawn:deny}, './connectionManager':{isConnected:false},
         './commonFxn':{getVenvPythonPathFolder:deny,getVenvToolPath:deny}};
         await load('flashFirmware.js',mock).downloadFirmware(output());
         assert.deepStrictEqual(opened,['https://micropython.org/download/RPI_PICO_W/']);
@@ -224,7 +224,7 @@ suite('Firmware workflow fault injection (host only)',()=>{
                     './commonFxn':{getVenvPythonPathFolder:()=>root,getVenvToolPath:()=>'/mock'},
                     './firmwareIdentity':{scanUsb:async()=>fault==='disconnect'&&reads>0?[]:[rootUsb],
                         usbIdentity:(_p,rows)=>rows[0]||null,sameUsbIdentity:(a,b)=>Boolean(a&&b&&a.serial===b.serial)},
-                    child_process:{execFile(_exe,_args,_opts,cb){reads++;cb(null,stream(fault==='changed'&&reads===2?'02':'01'));}}
+                    './environmentUse':{execFile(_exe,_args,_opts,cb){reads++;cb(null,stream(fault==='changed'&&reads===2?'02':'01'));}}
                 });
                 const options={root:directory,port:'COM22',usb:rootUsb,before:{deviceId},board:'RPI_PICO_W',intent:{action:'test'},guard(){}};
                 if(fault!=='none'){

@@ -87,7 +87,8 @@
         "pythonCommand.test.js",
         "onboardingPorts.test.js", "environmentMigration.test.js",
         "environmentRecovery.test.js",
-        "environmentUse.test.js"
+        "environmentUse.test.js",
+        "environmentSetupController.test.js"
       ],
       "paths": [
         "src/pythonCommand.js",
