@@ -50,6 +50,38 @@ class UploadCompletionTests(unittest.TestCase):
             'ws:192.168.1.2 [credential hidden]')
         self.assertEqual(self.backend._safe_package_port_label('COM7'), 'COM7')
 
+    def test_package_backend_accepts_delegation_not_launcher_pid(self):
+        import os
+        import uuid
+        from unittest.mock import patch
+
+        backend = self.backend
+        lock = self.root / "port.lock"
+        reservation = "6540:suspended_lock:" + str(uuid.uuid4())
+        lock.write_text(reservation, encoding="utf-8")
+        argv = ["backend", "--python", "python", "mip", "--port", "COM29", "--package", "base64"]
+        env = {"MPS_SERIAL_HANDOFF": reservation, "MPS_SERIAL_HANDOFF_PORT": "COM29"}
+        with patch.dict(os.environ, env), patch.object(backend, "_get_lock_path", return_value=str(lock)), \
+                patch.object(backend, "_is_pid_running", return_value=True), \
+                patch.object(os, "getppid", return_value=8888), \
+                patch.object(sys, "argv", argv), patch.object(backend, "cmd_mip") as mip:
+            backend.main()
+            mip.assert_called_once_with("python", "COM29", "base64", None, "/lib")
+            self.assertTrue(backend._acquire_port_friendly("python", "COM29", retries=1))
+            self.assertEqual(lock.read_text(encoding="utf-8"), reservation)
+            self.assertFalse(backend._authorized_suspended_lock("COM31", reservation))
+            self.assertFalse(backend._authorized_suspended_lock("COM29", "6540:suspended_lock"))
+            lock.write_text("6540:suspended_lock:" + str(uuid.uuid4()), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "reservation changed"):
+                backend._require_delegated_reservation("COM29")
+            with self.assertRaises(SystemExit) as result:
+                backend.main()
+            self.assertEqual(result.exception.code, 1)
+            mip.assert_called_once()
+            self.assertTrue(lock.exists())
+        with patch.dict(os.environ, env), patch.object(backend, "_is_pid_running", return_value=False):
+            self.assertFalse(backend._authorized_suspended_lock("COM29", reservation))
+
     def test_package_download_must_contain_actual_files(self):
         package_dir = self.root / 'lib'
         package_dir.mkdir()
