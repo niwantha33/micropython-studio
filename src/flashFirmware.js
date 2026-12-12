@@ -214,64 +214,29 @@ function runMpflash(executable, args, outputChannel) {
  * Download firmware only (no flashing).
  * @param {vscode.OutputChannel} outputChannel
  */
-async function downloadFirmware(outputChannel, stableOnly = false) {
-    const mpflashExe = getVenvToolPath(getVenvPythonPathFolder(), 'mpflash');
-
-    outputChannel.show(true);
-    outputChannel.appendLine('── Download Firmware ───────────────────────────────');
-
-    // Board can come from a detected device or be entered manually
-    const boards = await listBoards(outputChannel);
-    let selectedBoard = null;
-
-    if (boards.length > 0) {
-        const items = [
-            ...boards.map(b => ({
-                label: b.board || b.board_id || 'Unknown',
-                description: b.serialport || b.port || '',
-                board: b.board || b.board_id
-            })),
-            { label: '$(pencil) Enter board name manually...', board: null }
-        ];
-        const pick = await vscode.window.showQuickPick(items, {
-            placeHolder: 'Select board to download firmware for'
-        });
-        if (!pick) return;
-        selectedBoard = pick.board;
-    }
-
-    if (!selectedBoard) {
-        selectedBoard = await vscode.window.showInputBox({
-            prompt: 'Enter board name',
-            placeHolder: 'e.g. RPI_PICO, ESP32_GENERIC, ARDUINO_NANO_RP2040_CONNECT'
-        });
-        if (!selectedBoard) return;
-    }
-
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$/.test(selectedBoard)) {
-        vscode.window.showErrorMessage('Invalid board identifier.');
+const STANDARD_BOARD_IDS = Object.freeze([
+    'RPI_PICO', 'RPI_PICO_W', 'RPI_PICO2', 'RPI_PICO2_W',
+    'ESP32_GENERIC', 'ESP32_GENERIC_S2', 'ESP32_GENERIC_S3',
+    'ESP32_GENERIC_C3', 'ESP32_GENERIC_C6', 'ARDUINO_NANO_RP2040_CONNECT'
+]);
+async function downloadFirmware(outputChannel) {
+    const pick = await vscode.window.showQuickPick([
+        ...STANDARD_BOARD_IDS.map(board => ({label: board, board})),
+        {label: 'Other board — official MicroPython catalog', board: null}
+    ], {placeHolder: 'Select exact board — standard MicroPython, not debugger firmware'});
+    if (!pick) return;
+    if (pick.board !== null && !STANDARD_BOARD_IDS.includes(pick.board)) {
+        vscode.window.showErrorMessage('Unknown standard firmware board.');
         return;
     }
-    const version = await pickVersion(selectedBoard, stableOnly);
-    if (!validVersion(version, !stableOnly)) return;
-
-    const destUri = await vscode.window.showOpenDialog({
-        canSelectFiles: false,
-        canSelectFolders: true,
-        openLabel: 'Select Download Folder'
-    });
-    if (!destUri || !destUri.length) return;
-    const destDir = destUri[0].fsPath;
-
-    outputChannel.appendLine(`Downloading: ${selectedBoard}  version: ${version}${destDir ? `  → ${destDir}` : ''}`);
-
-    try {
-        await runMpflash(mpflashExe, ['--dir', destDir, 'download', '--board', selectedBoard, '--version', version], outputChannel);
-        outputChannel.appendLine('Download completed; Studio has not verified image integrity or board compatibility. Do not flash an unverified file.');
-    } catch (error) {
-        outputChannel.appendLine('[ERROR] Download failed: ' + error.message);
-        vscode.window.showErrorMessage('Firmware download failed.');
-    }
+    const url = 'https://micropython.org/download/' + (pick.board ? pick.board + '/' : '');
+    const confirmed = await vscode.window.showWarningMessage(
+        'Open official MicroPython firmware page for ' + (pick.board || 'other boards') +
+        '? Choose the exact board and stable release. Standard firmware does not include Studio debugging. Studio will not download or flash the image automatically.',
+        {modal:true}, 'Open Official Firmware Page');
+    if (confirmed !== 'Open Official Firmware Page') return;
+    const opened = await vscode.env.openExternal(vscode.Uri.parse(url));
+    if (opened) outputChannel.appendLine('Opened official firmware page: ' + url);
 }
 
 async function inspectDebugFirmware(outputChannel) {
@@ -286,9 +251,19 @@ async function inspectDebugFirmware(outputChannel) {
     }
     flashInProgress = true;
     try {
-        const target = await pickBoard(await listBoards(outputChannel), outputChannel);
-        if (!target) return;
-        const usb = usbIdentity(target.port, await scanUsb());
+        const inventory = await scanUsb();
+        const ports = inventory.map(row => usbIdentity(row.port, inventory))
+            .filter(identity => identity && identity.vidpid.startsWith('2E8A:'));
+        const portPick = await vscode.window.showQuickPick(ports.map(usb => ({
+            label: usb.port, description: 'Select REPL/upload interface, not debugger CDC', usb
+        })), {placeHolder: 'Select idle Pico REPL port'});
+        if (!portPick) return;
+        const boardPick = await vscode.window.showQuickPick(
+            STANDARD_BOARD_IDS.filter(board => board.startsWith('RPI_PICO')).map(board => ({label: board, board})),
+            {placeHolder: 'Select exact physical Pico board model'});
+        if (!boardPick) return;
+        const usb = portPick.usb;
+        const target = {port: usb.port, board: boardPick.board};
         if (!picoProfile(target.board, usb)) throw new Error('Exact Pico runtime and USB identity required');
         const choice = await vscode.window.showWarningMessage(
             'Inspect the idle board runtime on ' + target.port + '? Raw REPL can interrupt running code. No reset or flash is requested.',
