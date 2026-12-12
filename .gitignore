@@ -91,3 +91,14 @@ security-evidence/
 !.env.template
 device.cfg
 .python_history
+
+# SEC-PRIV-04: local credentials must not be committed or packaged
+secrets.py
+wifi_secrets.py
+webrepl_cfg.py
+settings.toml
+credentials.json
+credentials.toml
+id_rsa
+id_ed25519
+*.pem
