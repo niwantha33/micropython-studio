@@ -33,9 +33,9 @@ suite('Simple board-specific firmware downloads', () => {
     });
 
     test('board picker distinguishes approved pinned releases from test pages without flashing', () => {
-        assert.ok(source.includes('boards.filter(board =>'));
-        assert.ok(source.includes('board.id !== \'esp32-c3\' && board.id !== \'esp32-s2\''));
-        assert.ok(source.includes('board.ready_for_release === true'));
+        assert.ok(source.includes("require('./firmwareRoutes').firmwareRoutes(boards, channel)"));
+        assert.ok(source.includes("pick.kind === 'approved'"));
+        assert.ok(source.includes('const url = pick.page;'));
         assert.ok(source.includes("Download pinned release"));
         assert.ok(source.includes("View firmware repository"));
         assert.ok(source.includes("vscode.env.openExternal(uri)"));
@@ -44,6 +44,36 @@ suite('Simple board-specific firmware downloads', () => {
         assert.ok(source.includes('Studio never flashes debugger firmware automatically.'));
         assert.ok(source.includes('await saveVerifiedArtifact(board, destination)'));
         assert.ok(source.includes('Back up device files before any manual flashing.'));
+    });
+
+    test('exact board/channel routes reject wrong-board and wrong-repository links', () => {
+        const { ROOT, firmwareRoutes } = require('../src/firmwareRoutes');
+        const approved = firmwareRoutes(cfg.boards, 'debug');
+        assert.strictEqual(approved.length, 1);
+        assert.strictEqual(approved[0].board.id, 'picow');
+        assert.strictEqual(approved[0].page, ROOT + '/releases/tag/v2.6.0');
+        const candidates = firmwareRoutes(cfg.boards, 'experimental');
+        const expected = {pico:'Pico',picow:'Picow',pico2:'Pico2',pico2w:'Pico2w','esp32-s3':'ESP32S3'};
+        assert.strictEqual(candidates.length, 6);
+        for (const [id,dir] of Object.entries(expected)) {
+            const route = candidates.find(r => r.board.id === id && r.kind === 'experimental');
+            assert.strictEqual(route.page, ROOT + '/tree/main/TestBuilds/' + dir);
+        }
+        assert.ok(candidates.some(r => r.kind === 'preview' && r.board.id === 'esp32-s3'));
+        assert.deepStrictEqual(firmwareRoutes(cfg.boards, {source:'debugger'}), firmwareRoutes(cfg.boards));
+        assert.strictEqual(firmwareRoutes(cfg.boards).length, 7);
+        const mutate = (id, changes) => cfg.boards.map(b=>b.id===id?{...b,...changes}:b);
+        for (const boards of [
+            mutate('pico2w',{experimental_page:ROOT+'/tree/main/TestBuilds/Pico2'}),
+            mutate('picow',{download_url:ROOT+'/releases/download/v2.6.0/wrong.uf2'}),
+            mutate('pico',{download_page:'https://github.com/niwantha33/micropython_live_debugger'}),
+            mutate('picow',{sha256:'a'.repeat(64)}),
+            mutate('esp32-c3',{download_url:ROOT+'/wrong.bin'}),
+            mutate('pico2',{board_id:'RPI_PICO2_W'}),
+            [...cfg.boards,cfg.boards[0]],
+            cfg.boards.filter(b=>b.id!=='pico')
+        ]) assert.throws(()=>firmwareRoutes(boards));
+        assert.throws(()=>firmwareRoutes(cfg.boards,'unknown'));
     });
 
     test('Start Debug menu only offers Connect and Download firmware', () => {
