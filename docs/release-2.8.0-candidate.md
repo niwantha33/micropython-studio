@@ -266,3 +266,60 @@ external-process exclusion. The journal is not a hardware readiness check.
 Actual Windows installed upgrade/recovery, cross-window stress and device
 qualification remain pending; REL-14F and the publication hold are mandatory.
 
+### REL-14F installed upgrade acceptance
+
+The automated controller tests use temporary real CPython venvs and synthetic
+distribution metadata, real migration/journal/lease code, mocked installer
+network outcomes and scripted consent. They are not an actual 2.7.1 upgrade.
+The existing real dependency security matrix and full Windows/Linux suites
+must still pass. The release hold remains unchanged.
+
+Use a dedicated Windows 11 VM or disposable Windows account, not your daily
+development home. Obtain the trusted original 2.7.1 VSIX and the exact
+successful main CI 2.8.0 candidate artifact. Keep both packages and the
+matching clean candidate checkout. Install 2.7.1, run its real Setup command,
+confirm MPFlash and DiskCache are installed, close Studio and record baseline.
+No synthetic packages are accepted as a substitute for the owner exercise.
+
+```powershell
+$old = 'C:\path\to\micropython-studio-2.7.1.vsix'
+$new = 'C:\path\to\exact-candidate.vsix'
+code --install-extension "$old" --force
+# Run 2.7.1 setup in Studio and close all Studio windows.
+$oldDir = "$env:USERPROFILE\.vscode\extensions\niwantha33.micropython-studio-2.7.1"
+python test/qualification/installed_upgrade.py baseline --vsix "$old" --installed-extension "$oldDir" --confirm-disposable-account
+$baseline = Get-ChildItem private-evidence/rel14-baseline-*.json |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+code --install-extension "$new" --force
+# Perform the installed scenarios below before verification.
+$newDir = "$env:USERPROFILE\.vscode\extensions\niwantha33.micropython-studio-2.8.0"
+python test/qualification/installed_upgrade.py verify --vsix "$new" --installed-extension "$newDir" --baseline "$($baseline.FullName)" --confirm-disposable-account
+```
+
+Use actual installed directory names if VS Code appends a platform suffix.
+During the installed qualification:
+- Run Setup, decline legacy repair and verify original environment unchanged.
+  Accept repair without manual renaming; observe backup, progress and validation.
+- In the disposable VM, repeat explicit repair with network unavailable.
+  Confirm failure and retained backup/partial files; restore connectivity and retry.
+- Exercise a locked venv directory, concurrent Studio windows and an active
+  participating host tool. Verify no forced termination, overwrite or lost work.
+- Interrupt a repair, restart the VM, defer and then explicitly confirm recovery.
+  Verify fresh creation and retained backups; never activate the old environment.
+- Repeat Setup with a healthy environment and verify no additional backup or
+  mutation. Confirm project files and device configuration remain byte-identical
+  and normal device discovery, project and development workflows recover.
+- Retain private observations of each scenario. Only type PASS for scenarios
+  actually performed and verified. A failed scenario blocks acceptance.
+
+The local verifier checks installed VSIX files, actual dependency metadata,
+pip check, pinned tool versions, ready journal and the preserved legacy
+configuration/distribution metadata digest. It does not prove every backup
+byte is unchanged, automate UI interaction, prove historical package origin,
+or independently attest manual scenario execution. It writes a private
+candidate-bound acceptance receipt only after explicit owner responses.
+Use its SHA-256 for environment_upgrade_evidence_sha256 after review. Do not
+commit receipts. REL14_IMPLEMENTATION_READY stays false until regression
+results and installed recovery evidence are reviewed in a separate hold-removal
+PR; a source revision change requires requalification against the final VSIX.
+
