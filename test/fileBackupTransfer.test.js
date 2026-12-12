@@ -7,6 +7,20 @@ const { BackupStore, createGuardedWriter } = require('../src/fileBackupStore');
 const { destination, assertUnique, parseUriList, localSnapshot } = require('../src/fileTransferCore');
 
 suite('FM07/FM08 backup and transfer safety', () => {
+    test('guarded transfer identifies disconnected Shell, active debugger and other blocked conditions', () => {
+        const { assertTransferReady } = require('../src/fileRecovery');
+        const scope = { firmware: 'MicroPython', configPath: 'device.cfg', port: 'COM29' };
+        const connection = { isConnected: true, daemonProcess: {}, portName: 'COM29' };
+        const state = { trusted: true, disposed: false, debugActive: false };
+        assert.doesNotThrow(() => assertTransferReady(scope, connection, state));
+        assert.throws(() => assertTransferReady(scope, { ...connection, isConnected: false }, state), /Open Device Shell/);
+        assert.throws(() => assertTransferReady(scope, { ...connection, portName: 'COM31' }, state), /Open Device Shell/);
+        assert.throws(() => assertTransferReady(scope, connection, { ...state, debugActive: true }), /Stop the active debugger/);
+        assert.throws(() => assertTransferReady(scope, connection, { ...state, trusted: false }), /Trust this workspace/);
+        assert.throws(() => assertTransferReady(scope, { ...connection, isScriptRunning: true }, state), /Stop MCU execution/);
+        assert.throws(() => assertTransferReady(scope, { ...connection, isSuspended: true }, state), /busy or reconnecting/);
+        assert.throws(() => assertTransferReady({ ...scope, port: 'ws:device' }, connection, state), /Select the USB device/);
+    });
     function temp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'mps-backup-')); }
     test('backup records preserve and validate both byte versions including missing previous file', () => {
         const dir = temp();
