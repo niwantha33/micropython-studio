@@ -1502,6 +1502,23 @@ def cmd_mip(python_exe: str, port: str, package: str, index: str = None, dest: s
     if not _acquire_port_friendly(python_exe, port):
         sys.exit(1)
     
+    # For USB/UART use the official host-side installer: the PC downloads
+    # dependencies and mpremote handles raw REPL and binary file transfer.
+    # Keep the existing Digi and network transport paths separate.
+    if not _is_ws_port(port) and not _is_tcp_port(port) and "digidotcom" not in package.lower():
+        args = ['resume', 'connect', port, 'mip', 'install', '--target', dest]
+        if index:
+            args.extend(['--index', index])
+        args.append(package)
+        print("Installing via host mpremote (no automatic soft reset)...", file=sys.stderr)
+        result = run_mpremote(python_exe, args, timeout=180, strict_completion=True)
+        if result.returncode != 0:
+            sys.exit(result.returncode)
+        if 'Done' not in result.stdout.splitlines():
+            print("Package installation incomplete: mpremote did not confirm completion.", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0)
+
     mip_code = f"""
 try:
     import mip as _mip
@@ -1801,7 +1818,7 @@ def readline_with_timeout(proc, timeout=60):
     return result[0]
 
 
-def run_mpremote(python_exe, args_list, timeout=60):
+def run_mpremote(python_exe, args_list, timeout=60, strict_completion=False):
     """Run mpremote and stream output in real-time with clean Ctrl+C handling"""
     cmd = [python_exe, '-m', 'mpremote'] + args_list
     
@@ -1870,6 +1887,28 @@ def run_mpremote(python_exe, args_list, timeout=60):
     # hard_reboot_before_send_cmd(python_exe)
     proc = None
     try:
+        if strict_completion:
+            # Package installation must not report success after interruption
+            # or timeout. subprocess.run waits for (and reaps) its child before
+            # the delegated port reservation can be released.
+            try:
+                result = subprocess.run(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding='utf-8', errors='replace', timeout=timeout
+                )
+            except subprocess.TimeoutExpired as error:
+                output = error.stdout or b''
+                if isinstance(output, bytes):
+                    output = output.decode('utf-8', errors='replace')
+                print(output, end='', flush=True)
+                print("mpremote package installation timed out; files may be partially installed.", file=sys.stderr)
+                return subprocess.CompletedProcess(cmd, 1, output, "")
+            except KeyboardInterrupt:
+                print("mpremote package installation interrupted; files may be partially installed.", file=sys.stderr)
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            print(result.stdout or '', end='', flush=True)
+            return result
+
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
