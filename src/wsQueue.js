@@ -54,7 +54,7 @@ function isPortLocked(port, daemonPid, isSuspended) {
     if (isNaN(pid)) {
       return false;
     }
-    if (daemonPid && pid === daemonPid) {
+    if (daemonPid && pid === daemonPid && owner === 'daemon') {
       return false;
     }
     // The acknowledged suspension reserves this port for our own backend
@@ -144,7 +144,7 @@ class DeviceOperationQueue {
       const port = normalizeSerialPort(targetPort || connectionManager.portName);
       const sharedPort = samePort(port, connectionManager.portName);
       const daemonPid = sharedPort && connectionManager.isConnected && connectionManager.daemonProcess
-        ? connectionManager.daemonProcess.pid : null;
+        ? connectionManager.daemonOwnerPid : null;
 
       logMsg(`[wsQueue] Requesting access for: ${label}`);
 
@@ -181,11 +181,19 @@ class DeviceOperationQueue {
 
       const wasSuspended = connectionManager.isSuspended;
       const shouldSuspend = !useDirect && sharedPort && !wasSuspended && connectionManager.isConnected;
+      if (shouldSuspend && connectionManager.sharedSerial) {
+        throw new Error('Disconnect the shared-serial debugger before an exclusive serial operation.');
+      }
       if (shouldSuspend) {
         logMsg(`[wsQueue] Suspending connectionManager for: ${label}`);
         await connectionManager.suspend();
       }
       try {
+        // An acknowledgement alone does not authorize opening COM if a
+        // different owner acquired the lock during the handoff.
+        if (!useDirect && port && isPortLocked(port, null, sharedPort && connectionManager.isSuspended)) {
+          throw new Error(`Serial port ${port} is still owned after handoff. No operation was started.`);
+        }
         logMsg(`[wsQueue] Executing: ${label}`);
         return await fn();
       } finally {
