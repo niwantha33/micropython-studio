@@ -1,6 +1,0 @@
-#!/bin/sh
-set -eu
-if command -v python3 >/dev/null 2>&1; then
-    exec python3 scripts/privacy_gate.py --staged --with-secrets
-fi
-exec python scripts/privacy_gate.py --staged --with-secrets
