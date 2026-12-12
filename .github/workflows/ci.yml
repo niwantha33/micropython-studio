@@ -45,6 +45,9 @@ jobs:
           python -m pip install -r requirements.txt --dry-run
           python -m py_compile src/mpy_daemon.py
           python -m py_compile src/*.py scripts/*.py
+      - name: Test runner dependency API smoke check
+        run: |
+          node -e "const assert = require('node:assert/strict'); const { Mocha } = require('mocha'); const { globSync } = require('glob'); assert.equal(typeof Mocha, 'function'); assert.equal(typeof globSync, 'function'); const runner = new Mocha({ui:'tdd'}); assert.ok(runner.suite);"
       - name: Full automated qualification
         run: npm run qualify
       - name: Upload qualification report
