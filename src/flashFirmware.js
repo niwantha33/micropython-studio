@@ -260,7 +260,7 @@ async function downloadFirmware(outputChannel, stableOnly = false) {
     outputChannel.appendLine(`Downloading: ${selectedBoard}  version: ${version}${destDir ? `  → ${destDir}` : ''}`);
 
     try {
-        await runMpflash(mpflashExe, ['download', '--board', selectedBoard, '--version', version, '--dir', destDir], outputChannel);
+        await runMpflash(mpflashExe, ['--dir', destDir, 'download', '--board', selectedBoard, '--version', version], outputChannel);
         outputChannel.appendLine('Download completed; Studio has not verified image integrity or board compatibility. Do not flash an unverified file.');
     } catch (error) {
         outputChannel.appendLine('[ERROR] Download failed: ' + error.message);
