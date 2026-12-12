@@ -25,12 +25,25 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
     for (const event of ['connected', 'disconnected', 'run-started']) connection.on(event, invalidate);
     function assertSession(session) {
         const scope = getSelection();
-        if (disposed || !vscode.workspace.isTrusted || scope.firmware !== 'MicroPython' ||
-            !scope.configPath || !scope.port || /^(ws:|wss:|tcp:)/i.test(scope.port) ||
-            !connection.isConnected || !connection.daemonProcess || connection.isSuspended ||
-            connection.isReconnecting || connection.isScriptRunning || connection._foregroundPending ||
-            vscode.debug.activeDebugSession || !samePort(connection.portName, scope.port)) {
-            throw new Error('Use a trusted MicroPython project with an idle USB Shell; stop debugging or execution first.');
+        if (disposed) throw new Error('File recovery is closed. Reload the project.');
+        if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before MCU transfers.');
+        if (scope.firmware !== 'MicroPython' || !scope.configPath) {
+            throw new Error('Open a configured MicroPython project before MCU transfers.');
+        }
+        if (!scope.port || /^(ws:|wss:|tcp:)/i.test(scope.port)) {
+            throw new Error('Select the USB device using Refresh Device Files.');
+        }
+        if (vscode.debug.activeDebugSession) {
+            throw new Error('Stop the active debugger (Shift+F5) before guarded MCU transfers.');
+        }
+        if (connection.isScriptRunning || connection._foregroundPending) {
+            throw new Error('Stop MCU execution before transferring files.');
+        }
+        if (connection.isSuspended || connection.isReconnecting) {
+            throw new Error('Serial connection is busy or reconnecting. Retry after the operation finishes.');
+        }
+        if (!connection.isConnected || !connection.daemonProcess || !samePort(connection.portName, scope.port)) {
+            throw new Error('Open Device Shell for the selected USB port and confirm the idle >>> prompt before retrying.');
         }
         if (session && (session.generation !== generation || session.daemon !== connection.daemonProcess ||
             !sameScope(session.scope, scope))) throw new Error('Selected device or project changed.');
