@@ -1,5 +1,7 @@
 """Qualification report logic checks without starting VS Code."""
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import tempfile
 import unittest
@@ -356,6 +358,42 @@ class QualificationReportTests(unittest.TestCase):
         self.assertEqual([(r["registration_status"], r["host_command_status"]) for r in evidence],
                          [("PASS", "PASS"), ("PASS", "NOT RUN"), ("FAIL", "FAIL")])
         self.assertTrue(all("ui_status" not in r for r in evidence))
+
+    def test_public_js_diagnostics_only_emit_repository_labels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "known.test.js").write_text(
+                "test('known static test', () => {});", encoding="utf-8")
+            records = [
+                {"file": "known.test.js", "title": "private dynamic prefix known static test",
+                 "status": "fail", "error": "Timed out: private dynamic value"},
+                {"file": "known.test.js", "title": "private dynamic title",
+                 "status": "fail", "error": "private dynamic value"},
+                {"file": "private-path.test.js", "title": "private dynamic title",
+                 "status": "pending"},
+            ]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                runner.safe_js_diagnostics(
+                    ["known.test.js"], records, root, [], {"log": "private raw log"})
+            text = out.getvalue()
+            self.assertIn("known static test", text)
+            self.assertIn("TIMEOUT", text)
+            self.assertIn("UNMAPPED_TEST_OR_HOOK", text)
+            self.assertIn("UNKNOWN_SUITE", text)
+            self.assertNotIn("private", text)
+
+    def test_public_js_diagnostics_classify_missing_results(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "known.test.js").write_text("", encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                runner.safe_js_diagnostics(["known.test.js"], [], root, [],
+                    {"log": "Could not create isolated qualification Python: sensitive detail"})
+            self.assertIn("FIXTURE_PYTHON_SETUP", out.getvalue())
+            self.assertIn("known.test.js", out.getvalue())
+            self.assertNotIn("sensitive detail", out.getvalue())
 
     def test_js_evidence_is_per_file(self):
         records = [{"file": "a.test.js", "status": "pass"},
