@@ -7,7 +7,7 @@
  */
 
 const vscode = require('vscode');
-const { execFile, spawn } = require('child_process');
+const { execFile, spawn, beginUse } = require('./environmentUse');
 const path = require('path');
 const fs = require('fs'); // Added fs import
 const wsQueue = require('./wsQueue');
