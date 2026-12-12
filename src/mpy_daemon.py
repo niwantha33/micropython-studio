@@ -444,7 +444,11 @@ class MpyDaemon:
         time.sleep(0.1)
         
         # Flush input
-        if self.serial.in_waiting > 0:
+        if self.shared_serial:
+            with self._rx_lock:
+                self._rx_queue.clear()
+                self._read_buf = b""
+        elif self.serial.in_waiting > 0:
             self.serial.read(self.serial.in_waiting)
 
         # Enter raw REPL
@@ -454,9 +458,14 @@ class MpyDaemon:
     def exit_raw_repl(self):
         self.serial.write(b'\r\x02')
         try:
-            self._read_until(b'>>>', timeout=1.0)
-        except:
-            pass
+            self._read_until(b'>>> ' if self.shared_serial else b'>>>', timeout=2.0 if self.shared_serial else 1.0)
+        except Exception as error:
+            if self.shared_serial:
+                self.mux._fault("Cannot recover friendly REPL: " + str(error))
+                raise
+        if self.shared_serial:
+            # Do not race the daemon RX thread by reading its logical endpoint.
+            return
         try:
             while self.serial.in_waiting > 0:
                 self.serial.read(self.serial.in_waiting)

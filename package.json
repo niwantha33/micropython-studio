@@ -208,6 +208,21 @@
     ],
     "commands": [
       {
+        "command": "micropython-ide.connectSharedSerial",
+        "title": "MicroPython: Connect Shared Serial Debugger (Experimental)",
+        "category": "MicroPython Studio"
+      },
+      {
+        "command": "micropython-ide.disconnectSharedSerial",
+        "title": "MicroPython: Disconnect Shared Serial",
+        "category": "MicroPython Studio"
+      },
+      {
+        "command": "micropython-ide.confirmSharedSerialReset",
+        "title": "MicroPython: Confirm Shared Serial Hardware Reset",
+        "category": "MicroPython Studio"
+      },
+      {
         "command": "micropython-ide.refreshMcuSidebar",
         "title": "MicroPython: Refresh MCU Information",
         "category": "MicroPython Studio",
