@@ -808,21 +808,21 @@ class SerialConnection:
             try:
                 if self.debug: sys.stderr.write(f"{CLR_DIM}[DEBUG] Opening {self.port} (Attempt {attempt})...{CLR_RESET}\n")
                 
-                # Adaptive DTR Strategy:
-                # Start with DTR=False (safer for MicroPython/ESP32 reboots)
+                # Set inactive modem lines before opening. Opening with the
+                # pyserial defaults and then toggling both lines can reset ESP32.
                 self.serial = serial.Serial(
-                    port=self.port,
+                    port=None,
                     baudrate=self.baudrate,
                     timeout=1.5,
                     dsrdtr=False,
                     rtscts=False
                 )
+                self.serial.port = self.port
                 self.serial.dtr = False
                 self.serial.rts = False
+                self.serial.open()
+                self.dtr_active = False
                 time.sleep(0.1)
-                self.serial.dtr = True
-                self.serial.rts = True
-                time.sleep(0.4)
                 return # Success!
             except serial.SerialException as e:
                 last_err = e
@@ -855,89 +855,72 @@ class SerialConnection:
                 pass
 
     def _drain(self):
-        """Consume all pending bytes aggressively."""
-        deadline = time.time() + 0.5
-        while time.time() < deadline:
+        """Discard pending input with a hard upper bound, even during logging."""
+        deadline = time.monotonic() + 0.5
+        quiet_until = time.monotonic() + 0.1
+        while time.monotonic() < deadline:
             wait = self.in_waiting_safe
             if wait > 0:
                 self.serial.read(wait)
-                deadline = time.time() + 0.2  # Keep draining if data is flowing
+                quiet_until = time.monotonic() + 0.1
+            elif time.monotonic() >= quiet_until:
+                break
             else:
-                time.sleep(0.05)
-                # If we've had no data for 0.1s, we're likely done
-                if time.time() > (deadline - 0.3):
-                    break
+                time.sleep(0.02)
+
+    def _wait_raw_prompt(self, timeout, require_reboot=False):
+        """Accept the complete protocol banner, not a friendly prompt or log >."""
+        deadline = time.monotonic() + timeout
+        data = bytearray()
+        seen = False
+        rebooted = not require_reboot
+        while time.monotonic() < deadline:
+            waiting = self.in_waiting_safe
+            if not waiting:
+                time.sleep(0.02)
+                continue
+            chunk = self.serial.read(waiting)
+            if self.debug:
+                sys.stderr.write(f"{CLR_DIM}[RECV] {chunk!r}{CLR_RESET}\n")
+            seen = seen or bool(chunk)
+            data.extend(chunk)
+            clean = _strip_ansi(bytes(data))
+            if b'soft reboot' in clean.lower():
+                rebooted = True
+            if rebooted and re.search(rb'raw REPL; CTRL-B to exit\r?\n>$', clean):
+                return True, seen
+            if len(data) > 8192:
+                del data[:-4096]
+        return False, seen
 
     def enter_raw_repl(self, soft_reset=True):
-        """Aggressively enter raw REPL mode with firmware-aware synchronization."""
-        # 1. Break any running code with multiple interrupts
-        self.serial.write(b'\r\x03\x03')
-        time.sleep(0.3) 
-
-        if soft_reset:
-            # 2. Trigger soft reboot
-            self.serial.write(b'\x04')
-
-            # 3. Wait for the reboot confirmation
-            deadline = time.time() + 6.0
-            rebooted = False
-            data = b''
-            while time.time() < deadline:
-                wait = self.in_waiting_safe
-                if wait > 0:
-                    data += self.serial.read(wait)
-                    clean_data = _strip_ansi(data)
-                    if b'soft reboot' in clean_data or b'MPY: soft reboot' in clean_data or b'CircuitPython' in clean_data:
-                        rebooted = True
-                        break
-                else:
-                    time.sleep(0.1)
-
-            if not rebooted:
-                time.sleep(0.3)
-
-            # 4. Break again to catch the board before main.py takes over
-            self.serial.write(b'\r\x03\x03')
-
-        self._drain()
-
-        # 5. Enter raw REPL mode (Ctrl-A)
-        # Attempt 0: Standard Fast Sync (MicroPython preferred, DTR=False)
-        # Attempt 1-2: Deep Sync Fallback (CircuitPython/RP2350 preferred, DTR=True)
+        """Synchronize from friendly or raw REPL before an optional raw reset."""
         has_seen_data = False
         for attempt in range(3):
-            if attempt > 0:
-                # 💡 Adaptive DTR: If we haven't seen any data yet, the board 
-                # might be an RP2350/Pico 2 that requires DTR to be High.
-                if not has_seen_data and self.serial:
-                    if self.debug: sys.stderr.write(f"{CLR_DIM}[DEBUG] No response seen. Enabling DTR...{CLR_RESET}\n")
-                    self.serial.dtr = True
-                    self.dtr_active = True
-                
-                # Deep Sync Kick: extra interrupts for stubborn boards
-                if self.debug: sys.stderr.write(f"{CLR_DIM}[DEBUG] Sync Attempt {attempt}...{CLR_RESET}\n")
-                self._write_trace(b'\r\x03\x03\x03\x03\x03')
-                time.sleep(0.5)
-                self._drain()
-            
-            self._write_trace(b'\x01')
-            time.sleep(0.5 if attempt == 0 else 0.8)
-
-            # 6. Read until we see the prompt '>'
-            data = b''
-            deadline = time.time() + (3.0 if attempt == 0 else 6.0)
-            while time.time() < deadline:
-                wait = self.in_waiting_safe
-                if wait > 0:
-                    has_seen_data = True
-                    chunk = self.serial.read(wait)
-                    if self.debug: sys.stderr.write(f"{CLR_DIM}[RECV] {chunk!r}{CLR_RESET}\n")
-                    data += chunk
-                    if b'>' in _strip_ansi(data):
-                        return True
-                else:
-                    time.sleep(0.1)
-        
+            if attempt == 1 and not has_seen_data and not self.dtr_active:
+                # Some native USB CDC boards need DTR to enable transmission.
+                # Never pulse RTS or toggle DTR back and forth to recover.
+                self.serial.dtr = True
+                self.dtr_active = True
+            self._write_trace(b'\r\x03\x03')
+            time.sleep(0.2)
+            self._drain()
+            # Normalize a previously abandoned raw session before entering again.
+            self._write_trace(b'\x02')
+            time.sleep(0.1)
+            self._drain()
+            self._write_trace(b'\r\x01')
+            ok, seen = self._wait_raw_prompt(3.0)
+            has_seen_data = has_seen_data or seen
+            if not ok:
+                continue
+            if not soft_reset:
+                return True
+            # Ctrl-D in raw REPL bypasses main.py on MicroPython; do not issue
+            # Ctrl-D in friendly mode, where the user application can restart.
+            self._write_trace(b'\x04')
+            ok, _ = self._wait_raw_prompt(6.0, require_reboot=True)
+            return ok
         return False
 
     def _write_trace(self, data):
@@ -1144,16 +1127,20 @@ class SerialConnection:
                         # Just wait
                         break
         
+        if state != 4:
+            return 1, bytes(stdout_buf), bytes(stderr_buf) + b"\nIncomplete raw REPL response"
         return (0 if not stderr_buf else 1), bytes(stdout_buf), bytes(stderr_buf)
 
-    def exec_code(self, code: Union[str, bytes], timeout=30, soft_reset=False, stream_stdout=True):
+    def exec_code(self, code: Union[str, bytes], timeout=30, soft_reset=False, stream_stdout=True, allow_soft_reset=True):
         """Execute code on device and return (rc, stdout_bytes, stderr_bytes)."""
         if soft_reset:
             if not self.enter_raw_repl(soft_reset=True):
                 raise Exception("Could not enter raw REPL via soft reset")
         else:
             if not self.enter_raw_repl(soft_reset=False):
-                # 💡 Fallback: Wait a bit and try with soft reset. 
+                if not allow_soft_reset:
+                    raise RuntimeError("Could not enter raw REPL via serial (reset disabled)")
+                # Fallback: Wait a bit and try with soft reset. 
                 # This helps if the board is stuck in an auto-reload loop.
                 time.sleep(1.0)
                 if not self.enter_raw_repl(soft_reset=True):
@@ -1554,7 +1541,7 @@ print("<<MIP_DONE>>")
             try:
                 conn.connect()
                 # Run WITHOUT soft reset to avoid dropping Wi-Fi
-                rc, stdout, stderr = conn.exec_code(mip_code, timeout=20, soft_reset=False)
+                rc, stdout, stderr = conn.exec_code(mip_code, timeout=60, soft_reset=False, allow_soft_reset=False)
                 
                 output = stdout.decode('utf-8', errors='replace')
                 if MPS_DEBUG: sys.stderr.write(f"DEBUG: Device output: {output.strip()}\n")
