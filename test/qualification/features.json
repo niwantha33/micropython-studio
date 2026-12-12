@@ -9,7 +9,8 @@
         "test_serial_streaming.py",
         "test_virtual_serial_baseline.py",
         "test_repl_reset_ownership.py",
-        "test_shared_serial_mux.py"
+        "test_shared_serial_mux.py",
+        "test_shared_serial_hil.py"
       ],
       "js": [
         "serialStreamingReliability.test.js",
@@ -28,7 +29,9 @@
         "src/stopExecution.js",
         "src/mps_backend.py",
         "src/serial_mux_manager.py",
-        "src/serial_mux_wire.py"
+        "src/serial_mux_wire.py",
+        "test/qualification/hardware_shared_serial.py",
+        "test/qualification/launch-shared-serial.cjs"
       ],
       "critical": true
     },
