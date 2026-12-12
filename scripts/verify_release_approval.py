@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 
@@ -59,6 +60,15 @@ def validate_evidence(approval, commit, report_dir, vsix_dir):
     require(len(files) == 1 and files[0].is_file(), "Expected one approved VSIX")
     actual = hashlib.sha256(files[0].read_bytes()).hexdigest()
     require(actual == approval["vsix_sha256"], "Approved VSIX SHA-256 mismatch")
+    with zipfile.ZipFile(files[0]) as package:
+        manifest = json.loads(package.read("extension/package.json"))
+        build = json.loads(package.read("extension/src/build_info.json"))
+        policy = package.read("extension/src/firmwareReleasePolicy.js")
+    require(manifest.get("version") == approval["version"] and build.get("version") == approval["version"]
+            and build.get("commit") == commit, "VSIX build identity does not match approval")
+    source_policy = (Path(__file__).resolve().parents[1] / "src" / "firmwareReleasePolicy.js").read_bytes()
+    require(policy == source_policy and b"const DESTRUCTIVE_FIRMWARE_ENABLED = false;" in policy,
+            "VSIX does not contain the reviewed download-only release policy")
 
 
 def main():
