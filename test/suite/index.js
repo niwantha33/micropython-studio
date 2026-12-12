@@ -2,7 +2,7 @@ const path = require('path');
 const fs = require('fs');
 
 const Mocha = require('mocha');
-const glob = require('glob');
+const { globSync } = require('glob');
 
 function run() {
     const mocha = new Mocha({
@@ -11,7 +11,7 @@ function run() {
     });
 
     const testsRoot = path.resolve(__dirname, '..');
-    const files = glob.sync('**/*.test.js', {
+    const files = globSync('**/*.test.js', {
         cwd: testsRoot,
         absolute: true,
         ignore: ['suite/**'],
