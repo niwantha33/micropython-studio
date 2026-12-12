@@ -50,6 +50,22 @@ The export contains only status and aggregate counts from supported check/test
 lists; absent or unknown fields are not copied. Review every public export.
 Do not upload the original JSON or archive, including as a public CI artifact.
 
+## SEC-PRIV-03 — Public CI evidence boundary (P0)
+
+The Linux and Windows host qualification jobs export only a fixed JSON receipt:
+`report.json` and `firmware-host.json`. The original artifact names and the
+fields consumed by the release approval verifier remain unchanged. Raw logs,
+HTML, test output, arbitrary free text, file paths and physical hardware
+reports are excluded. An invalid, stale or missing input prevents upload;
+a failed test cannot be converted to a passing receipt.
+
+Full reports remain local to the runner or local development system. For
+physical qualification, use the aggregate summary command above; never
+publish the full hardware report. Existing dependency audit artifacts and
+firmware release bundles need their own separate publication review. This
+change does not sanitize console logs or historical artifacts and does not
+provide physical hardware acceptance.
+
 ## Limitations and incident response
 
 Pattern matching cannot identify every name, identifier, encoded value, image,
