@@ -68,6 +68,16 @@ async function setupVirtualEnv(context, outputChannel) {
         if (!await exists(requirementsPath)) {
             throw new Error('Studio host requirements are missing. Reinstall the extension.');
         }
+        // Detect retired packages before updating an old environment. The
+        // user's existing files are never removed by setup.
+        if (venvExists) {
+            const check = 'from importlib.metadata import distributions; names = {d.metadata["Name"].lower().replace("_", "-") for d in distributions() if d.metadata["Name"]}; assert not names.intersection({"mpflash", "diskcache"}), "Preserve/rename the old Studio venv and rerun setup: retired MPFlash/DiskCache present"';
+            try {
+                await runCommand(outputChannel, venvPython, ['-I', '-c', check], micropythonStudioDir);
+            } catch (error) {
+                throw new Error('Existing Studio environment needs migration. Preserve or rename the old .venv and run setup again. ' + error.message);
+            }
+        }
         await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', '-r', requirementsPath], micropythonStudioDir);
         await runCommand(outputChannel, venvPython, ['-m', 'pip', 'check'], micropythonStudioDir);
         await runCommand(outputChannel, venvPython, [path.join(context.extensionPath, 'src', 'host_tool_versions.py')], micropythonStudioDir);
