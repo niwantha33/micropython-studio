@@ -292,5 +292,72 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         self.assertFalse(any(event == "error" for event, _ in self.events))
 
 
+
+class NativeUsbLifecycleTests(unittest.TestCase):
+    class RecordingPort:
+        def __init__(self):
+            self.events = []
+            self.is_open = False
+
+        def __setattr__(self, name, value):
+            if name in ("dtr", "rts"):
+                self.events.append((name, value))
+            object.__setattr__(self, name, value)
+
+        def open(self):
+            self.events.append(("open", self.dtr, self.rts))
+            self.is_open = True
+
+        def close(self):
+            self.events.append(("close",))
+            self.is_open = False
+
+    def test_native_usb_vid_pid_detection(self):
+        mod = load_daemon()
+        serial_stub = types.ModuleType("serial")
+        tools_stub = types.ModuleType("serial.tools")
+        tools_stub.list_ports = types.SimpleNamespace(comports=lambda: [
+            types.SimpleNamespace(device="COM29", vid=0x303A, pid=0x1001),
+            types.SimpleNamespace(device="COM5", vid=0x10C4, pid=0xEA60)])
+        with patch.dict(sys.modules, {"serial": serial_stub, "serial.tools": tools_stub}):
+            self.assertTrue(mod._native_usb_jtag("com29"))
+            self.assertFalse(mod._native_usb_jtag("COM5"))
+
+    def test_native_open_and_resume_never_assert_modem_lines(self):
+        mod = load_daemon()
+        with patch.object(mod, "_native_usb_jtag", return_value=True):
+            daemon = mod.MpyDaemon("COM29")
+        daemon.serial = self.RecordingPort()
+        daemon.running = True
+        daemon.send_event = lambda *args: None
+        daemon._open_passive_serial()
+        with patch.object(mod, "_release_lock"), patch.object(mod, "_acquire_lock", return_value=True):
+            daemon.process_command({"action": "suspend"})
+            daemon.process_command({"action": "resume"})
+        self.assertEqual(daemon.serial.events, [
+            ("dtr", False), ("rts", False), ("open", False, False), ("close",),
+            ("dtr", False), ("rts", False), ("open", False, False)])
+        self.assertFalse(daemon.suspended)
+
+    def test_reconnect_cannot_reclaim_suspended_port(self):
+        mod = load_daemon()
+        daemon = mod.MpyDaemon("COM29")
+        daemon.serial = self.RecordingPort()
+        daemon.running = True
+        daemon.suspended = True
+        self.assertFalse(daemon._try_reconnect())
+        self.assertEqual(daemon.serial.events, [])
+
+    def test_legacy_raw_entry_uses_receive_queue_not_second_serial_reader(self):
+        mod = load_daemon()
+        daemon = mod.MpyDaemon("COM29")
+        daemon.serial = FakeSerial(daemon)
+        daemon._rx_queue.extend(b"stale log >")
+        daemon._read_buf = b"stale banner"
+        daemon.enter_raw_repl()
+        self.assertEqual(daemon._read_buf, b"")
+        self.assertEqual(daemon.serial.writes, [b"\r\x03\x03", b"\r\x01"])
+
+
 if __name__ == "__main__":
     unittest.main()
