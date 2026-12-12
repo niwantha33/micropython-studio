@@ -49,10 +49,12 @@ function isPortLocked(port, daemonPid, isSuspended) {
   try {
     const content = fs.readFileSync(lockPath, 'utf8').trim();
     const parts = content.split(':');
-    const pid = parseInt(parts[0], 10);
+    const pid = Number(parts[0]);
     const owner = parts[1] || 'unknown';
-    if (isNaN(pid)) {
-      return false;
+    // An incomplete or malformed existing lock may be in the middle of
+    // publication. It is not evidence that COM is available.
+    if (!/^[1-9][0-9]*$/.test(parts[0]) || !Number.isSafeInteger(pid) || pid > 0x7fffffff) {
+      return true;
     }
     if (daemonPid && pid === daemonPid && owner === 'daemon') {
       return false;
@@ -68,7 +70,7 @@ function isPortLocked(port, daemonPid, isSuspended) {
     // takes longer than eight seconds. That can reopen the COM mid-upload.
     return isPidRunning(pid);
   } catch (err) {
-    return false;
+    return err.code !== 'ENOENT';
   }
 }
 
