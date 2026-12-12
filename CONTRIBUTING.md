@@ -85,4 +85,4 @@ When making changes, keep in mind we support:
 
 ## Questions?
 
-Open an issue or email **niwantha33@gmail.com**. Happy to help!
+Open a GitHub issue for general questions. For sensitive security concerns, use private vulnerability reporting if enabled; never include private evidence in a public issue.
