@@ -7,6 +7,7 @@
  */
 
 const vscode = require('vscode');
+const { destructiveFirmwareAllowed, requireDestructiveFirmwareAllowed, BLOCKED_MESSAGE } = require('./firmwareReleasePolicy');
 const path = require('path');
 const { createBackup, journal, compareAfter } = require('./firmwareBackup');
 const { execFile } = require('child_process');
@@ -106,6 +107,10 @@ async function pickBoard(boards, outputChannel) {
  * @returns {Promise<null>}
  */
 async function flashFirmware(outputChannel, context) {
+    if (!destructiveFirmwareAllowed()) {
+        vscode.window.showWarningMessage(BLOCKED_MESSAGE);
+        return null;
+    }
     if (flashInProgress) {
         vscode.window.showWarningMessage('A standard firmware operation is already in progress.');
         return null;
@@ -165,6 +170,7 @@ async function flashFirmware(outputChannel, context) {
         if (finalBefore.deviceId !== before.deviceId || !runtimeMatchesBoard(finalBefore, selected.board)) throw new Error('Target changed after backup');
         await journal(backup,'write-started');
         guard();
+        requireDestructiveFirmwareAllowed();
         writeStarted = true;
         const args = ['flash', '--serial', selected.port, '--board', selected.board, '--version', version];
         if (selected.variant) args.push('--variant', selected.variant);
