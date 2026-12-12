@@ -108,3 +108,27 @@ The non-forced remediation artifact (16616314894) proposed 14 → 10 npm finding
 Python CI reported an unfixed DiskCache advisory (PYSEC-2026-2447), brought in by MPFlash; older Python matrix environments also showed setuptools and Soup Sieve findings. Remove MPFlash from the shipped dependency baseline, open official standard firmware pages instead of invoking it, preserve exact debugger firmware routing, and pin setuptools to the reported fixed version 84.1.0. All six matrix jobs must verify actual installation, CLI compatibility and a fresh audit. If an old Studio virtual environment contains retired packages, setup blocks and asks the user to preserve/rename it before creating a clean environment; it never silently uninstalls them. No audit exception has been granted. Destructive firmware operations remain disabled.
 
 The stale release workflow assertion in discoverability.test.js was updated to the current owner-approved artifact gate. Main has also received separate C3 work; this PR does not approve C3 firmware or change its feature status. Remaining npm remediation, Python matrix and full qualification must pass before REL-08.
+
+
+## REL-06B — audited npm major upgrades
+
+CI artifact 16617124283 from main workflow run 48976320719 contains the
+registry-generated major-upgrade candidate and its npm audit. Adopt the
+candidate's exact Mocha 12.0.3, Glob 15.0.3 and ESLint 10.17.0 versions and
+resolved lock graph. The reconstructed committed lock matches all 182
+package-entry checksums and the full canonical JSON checksum of the
+artifact (formatting/field order can differ). The candidate audit reports
+zero critical/high/low findings, three moderate findings in Mocha and its
+nested Glob/Minimatch development dependency chain, and zero production
+findings. This is prior candidate evidence, not a fresh audit of the PR.
+No advisory is suppressed; retain the full high/critical security gate.
+The moderate advisories concern glob expansion/ignore and matching semantics.
+Review and track them; tests use repository-owned patterns, not user input.
+
+Use Node 22 in release CI to meet updated build dependency requirements.
+Adapt the test runner to the named globSync API and register
+test_shared_serial_mux.py in the critical serial feature group, fixing
+the registry mismatch in current main without changing C3 functionality.
+A clean npm ci, fresh production/full audits, complete VS Code qualification,
+all six Python security matrix jobs and packaging must pass before release.
+No release approval, merge, or publication is implied.
