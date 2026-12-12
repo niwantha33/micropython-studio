@@ -69,3 +69,5 @@ device.cfg
 
 # Generated qualification evidence
 reports/qualification/
+
+security-evidence/
