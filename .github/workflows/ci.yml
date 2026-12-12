@@ -80,6 +80,13 @@ jobs:
         run: |
           mkdir -p security-evidence
           npm audit --package-lock-only --audit-level=high --json > security-evidence/npm-all.json
+      - name: Prepare review-only non-forced npm remediation proposal
+        if: failure()
+        run: |
+          npm audit fix --package-lock-only --ignore-scripts --json > security-evidence/npm-fix-proposal.json || true
+          git diff -- package.json package-lock.json > security-evidence/npm-remediation.patch
+          npm audit --package-lock-only --audit-level=high --json > security-evidence/npm-after-proposal.json || true
+          git restore -- package.json package-lock.json
       - name: Upload audit evidence even on failure
         if: always()
         uses: actions/upload-artifact@v4
