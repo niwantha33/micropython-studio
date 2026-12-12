@@ -85,11 +85,13 @@
       ],
       "js": [
         "pythonCommand.test.js",
-        "onboardingPorts.test.js", "environmentMigration.test.js"
+        "onboardingPorts.test.js", "environmentMigration.test.js",
+        "environmentRecovery.test.js"
       ],
       "paths": [
         "src/pythonCommand.js",
         "src/setupEnv.js", "src/environmentMigration.js",
+        "src/environmentRecovery.js",
         "src/runCommand.js",
         "src/extension.js",
         "package.json",
