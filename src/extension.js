@@ -1538,12 +1538,41 @@ function activate(context) {
 
     // Native VS Code Run & Debug uses the existing firmware-first debug bridge.
     context.subscriptions.push(
+        vscode.commands.registerCommand('micropython-ide.disconnectDeviceShell', async () => {
+            try {
+                const result = await require('./disconnectDeviceShell').disconnectIdleShell(
+                    connectionManager, wsQueue,
+                    () => !!vscode.debug.activeDebugSession,
+                    async port => (await vscode.window.showWarningMessage(
+                        'Disconnect idle Studio serial connection on ' + redactDevicePort(port || '') +
+                        '? This releases the connection without resetting the board.',
+                        { modal: true }, 'Disconnect Device')) === 'Disconnect Device'
+                );
+                if (result === 'disconnected') {
+                    updateDeviceStatusBar();
+                    vscode.window.showInformationMessage('Studio serial connection closed. You can now connect the shared serial debugger without reopening Shell.');
+                }
+            } catch (error) {
+                vscode.window.showErrorMessage('Disconnect device: ' + error.message);
+            }
+        }),
         vscode.commands.registerCommand('micropython-ide.connectSharedSerial', async () => {
             try {
                 const port = gRemoteDevicePort;
                 if (!port || !(/^(?:COM[1-9][0-9]*|\/dev\/[^\s]+)$/i.test(port))) throw new Error('Select the physical ESP32 serial port first.');
                 if (gDeviceFirmware === 'CircuitPython') throw new Error('Requires MicroPython shared serial candidate firmware.');
-                if (connectionManager.isConnected || connectionManager.daemonProcess) throw new Error('Close/disconnect the existing Studio connection first.');
+                if (connectionManager.isConnected || connectionManager.daemonProcess) {
+                    if (connectionManager.sharedSerial) {
+                        throw new Error('A shared serial session already exists. Use Disconnect Shared Serial and follow the hardware reset instructions.');
+                    }
+                    const action = await vscode.window.showWarningMessage(
+                        'Studio still owns an ordinary serial connection. Closing the Shell panel does not release it.',
+                        'Disconnect Device Shell');
+                    if (action === 'Disconnect Device Shell') {
+                        await vscode.commands.executeCommand('micropython-ide.disconnectDeviceShell');
+                    }
+                    return; // Explicitly retry activation after disconnect; never auto-arm.
+                }
                 const consent = await vscode.window.showWarningMessage(
                     'Experimental ESP32-C3 native USB / classic ESP32 UART0. Confirm candidate credit-revision-2 firmware, idle friendly REPL, empty input line and no other serial tool. Hardware reset required after disconnect.',
                     { modal: true }, 'Connect Shared Serial');
