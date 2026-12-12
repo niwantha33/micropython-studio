@@ -6,7 +6,8 @@
  */
 'use strict';
 
-const { execFile, spawn } = require('child_process');
+const { spawn: setupSpawn } = require('child_process');
+const { execFile, spawn, assertAvailable } = require('./environmentUse');
 const fs = require('fs');
 const { getVenvPythonPathFolder, getVenvPythonPath } = require('./commonFxn');
 
@@ -28,7 +29,7 @@ function assertArguments(command, args) {
 }
 
 /** Run a CLI tool without a command shell and stream bounded output to VS Code. */
-function runCommand(outputChannel, command, args, cwd) {
+function runProcess(outputChannel, command, args, cwd, spawnProcess) {
     return new Promise((resolve, reject) => {
         try {
             assertArguments(command, args);
@@ -41,7 +42,7 @@ function runCommand(outputChannel, command, args, cwd) {
         outputChannel.appendLine('Running: ' + command + ' (' + args.length + ' arguments)');
         let proc;
         try {
-            proc = spawn(command, args, {
+            proc = spawnProcess(command, args, {
                 cwd,
                 shell: false,
                 windowsHide: true,
@@ -95,6 +96,15 @@ function runCommand(outputChannel, command, args, cwd) {
     });
 }
 
+function runCommand(outputChannel, command, args, cwd) {
+    return runProcess(outputChannel, command, args, cwd, spawn);
+}
+
+// Internal installer path, used only under the exclusive setup lease.
+function runSetupCommand(outputChannel, command, args, cwd) {
+    return runProcess(outputChannel, command, args, cwd, setupSpawn);
+}
+
 /** Execute python -m mpremote with literal arguments and a hard timeout. */
 function runMpremote(outputChannel, args) {
     return new Promise((resolve, reject) => {
@@ -134,11 +144,12 @@ function runMpremote(outputChannel, args) {
 
 /** List connected devices; an absent/unavailable mpremote means no devices. */
 async function getConnectedDevices() {
+    try { assertAvailable(); } catch (_) { return []; }
     const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
     if (!venvPython || !fs.existsSync(venvPython)) return [];
 
     return new Promise((resolve) => {
-        execFile(venvPython, ['-m', 'mpremote', 'connect', 'list'], {
+        try { execFile(venvPython, ['-m', 'mpremote', 'connect', 'list'], {
             timeout: 10000,
             maxBuffer: MAX_OUTPUT_BYTES,
             windowsHide: true
@@ -152,8 +163,8 @@ async function getConnectedDevices() {
                 return { port, serial, vidpid };
             }).filter(item => item.port);
             resolve(devices);
-        });
+        }); } catch (_) { resolve([]); }
     });
 }
 
-module.exports = { runCommand, runMpremote, getConnectedDevices };
+module.exports = { runCommand, runSetupCommand, runMpremote, getConnectedDevices };
