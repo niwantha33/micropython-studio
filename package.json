@@ -994,6 +994,12 @@
     "sandbox": "node test/qualification/launch-sandbox.cjs",
     "audit:features": "node test/qualification/feature-audit.cjs"
   },
+  "overrides": {
+    "mocha": {
+      "glob": "$glob",
+      "minimatch": "11.0.12"
+    }
+  },
   "devDependencies": {
     "@types/glob": "^8.1.0",
     "@types/mocha": "^10.0.1",

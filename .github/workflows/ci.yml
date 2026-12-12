@@ -28,7 +28,7 @@ jobs:
         run: npm ci
 
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --omit=dev --audit-level=low
 
       - name: Lint (ESLint)
         run: npm run lint --if-present
@@ -47,7 +47,7 @@ jobs:
           python -m py_compile src/*.py scripts/*.py
       - name: Test runner dependency API smoke check
         run: |
-          node -e "const assert = require('node:assert/strict'); const { Mocha } = require('mocha'); const { globSync } = require('glob'); assert.equal(typeof Mocha, 'function'); assert.equal(typeof globSync, 'function'); const runner = new Mocha({ui:'tdd'}); assert.ok(runner.suite);"
+          node -e "const assert = require('node:assert/strict'); const { Mocha } = require('mocha'); const fromMocha = require('node:module').createRequire(require.resolve('mocha')); assert.equal(fromMocha.resolve('glob'), require.resolve('glob')); assert.equal(fromMocha.resolve('minimatch'), require.resolve('minimatch')); assert.ok(fromMocha('glob').globSync('test/*.test.js').length > 0); assert.equal(fromMocha('minimatch').minimatch('test/example.test.js', 'test/*.test.js'), true); const runner = new Mocha({ui:'tdd'}); assert.ok(runner.suite);"
       - name: Full automated qualification
         run: npm run qualify
       - name: Upload qualification report
@@ -55,6 +55,36 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: qualification-report
+          path: reports/qualification/
+          if-no-files-found: warn
+
+  windows-qualification:
+    name: Windows automated qualification
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - name: Test runner dependency API smoke check
+        run: |
+          node -e "const assert = require('node:assert/strict'); const { Mocha } = require('mocha'); const fromMocha = require('node:module').createRequire(require.resolve('mocha')); assert.equal(fromMocha.resolve('glob'), require.resolve('glob')); assert.equal(fromMocha.resolve('minimatch'), require.resolve('minimatch')); assert.ok(fromMocha('glob').globSync('test/*.test.js').length > 0); assert.equal(fromMocha('minimatch').minimatch('test/example.test.js', 'test/*.test.js'), true); const runner = new Mocha({ui:'tdd'}); assert.ok(runner.suite);"
+      - name: Full automated qualification (clean checkout)
+        run: npm run qualify -- --require-clean
+      - name: Upload Windows qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-report-windows
           path: reports/qualification/
           if-no-files-found: warn
 
@@ -68,21 +98,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify npm reproduces the committed dependency graph
+        run: |
+          trap 'git restore -- package.json package-lock.json' EXIT
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          git diff --exit-code -- package.json package-lock.json
       - name: Audit exact committed lockfile
+        if: always()
         run: |
           mkdir -p security-evidence
-          npm audit --package-lock-only --omit=dev --audit-level=high --json > security-evidence/npm-production.json
+          npm audit --package-lock-only --omit=dev --audit-level=low --json > security-evidence/npm-production.json
       - name: Audit full build dependency graph
         if: always()
         run: |
           mkdir -p security-evidence
-          npm audit --package-lock-only --audit-level=high --json > security-evidence/npm-all.json
+          npm audit --package-lock-only --audit-level=low --json > security-evidence/npm-all.json
       - name: Prepare review-only non-forced npm remediation proposal
         if: failure()
         run: |
           npm audit fix --package-lock-only --ignore-scripts --json > security-evidence/npm-fix-proposal.json || true
           git diff -- package.json package-lock.json > security-evidence/npm-remediation.patch
-          npm audit --package-lock-only --audit-level=high --json > security-evidence/npm-after-proposal.json || true
+          npm audit --package-lock-only --audit-level=low --json > security-evidence/npm-after-proposal.json || true
           git restore -- package.json package-lock.json
       - name: Generate major-version remediation candidate (review only)
         if: failure()
@@ -91,7 +127,7 @@ jobs:
           npm install --package-lock-only --ignore-scripts --save-dev --save-exact mocha@12.0.3 glob@15.0.3 eslint@10.17.0 > security-evidence/npm-major-resolution.log 2>&1 || true
           cp package.json security-evidence/npm-candidate-package.json
           cp package-lock.json security-evidence/npm-candidate-lock.json
-          npm audit --package-lock-only --audit-level=high --json > security-evidence/npm-major-audit.json || true
+          npm audit --package-lock-only --audit-level=low --json > security-evidence/npm-major-audit.json || true
           git restore -- package.json package-lock.json
       - name: Upload audit evidence even on failure
         if: always()
@@ -129,7 +165,7 @@ jobs:
   verify-release:
     name: Verify owner-approved candidate and exact VSIX
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint-and-test, dependency-security, python-tool-security]
+    needs: [lint-and-test, windows-qualification, dependency-security, python-tool-security]
     runs-on: ubuntu-latest
     environment: release-approval
     permissions:

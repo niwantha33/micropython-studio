@@ -229,6 +229,8 @@ If something breaks, please open an issue with:
 
 ## Developer qualification (host only)
 
+Mocha 12 uses scoped npm overrides for its vulnerable development-only `glob` and `minimatch` dependencies. Keep the committed lockfile reproducible with `npm ci`; review upstream compatibility before removing the overrides. CI audits both production and full dependency graphs at the lowest severity threshold and runs host qualification on Linux and Windows.
+
 Run the full automated suite from a clean checkout with Node.js and the supported Python tools installed:
 
 ```powershell
