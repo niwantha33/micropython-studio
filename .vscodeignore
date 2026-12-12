@@ -70,3 +70,47 @@ reports/**
 
 # Dependency audit reports and review-only proposals
 security-evidence/**
+
+# SEC-PRIV-04: local credentials must not be committed or packaged
+secrets.py
+**/secrets.py
+wifi_secrets.py
+**/wifi_secrets.py
+webrepl_cfg.py
+**/webrepl_cfg.py
+settings.toml
+**/settings.toml
+credentials.json
+**/credentials.json
+credentials.toml
+**/credentials.toml
+device.cfg
+**/device.cfg
+id_rsa
+**/id_rsa
+id_ed25519
+**/id_ed25519
+.env
+**/.env
+.env.*
+**/.env.*
+*.key
+**/*.key
+*.pem
+**/*.pem
+*.p12
+**/*.p12
+*.pfx
+**/*.pfx
+private-evidence/**
+**/private-evidence/**
+**/*.raw
+*.raw
+**/*.pcap
+*.pcap
+**/*.pcapng
+*.pcapng
+**/*.dmp
+*.dmp
+**/*.log
+*.log
