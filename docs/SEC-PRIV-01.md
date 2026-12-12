@@ -141,3 +141,35 @@ the same as historical data removal. Never exempt actual credentials from the
 new-change gate. Do not rewrite or force-push history without separate owner
 approval and a provenance/migration plan. No public issue should contain finding
 locations or values. A successful audit run alone does not close this task.
+
+### SEC-PRIV-05B — Local classification and deduplication
+
+After the initial audit, run the read-only triage locally:
+
+```powershell
+python scripts/history_privacy_triage.py
+```
+
+It scans unique historical blob versions in reachable local refs and creates
+a new ignored private triage index. Equal matching source lines are grouped
+by rule using ephemeral keyed fingerprints that are not persisted. Path
+findings are grouped by exact path and rule. This is deduplication of source
+lines and paths, not proof of the number of distinct credentials or people.
+The tool also repeats the redacted credential location scan and inventories
+unique opaque objects by Git object ID. Binary counts are not comparable
+one-to-one with the initial audit's binary delta counts.
+
+Review privacy groups, secret locations and opaque objects locally. The index
+contains no matched source lines or credential values, but locations and
+object IDs are sensitive and must remain private. All items begin pending
+review. Privately record the disposition of each item: false positive,
+credential rotated or invalidated, exposure removed, or residual risk
+accepted by the owner with justification. Inspect binary and non-text objects
+with appropriate offline tools; large blobs and external submodules also
+require separate review. Do not execute historical files to inspect them.
+
+Do not treat a retired file as proof that its credential is invalid.
+Do not merge findings across distinct values based solely on a common rule.
+No history rewriting or deletion is performed. Exit 0 means no pattern
+findings or opaque objects in scope, 1 means review required, and 2 means
+execution failed. SEC-PRIV-05 remains P0 until owner review is complete.
