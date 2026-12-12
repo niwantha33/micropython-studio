@@ -199,7 +199,8 @@
         "src/firmwareRoutes.js",
         "requirements.txt",
         "test/qualification/mpflash_cli.py",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "src/firmwareReleasePolicy.js"
       ],
       "critical": true
     },
@@ -455,6 +456,20 @@
         "test/qualification/feature-audit.cjs",
         "test/qualification/features.json",
         "test/qualification/qualify.py"
+      ],
+      "critical": true
+    },
+    {
+      "id": "REL",
+      "name": "Release approval and publication safety",
+      "python": [
+        "test_release_approval.py"
+      ],
+      "js": [],
+      "paths": [
+        "scripts/verify_release_approval.py",
+        ".github/workflows/ci.yml",
+        "src/firmwareReleasePolicy.js"
       ],
       "critical": true
     }
