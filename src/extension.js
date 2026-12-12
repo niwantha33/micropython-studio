@@ -1520,7 +1520,7 @@ function activate(context) {
         vscode.commands.registerCommand('micropython-ide.connectSharedSerial', async () => {
             try {
                 const port = gRemoteDevicePort;
-                if (!port || !require('./devicePortSelection').isSavedUsbPort(port)) throw new Error('Select the ESP32 serial port first.');
+                if (!port || !(/^(?:COM[1-9][0-9]*|\/dev\/[^\s]+)$/i.test(port))) throw new Error('Select the physical ESP32 serial port first.');
                 if (gDeviceFirmware === 'CircuitPython') throw new Error('Requires MicroPython shared serial candidate firmware.');
                 if (connectionManager.isConnected || connectionManager.daemonProcess) throw new Error('Close/disconnect the existing Studio connection first.');
                 const consent = await vscode.window.showWarningMessage(
@@ -1537,6 +1537,9 @@ function activate(context) {
                     replPort: port, debugPort: port, sharedSerial: true
                 });
             } catch (error) {
+                if (connectionManager.sharedSerial) {
+                    try { await connectionManager.disconnect(); } catch (_) {}
+                }
                 vscode.window.showErrorMessage('Shared serial: ' + error.message);
             }
         }),
@@ -2053,6 +2056,10 @@ function activate(context) {
 
             const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
             const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
+            if (connectionManager.sharedSerial) {
+                vscode.window.showWarningMessage('Whole-device download is not yet available in shared serial mode. Use Device Files to download individual files, or disconnect and reset first.');
+                return;
+            }
             const dlArgs = [scriptPath, '--python', venvPython, 'download', '--port', gRemoteDevicePort, '--dest', dest];
 
             _runDownloadQueued(venvPython, dlArgs);

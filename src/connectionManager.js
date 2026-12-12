@@ -88,7 +88,9 @@ class ConnectionManager extends EventEmitter {
 
     async connect(portName, baudRate = 115200, options = {}) {
         if (options.sharedSerial === true && options.confirmIdle !== true) throw new Error('Confirm idle friendly REPL before shared serial activation.');
-        if (this._sharedResetRequired.has(String(portName).toUpperCase())) throw new Error('Shared serial session ended. Reset the board and use Confirm Shared Serial Reset before reconnecting.');
+        if (this.sharedSerial && this.isConnected && require('./devicePortSelection').samePort(this.portName, portName)) return;
+        if (this.sharedSerial && this.isConnected) throw new Error('Disconnect shared serial before changing ports.');
+        if (this._sharedResetRequired.has(String(portName).trim().toUpperCase())) throw new Error('Shared serial session ended. Reset the board and use Confirm Shared Serial Reset before reconnecting.');
         if (this._connectPromise) {
             if (this._connectingPort === portName) {
                 if (options.sharedSerial === true) throw new Error('Wait for the existing connection attempt before changing transport.');
@@ -223,7 +225,7 @@ class ConnectionManager extends EventEmitter {
             const verbose = vscode.workspace.getConfiguration('micropython-studio').get('verboseLogging', false);
             const initConfig = { port: portName, baudrate: baudRate, verbose: verbose,
                 ...(this.sharedSerial ? { shared_serial: true, confirm_idle_friendly_repl: true } : {}) };
-            if (this.sharedSerial) this._sharedResetRequired.add(String(portName).toUpperCase());
+            if (this.sharedSerial) this._sharedResetRequired.add(String(portName).trim().toUpperCase());
             logMsg(`[ConnectionManager] Sending initConfig: ${JSON.stringify(initConfig)}`);
             daemon.stdin.write(JSON.stringify(initConfig) + '\n', err => {
                 if (err) settle(err);
@@ -419,6 +421,7 @@ class ConnectionManager extends EventEmitter {
     }
 
     async suspend() {
+        if (this.sharedSerial) throw new Error('Shared serial does not allow external port handoff. Use Device Files.');
         if (!this.isConnected) return;
         if (this.isSuspended) return;
         await this._requestTransition('suspend');
@@ -483,7 +486,7 @@ class ConnectionManager extends EventEmitter {
                     daemon.removeListener('close', closed);
                     reject(new Error('Serial daemon did not exit; its COM handle may still be open.'));
                 }, 1000);
-            }, 2500);
+            }, this.sharedSerial ? 5500 : 2500);
             daemon.once('close', closed);
             try {
                 if (this.sharedSerial && !daemon.stdin.destroyed) daemon.stdin.end();
@@ -498,7 +501,7 @@ class ConnectionManager extends EventEmitter {
 
     confirmSharedReset(port) {
         if (this.daemonProcess || this.isConnected || this._connectPromise) throw new Error('Disconnect before confirming hardware reset.');
-        this._sharedResetRequired.delete(String(port).toUpperCase());
+        this._sharedResetRequired.delete(String(port).trim().toUpperCase());
     }
 
     sendSharedDebug(command) {

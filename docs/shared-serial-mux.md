@@ -52,3 +52,29 @@ Timeout/credit violations fail the entire session. TX payload and ACK
 counters distinguish admission from peer receipt; they do not prove
 native RTA losslessness. Pair with firmware PR #29; older mux firmware
 is intentionally incompatible. Physical HIL and GUI remain outstanding.
+
+
+## Experimental UI and file access
+
+Command Palette: **MicroPython: Connect Shared Serial Debugger (Experimental)**.
+Select the physical COM port in the project first; flash the matching
+credit-revision-2 candidate separately. Confirm idle friendly REPL and no
+other serial owner. Studio starts the frozen pump, opens Shell, then attaches
+native DAP and the RTA detail panel using the same daemon. No second bridge
+process. Existing dual-port workflow remains unchanged.
+
+Device Files reads and verified staged uploads use the logical REPL; binary
+and text files up to 8 KiB each. Replaced files retain a sibling .mps-*.bak
+copy. An uncertain save is not retried automatically. Folder/project uploads
+use the same bounded per-file path. Whole-device download and external
+mpremote handoff are not migrated. Files must be transferred while VM idle.
+
+Normal raw operations recover to a confirmed friendly prompt before success.
+A failed recovery invalidates the session. Debug detach closes the shared
+session (including Shell); reset the physical board and use Confirm Shared
+Serial Hardware Reset before reconnecting. The reset guard is in-memory for
+this Studio window, not a cross-process firmware recovery mechanism.
+Automatic return to unframed REPL after a failed session is deliberately not
+implemented: the firmware latches closed and a host cannot prove there are
+no stale wire bytes. No automatic reset. Physical qualification and a
+negotiated safe raw fallback remain release gates.
