@@ -57,8 +57,82 @@ suite('Studio debugger details, GC safety, on-device source validation', () => {
         assert.ok(dbg.includes('view = vscode.window.createWebviewPanel('));
         assert.ok(dbg.includes('vscode.ViewColumn.Beside'));
         assert.ok(dbg.includes('session.dispose()'));
-        assert.strictEqual((dbg.match(/bridge = spawn\(pyCmd/g) || []).length, 1);
+        // Shared COM and dedicated CDC are mutually exclusive transport owners.
+        assert.strictEqual((dbg.match(/\bspawn\(pyCmd,/g) || []).length, 1);
+        assert.strictEqual((dbg.match(/\.createSharedDebugBridge\(/g) || []).length, 1);
+        assert.match(dbg, /let bridge = shared \? require\('\.\/sharedDebugBridge'\)\.createSharedDebugBridge\(connection, port\)\s*:\s*spawn\(pyCmd,/);
+        const open = dbg.slice(dbg.indexOf('function openDebuggerPanel('),
+            dbg.indexOf('// Spawn the Python bridge'));
+        assert.match(open, /if \(activePanel\) \{\s*activePanel\.reveal\(\);\s*return;/);
+        const details = dbg.slice(dbg.indexOf('function showDebuggerDetails()'),
+            dbg.indexOf('function openDebuggerPanel('));
+        assert.match(details, /activePanel\.reveal\(\)/);
+        assert.doesNotMatch(details, /spawn\(|createSharedDebugBridge\(|openDebuggerPanel\(/);
         assert.ok(ext.includes("'micropython-ide.showDebuggerDetails'"));
+    });
+
+    test('closing and reopening Details retains the existing debugger session and event history', async () => {
+        const dbg = read('mpyDebugger.js');
+        const start = dbg.indexOf('function createHeadlessDebuggerPanel()');
+        const end = dbg.indexOf('function openDebuggerPanel(', start);
+        assert.ok(start >= 0 && end > start);
+        const views = [];
+        let shutdowns = 0;
+        let received = 0;
+        const vscode = {
+            ViewColumn: { Beside: 2 },
+            window: {
+                createWebviewPanel(id, title, column) {
+                    assert.strictEqual(column, 2);
+                    let onDispose;
+                    let onMessage;
+                    const view = {
+                        reveals: 0, messages: [],
+                        reveal() { this.reveals++; },
+                        onDidDispose(fn) { onDispose = fn; },
+                        dispose() { onDispose(); },
+                        receive(message) { onMessage(message); },
+                        webview: {
+                            postMessage(message) { view.messages.push(message); return Promise.resolve(true); },
+                            onDidReceiveMessage(fn) {
+                                onMessage = fn;
+                                return { dispose() { onMessage = null; } };
+                            }
+                        }
+                    };
+                    views.push(view);
+                    return view;
+                }
+            }
+        };
+        // Evaluate only the production panel lifecycle functions in a
+        // restricted host fixture; no transport or device code is invoked.
+        const panelApi = require('vm').runInNewContext(
+            dbg.slice(start, end) + '\n;({createNativeDetailPanel, showDebuggerDetails, setActive(panel) { activePanel = panel; }})',
+            { vscode, getHtml: () => '<html></html>', getBuildInfo: () => ({}),
+                activePanel: null, console }
+        );
+        const panel = panelApi.createNativeDetailPanel({extensionPath: root}, 'COM22');
+        panelApi.setActive(panel);
+        panel.onDidDispose(() => shutdowns++);
+        panel.webview.onDidReceiveMessage(() => received++);
+        assert.strictEqual(views.length, 1);
+        views[0].receive({op: 'ready'});
+        await panel.webview.postMessage({evt: 'first'});
+        assert.strictEqual(panelApi.showDebuggerDetails(), true);
+        assert.strictEqual(views[0].reveals, 1);
+        views[0].dispose();
+        assert.strictEqual(shutdowns, 0);
+        assert.strictEqual(await panel.webview.postMessage({evt: 'whileClosed'}), false);
+        assert.strictEqual(panelApi.showDebuggerDetails(), true);
+        assert.strictEqual(views.length, 2);
+        views[1].receive({op: 'ready'});
+        assert.strictEqual(received, 2);
+        panel.webview.replayHistory();
+        assert.deepStrictEqual(views[1].messages.map(m => m.evt), ['first', 'whileClosed']);
+        assert.strictEqual(shutdowns, 0);
+        panel.dispose();
+        assert.strictEqual(shutdowns, 1);
     });
 
     test('Memory and GC probe uses explicit consent and waits for debug release', () => {
