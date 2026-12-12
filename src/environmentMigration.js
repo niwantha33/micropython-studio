@@ -5,6 +5,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { execFile } = require('child_process');
+const { withRecoveryLock } = require('./environmentRecovery');
 
 const PROBE = [
     'import json, sys, pathlib, importlib.metadata as md',
@@ -77,20 +78,8 @@ async function verifyBasePython(candidate, { execute = execFile } = {}) {
     return { command: result.executable, args: [] };
 }
 
-async function withSetupLock(studio, operation, io = fs) {
-    const root = await statIfPresent(studio, io);
-    if (root && (root.isSymbolicLink() || !root.isDirectory())) {
-        throw new Error('Studio home is not an ordinary directory; setup stopped.');
-    }
-    await io.mkdir(studio, { recursive: true });
-    const lock = path.join(studio, '.environment-setup.lock');
-    try { await io.mkdir(lock); }
-    catch (error) {
-        if (error.code === 'EEXIST') throw new Error('Another Studio environment setup is active or was interrupted. No environment changed.');
-        throw error;
-    }
-    try { return await operation(); }
-    finally { await io.rmdir(lock); }
+async function withSetupLock(studio, operation, io = fs, options = {}) {
+    return withRecoveryLock(studio, operation, { ...options, io });
 }
 
 async function preserveEnvironment(root, io = fs) {
@@ -111,7 +100,7 @@ async function preserveEnvironment(root, io = fs) {
  * On failure retain the backup and any incomplete replacement for later repair.
  */
 async function prepareEnvironment({ root, python, inspect, consent, basePython, create, ensureIdle,
-    onBackup = () => {}, io = fs }) {
+    onBackup = () => {}, beforeMutation = () => {}, verifyCreated = inspect, io = fs }) {
     const initialEntry = await statIfPresent(root, io);
     const initial = await inspect();
     if (initial.state === 'UNSAFE') throw new Error(initial.reason);
@@ -134,14 +123,15 @@ async function prepareEnvironment({ root, python, inspect, consent, basePython, 
         throw new Error('Environment changed during setup. Run setup again.');
     }
     await ensureIdle();
+    await beforeMutation(initial);
     let backup = null;
     if (migrate) {
         backup = await preserveEnvironment(root, io);
-        onBackup(backup);
+        await onBackup(backup);
     }
     await io.mkdir(root); // exclusive creation at the canonical path
     await create(host, root);
-    const result = await inspect();
+    const result = await verifyCreated();
     if (result.state !== 'COMPATIBLE') {
         throw new Error('New environment did not pass compatibility checks. Preserved files have not been deleted.');
     }

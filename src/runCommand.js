@@ -14,6 +14,12 @@ const PROCESS_TIMEOUT_MS = 10 * 60 * 1000;
 const MPREMOTE_TIMEOUT_MS = 30 * 1000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 
+function uncertainProcessError(message) {
+    const error = new Error(message);
+    error.code = 'MPS_PROCESS_UNCERTAIN';
+    return error;
+}
+
 function assertArguments(command, args) {
     if (typeof command !== 'string' || !command.trim() ||
         !Array.isArray(args) || args.some(arg => typeof arg !== 'string')) {
@@ -57,14 +63,14 @@ function runCommand(outputChannel, command, args, cwd) {
         };
         const timer = setTimeout(() => {
             proc.kill();
-            settle(new Error('Command timed out after 10 minutes'));
+            settle(uncertainProcessError('Command timed out after 10 minutes'));
         }, PROCESS_TIMEOUT_MS);
         const relay = (data) => {
             if (finished) return;
             outputBytes += data.length;
             if (outputBytes > 8 * MAX_OUTPUT_BYTES) {
                 proc.kill();
-                settle(new Error('Command exceeded the output limit'));
+                settle(uncertainProcessError('Command exceeded the output limit'));
                 return;
             }
             outputChannel.append(data.toString());
@@ -74,7 +80,7 @@ function runCommand(outputChannel, command, args, cwd) {
         proc.stderr.on('data', relay);
         proc.on('error', (err) => {
             outputChannel.appendLine('Command failed: ' + err.message);
-            settle(err);
+            settle(proc.pid ? uncertainProcessError('Subprocess state could not be established.') : err);
         });
         proc.on('close', (code, signal) => {
             if (code === 0) {
@@ -83,7 +89,7 @@ function runCommand(outputChannel, command, args, cwd) {
             } else {
                 const reason = signal ? 'signal ' + signal : 'exit code ' + code;
                 outputChannel.appendLine('Command failed: ' + reason);
-                settle(new Error('Process failed: ' + reason));
+                settle(signal ? uncertainProcessError('Process failed: ' + reason) : new Error('Process failed: ' + reason));
             }
         });
     });
