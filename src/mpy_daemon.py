@@ -112,9 +112,15 @@ def _release_lock(port: str):
         pass
 
 class MpyDaemon:
-    def __init__(self, port: str, baudrate: int = 115200):
+    def __init__(self, port: str, baudrate: int = 115200, shared_serial=False):
         self.port = port
         self.baudrate = baudrate
+        self.shared_serial = shared_serial is True
+        self.mux = None
+        self._mux_debug_stop = threading.Event()
+        self._mux_debug_thread = None
+        self._mux_debug_stats = {"lock": threading.Lock(), "received_bytes": 0,
+                                 "discarded_bytes": 0, "frame_bytes": 0}
         self.serial: Optional[serial.Serial] = None
         self.running = False
         self.in_raw_repl = False
@@ -155,10 +161,16 @@ class MpyDaemon:
                     data = self.serial.read(self.serial.in_waiting)
                     if data:
                         with self._rx_lock:
+                            if self.shared_serial and len(self._rx_queue) + len(data) > 65536:
+                                raise OSError("shared REPL daemon receive queue overflow")
                             self._rx_queue.extend(data)
                 else:
                     time.sleep(0.002)
             except Exception as e:
+                if self.shared_serial:
+                    if self.mux:
+                        self.mux._fault(e)
+                    return
                 if not self.suspended:
                     err_str = str(e)
                     with self._state_lock:
@@ -276,8 +288,18 @@ class MpyDaemon:
                 if g_verbose:
                     sys.stderr.write(f"[DAEMON] Failed to set DTR/RTS: {e}\n")
             
+            if self.shared_serial:
+                from serial_mux_manager import SharedSerial
+                from dbg_bridge import reader_loop
+                self.mux = SharedSerial(self.serial, on_fault=self._mux_fault)
+                self.mux.activate(confirm_idle=True)
+                self.serial = self.mux.repl
+                self._mux_debug_thread = threading.Thread(
+                    target=reader_loop, args=(self.mux.debug, self._mux_debug_stop,
+                        self._mux_debug_stats, self._mux_debug_event), daemon=True)
+                self._mux_debug_thread.start()
             self.running = True
-            self.send_event("connected", {"port": self.port})
+            self.send_event("connected", {"port": self.port, **({"shared_serial": True} if self.shared_serial else {})})
             
             # Start background RX thread and read loop
             threading.Thread(target=self._rx_loop, daemon=True).start()
@@ -292,6 +314,38 @@ class MpyDaemon:
             self.send_event("error", {"message": f"Unknown error: {e}"})
             sys.exit(1)
 
+    def _mux_fault(self, message):
+        with self._state_lock:
+            self._foreground_fault = message
+        self._mux_debug_stop.set()
+        self.send_event("transport_lost", {"message": message, "hardware_reset_required": True})
+
+    def _mux_debug_event(self, **event):
+        self.send_event("debug_event", {"event": event})
+
+    def mux_debug_command(self, cmd):
+        """Independent of the REPL command worker, but shares its COM owner."""
+        if not self.mux or not self.mux.active:
+            raise OSError("shared debugger transport is not active")
+        msg = cmd.get("command")
+        if not isinstance(msg, dict):
+            raise ValueError("missing debugger command")
+        if msg.get("op") == "stream_stats":
+            with self._mux_debug_stats["lock"]:
+                stats = {k: v for k, v in self._mux_debug_stats.items() if k != "lock"}
+            self._mux_debug_event(evt="stream_stats", **stats)
+        else:
+            from dbg_bridge import encode_command
+            self.mux.debug.write(encode_command(msg))
+            self._mux_debug_event(evt="sent", op=msg.get("op"))
+
+    def close_shared_serial(self):
+        if self.mux:
+            self._mux_debug_stop.set()
+            self.mux.close()
+            if self._mux_debug_thread:
+                self._mux_debug_thread.join(timeout=0.3)
+
     def send_event(self, type_: str, payload: dict):
         """Sends an event to the Node.js host over stdout."""
         msg = {"type": type_, **payload}
@@ -303,6 +357,8 @@ class MpyDaemon:
 
     def _try_reconnect(self, retries=50, delay=0.1) -> bool:
         """Tries to reopen the serial port after a transient disconnect (e.g. USB CDC reboot)."""
+        if self.shared_serial:
+            return False
         with self._lock:
             if self.serial:
                 try:
@@ -621,6 +677,10 @@ class MpyDaemon:
 
     def process_command(self, cmd: dict):
         action = cmd.get("action")
+        if self.shared_serial and action in ("suspend", "resume"):
+            self.send_event("transition_error", {"action": action,
+                "message": "Shared COM session cannot hand off the port; use logical REPL tools."})
+            return
         generation = cmd.get('_stop_generation', self._stop_generation)
         if generation != self._stop_generation:
             if action == 'run_code':
@@ -824,7 +884,12 @@ def read_commands(daemon, commands, stream):
                 if not isinstance(cmd, dict):
                     continue
                 data = base64.b64decode(cmd.get('data', '')) if cmd.get('action') == 'terminal_input' else b''
-                if cmd.get('action') == 'interrupt' or b'\x03' in data:
+                if cmd.get('action') == 'mux_debug':
+                    try:
+                        daemon.mux_debug_command(cmd)
+                    except Exception as error:
+                        daemon.send_event("debug_event", {"event": {"evt": "error", "msg": str(error)}})
+                elif cmd.get('action') == 'interrupt' or b'\x03' in data:
                     try:
                         daemon.interrupt()
                         if cmd.get('id') is not None:
@@ -854,7 +919,12 @@ def main():
     global g_verbose
     g_verbose = config.get("verbose", False)
 
-    daemon = MpyDaemon(port=config["port"], baudrate=config.get("baudrate", 115200))
+    shared = config.get("shared_serial", False)
+    if shared is True and config.get("confirm_idle_friendly_repl") is not True:
+        sys.stderr.write("Shared serial requires explicit idle friendly REPL confirmation.\n")
+        sys.exit(1)
+    daemon = MpyDaemon(port=config["port"], baudrate=config.get("baudrate", 115200),
+                       shared_serial=shared)
 
     # Start parent checker thread to prevent orphaned daemon processes
     try:
@@ -887,7 +957,10 @@ def main():
                 break
             daemon.process_command(cmd)
     finally:
-        _release_lock(daemon.port)
+        try:
+            daemon.close_shared_serial()
+        finally:
+            _release_lock(daemon.port)
 
 if __name__ == "__main__":
     main()

@@ -68,7 +68,8 @@ def say(**kw):
         sys.stdout.flush()
 
 
-def reader_loop(ser, stop_evt, stream_stats=None):
+def reader_loop(ser, stop_evt, stream_stats=None, emit=None):
+    say = emit if emit is not None else globals()['say']
     buf = bytearray()
     def account(key, count):
         if stream_stats is not None:
@@ -240,6 +241,38 @@ def reader_loop(ser, stop_evt, stream_stats=None):
             del buf[:total]
 
 
+def encode_command(msg):
+    """Existing v5 command serialization, shared by physical and logical bridges."""
+    op = msg.get("op")
+    code = CMDS.get(op)
+    if code is None and op not in ("set_bp", "clear_bp", "poke_local", "poke_global"):
+        raise ValueError("unknown debugger command: " + str(op))
+    if op == "set_bp":
+        mn = msg.get("module", "").encode()
+        fn = msg.get("func", "").encode()
+        line = int(msg.get("line", 0)) & 0xFFFF
+        payload = bytes([len(mn)]) + mn + bytes([len(fn)]) + fn \
+                  + bytes([line & 0xFF, (line >> 8) & 0xFF])
+        return (bytes([0xAA, 0x15, len(payload)]) + payload)
+    elif op == "clear_bp":
+        slot = int(msg.get("slot", 0)) & 0xFF
+        return (bytes([0xAA, 0x16, 1, slot]))
+    elif op == "poke_local":
+        slot = int(msg.get("slot", 0)) & 0xFF
+        depth = int(msg.get("depth", 0)) & 0xFF
+        expr = msg.get("expr", "").encode()
+        payload = bytes([slot, depth]) + expr
+        return (bytes([0xAA, 0x18, len(payload)]) + payload)
+    elif op == "poke_global":
+        depth = int(msg.get("depth", 0)) & 0xFF
+        name = msg.get("name", "").encode()
+        expr = msg.get("expr", "").encode()
+        payload = bytes([depth, len(name)]) + name + expr
+        return (bytes([0xAA, 0x19, len(payload)]) + payload)
+    else:
+        return (bytes([0xAA, code, 0x00]))
+
+
 def main():
     global workspace_dir
     if len(sys.argv) < 2:
@@ -305,30 +338,7 @@ def main():
                 say(evt="error", msg=f"unknown op: {op}")
                 continue
             try:
-                if op == "set_bp":
-                    mn = msg.get("module", "").encode()
-                    fn = msg.get("func", "").encode()
-                    line = int(msg.get("line", 0)) & 0xFFFF
-                    payload = bytes([len(mn)]) + mn + bytes([len(fn)]) + fn \
-                              + bytes([line & 0xFF, (line >> 8) & 0xFF])
-                    ser.write(bytes([0xAA, 0x15, len(payload)]) + payload)
-                elif op == "clear_bp":
-                    slot = int(msg.get("slot", 0)) & 0xFF
-                    ser.write(bytes([0xAA, 0x16, 1, slot]))
-                elif op == "poke_local":
-                    slot = int(msg.get("slot", 0)) & 0xFF
-                    depth = int(msg.get("depth", 0)) & 0xFF
-                    expr = msg.get("expr", "").encode()
-                    payload = bytes([slot, depth]) + expr
-                    ser.write(bytes([0xAA, 0x18, len(payload)]) + payload)
-                elif op == "poke_global":
-                    depth = int(msg.get("depth", 0)) & 0xFF
-                    name = msg.get("name", "").encode()
-                    expr = msg.get("expr", "").encode()
-                    payload = bytes([depth, len(name)]) + name + expr
-                    ser.write(bytes([0xAA, 0x19, len(payload)]) + payload)
-                else:
-                    ser.write(bytes([0xAA, code, 0x00]))
+                ser.write(encode_command(msg))
                 say(evt="sent", op=op)
             except Exception as e:
                 say(evt="transport_lost", msg=f"write: {e}")
