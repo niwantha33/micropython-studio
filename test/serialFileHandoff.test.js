@@ -67,6 +67,32 @@ function fixture() {
 }
 
 suite('Serial file access and queued port handoff', () => {
+    test('only a matching suspended port receives current backend reservation', () => {
+        const { backendLaunchOptions } = require('../src/serialHandoff');
+        const reservation = '123:suspended_lock:' + require('crypto').randomUUID();
+        const manager = { isConnected: true, isSuspended: true, portName: 'COM29', suspendedReservation: reservation };
+        const io = { readFileSync: () => reservation };
+        const args = ['mps_backend.py', '--python', 'python', 'mip', '--port', 'com29', '--package', 'base64'];
+        const opts = backendLaunchOptions(args, { env: { KEEP: 'yes' } }, manager, io, 123);
+        assert.strictEqual(opts.env.MPS_SERIAL_HANDOFF, reservation);
+        assert.strictEqual(opts.env.MPS_SERIAL_HANDOFF_PORT, 'com29');
+        assert.strictEqual(opts.env.KEEP, 'yes');
+        const other = args.map(x => x === 'com29' ? 'COM31' : x);
+        assert.strictEqual(backendLaunchOptions(other, opts, manager, io, 123).env.MPS_SERIAL_HANDOFF, undefined);
+        assert.throws(() => backendLaunchOptions(args, {}, manager, { readFileSync: () => '456:daemon' }, 123), /reservation changed/);
+        assert.throws(() => backendLaunchOptions(args, {}, { ...manager, suspendedReservation: null }, io, 123), /No acknowledged/);
+        assert.throws(() => backendLaunchOptions(args, {}, { ...manager, sharedSerial: true }, io, 123), /No acknowledged/);
+        assert.strictEqual(backendLaunchOptions(args, opts, { ...manager, isSuspended: false }, io, 123).env.MPS_SERIAL_HANDOFF, undefined);
+    });
+
+    test('same host PID cannot authorize a different suspension reservation', async () => {
+        const f = fixture();
+        f.manager.isSuspended = true;
+        f.manager.suspendedReservation = f.reservation;
+        f.setLock('123:suspended_lock:' + require('crypto').randomUUID());
+        await assert.rejects(f.queue.run(async () => 'unsafe', 'Install Package'), /still owned/);
+    });
+
     test('package action waits for Shell startup before selecting the COM owner', async () => {
         const f = fixture();
         let connected;
