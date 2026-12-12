@@ -1,5 +1,7 @@
 """Host-only release approval rejection tests."""
 import hashlib
+import io
+import zipfile
 import json
 from pathlib import Path
 import sys
@@ -13,7 +15,13 @@ from verify_release_approval import validate_approval, validate_run, validate_ev
 class ReleaseApprovalTests(unittest.TestCase):
     def setUp(self):
         self.commit = "a" * 40
-        self.image = b"test-only VSIX fixture"
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as package:
+            package.writestr("extension/package.json", json.dumps({"version": "2.8.0"}))
+            package.writestr("extension/src/build_info.json", json.dumps({"version": "2.8.0", "commit": self.commit}))
+            package.writestr("extension/src/firmwareReleasePolicy.js",
+                             (Path(__file__).resolve().parents[1] / "src" / "firmwareReleasePolicy.js").read_bytes())
+        self.image = buffer.getvalue()
         self.approval = {
             "commit": self.commit, "version": "2.8.0",
             "ci_run_id": 1, "serial_run_id": 2,
