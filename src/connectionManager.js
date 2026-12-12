@@ -1,5 +1,5 @@
 const { EventEmitter } = require('events');
-const { spawn } = require('child_process');
+const { spawn, assertAvailable } = require('./environmentUse');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -87,6 +87,7 @@ class ConnectionManager extends EventEmitter {
     }
 
     async connect(portName, baudRate = 115200, options = {}) {
+        assertAvailable();
         if (options.sharedSerial === true && options.confirmIdle !== true) throw new Error('Confirm idle friendly REPL before shared serial activation.');
         if (this.sharedSerial && this.isConnected && require('./devicePortSelection').samePort(this.portName, portName)) return;
         if (this.sharedSerial && this.isConnected) throw new Error('Disconnect shared serial before changing ports.');
