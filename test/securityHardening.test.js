@@ -107,7 +107,7 @@ suite('Security and reliability hardening', () => {
 
     test('device operations cannot interpolate paths into shell commands', () => {
         const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'deviceFileExplorer.js'), 'utf8');
-        assert.ok(source.includes("const { execFile } = require('child_process');"));
+        assert.ok(source.includes("const { execFile } = require('./environmentUse');"));
         assert.ok(source.includes("function backendExec("));
         assert.ok(!/\bexec\(cmd\b/.test(source));
         assert.ok(!/shell:\s*true/.test(source));
