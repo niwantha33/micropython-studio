@@ -247,6 +247,7 @@ def main():
         counts = validate_review(review, expected)
         print("Review dispositions:", counts)
         if not args.accept_owner or counts.get("PENDING_REVIEW", 0):
+            print("Historical acceptance: NOT RECORDED.")
             return int(bool(counts.get("PENDING_REVIEW", 0)))
         # Historical owner decisions cannot waive the independent current gate.
         if scan_snapshot(binding["head"], with_secrets=True) or identity() != binding:
