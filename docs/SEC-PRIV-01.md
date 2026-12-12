@@ -232,3 +232,53 @@ cryptographic approval, binary safety, or release authorization. Keep all
 three private JSON files local. Exit 1 indicates pending review or blocked
 acceptance, and exit 2 indicates invalid evidence or execution failure.
 
+## REL-10A — Private automated historical inspection
+
+After updating to the candidate revision, regenerate the triage so that its
+HEAD and reachable refs match the current clone. Do not fetch or change refs
+between inspection and acceptance.
+
+```powershell
+python scripts/history_privacy_triage.py
+$triage = Get-ChildItem private-evidence/history-triage-*.json |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+python scripts/history_privacy_inspect.py --triage "$($triage.FullName)"
+$page = Get-ChildItem private-evidence/history-inspection-*.html |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+Invoke-Item "$($page.FullName)"
+```
+
+The local HTML report displays one item per triage finding, original private
+locations, file-signature hints, SHA-256 and bounded ASCII/UTF-16LE
+embedded-string rule counts for inspected Git blobs. PE headers, PNG metadata
+chunk indicators, JPEG EXIF/XMP signatures and bounded ZIP member scans aid
+review. ZIP members are never extracted; unsupported compression, encrypted,
+nested, oversized and other unsupported data need manual review. No original
+historical file is executed. Objects exceeding 32 MiB and external submodules
+are not inspected. String and archive budgets may cause partial results.
+This is not malware scanning, signature/provenance verification, complete
+secret detection, complete metadata decoding, OCR or visual image review.
+Possible synthetic fixture hints and matching credential locations are not
+proof of false positives or identical secrets.
+
+Use the dropdown and justification on each item. All decisions start
+PENDING_REVIEW. Export review JSON and save or move it into the repository's
+ignored private-evidence directory (the browser may default to Downloads).
+The HTML uses local script only; no remote assets or network requests are
+needed. Do not enter secret values in justification fields. The HTML contains
+private paths and object information and must never be published. The report
+does not save edits automatically; export before closing the page.
+
+```powershell
+$review = Get-ChildItem private-evidence/history-review-*.json |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+python scripts/history_privacy_review.py --triage "$($triage.FullName)" --review "$($review.FullName)"
+```
+
+Use the actual exported review file for the matching triage. Only the existing
+review manager, after independent current-source qualification and explicit
+owner attestation, can record acceptance. The inspector never accepts risk,
+rewrites history, approves a release or bypasses the privacy gate. Real
+historical inspection is local-only; CI runs synthetic regression tests.
+Exit 1 means review required, 2 means inspection failed.
+
