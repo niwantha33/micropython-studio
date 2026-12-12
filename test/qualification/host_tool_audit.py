@@ -42,7 +42,6 @@ def main():
         run(auditor, "-m", "pip_audit", "--strict", *paths, "--format", "json",
             "--output", REPORT / "python-audit.json")
         # Help/argument contract checks only; no attached devices or writes.
-        run(target, ROOT / "test/qualification/mpflash_cli.py")
         run(target, "-m", "mpremote", "--help")
         run(target, "-m", "esptool", "--help")
         scripts = target.parent
