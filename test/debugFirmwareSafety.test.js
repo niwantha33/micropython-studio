@@ -42,8 +42,8 @@ suite('Debug firmware release safety', () => {
     });
     test('download guide does not silently flash unvalidated firmware', () => {
         assert.ok(ext.includes('vscode.env.openExternal(uri)'));
-        assert.ok(ext.includes("board.download_url"));
-        assert.ok(ext.includes("board.ready_for_release === true"));
+        assert.ok(ext.includes("const url = pick.page;"));
+        assert.ok(ext.includes("pick.kind === 'approved'"));
         assert.ok(ext.includes("'Download pinned release'"));
         assert.ok(ext.includes("'View firmware repository'"));
         assert.ok(ext.includes('Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE.'));
