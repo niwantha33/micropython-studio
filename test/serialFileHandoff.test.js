@@ -98,6 +98,13 @@ suite('Serial file access and queued port handoff', () => {
         assert.deepStrictEqual(f.calls, []);
     });
 
+    test('malformed lock is not permission to open the port', async () => {
+        const f = fixture();
+        f.setLock('not-yet-published');
+        await assert.rejects(f.queue.run(async () => f.calls.push('unsafe'), 'Hard Reset', false, 'COM7'), /still owned/);
+        assert.deepStrictEqual(f.calls, []);
+    });
+
     test('actual daemon PID does not authorize a different lock role', async () => {
         const f = fixture();
         f.setLock('234:cli_run');
