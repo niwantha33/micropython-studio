@@ -67,3 +67,6 @@ docs/**
 
 # Local qualification reports
 reports/**
+
+# Dependency audit reports and review-only proposals
+security-evidence/**
