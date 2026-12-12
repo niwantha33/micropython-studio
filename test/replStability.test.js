@@ -38,7 +38,7 @@ suite('Passive and reliable MicroPython REPL', () => {
         assert.ok(daemon.includes('if owner != f"{pid}:daemon":'));
         assert.ok(daemon.includes('if not _acquire_lock(self.port):'));
         assert.ok(daemon.includes('Reconnection is transport recovery, NOT permission'));
-        assert.ok(daemon.includes('self.send_event("connected", {"port": self.port})'));
+        assert.ok(daemon.includes('self.send_event("connected", {"port": self.port, "daemon_pid": os.getpid()})'));
         assert.ok(!daemon.includes("self.send_event('reconnecting'"));
 
     });
