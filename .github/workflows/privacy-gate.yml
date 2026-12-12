@@ -35,6 +35,8 @@ jobs:
         run: python -m unittest discover -s scripts -p 'test_history_privacy_triage.py'
       - name: Historical remediation manager regression tests
         run: python -m unittest discover -s scripts -p 'test_history_privacy_review.py'
+      - name: Historical inspection synthetic regression tests
+        run: python -m unittest discover -s scripts -p 'test_history_privacy_inspect.py'
       - name: Scan without publishing sensitive findings
         run: python scripts/privacy_gate.py --ci
   current-source-audit:
