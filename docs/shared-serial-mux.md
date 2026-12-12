@@ -37,3 +37,18 @@ handoff is explicitly refused. EOF closes the session and physical COM.
 No GUI selector or file-transfer migration yet; do not open dbg_bridge.py
 as a second physical process. Wire CRC/sequence correctness does not prove
 firmware lossless RTA. Hardware reset required after close or fault.
+
+
+## Credit revision 2
+
+Firmware marker MPS-MUX-CREDIT2 is mandatory. Wire framing remains v1.
+Only one host frame outstanding globally; device data ACK identifies
+channel and sequence. Independent logical payload credits are returned
+when consumed, not merely when bytes reach a serial driver. Host grants
+8192 per channel (or smaller configured limit). Control precedes new
+data; debugger commands have priority over REPL bulk traffic for up to
+four consecutive frames when both are waiting. No fixed sleep pacing.
+Timeout/credit violations fail the entire session. TX payload and ACK
+counters distinguish admission from peer receipt; they do not prove
+native RTA losslessness. Pair with firmware PR #29; older mux firmware
+is intentionally incompatible. Physical HIL and GUI remain outstanding.

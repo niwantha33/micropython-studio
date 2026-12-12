@@ -1,7 +1,7 @@
 name: Shared serial mux host qualification
 on:
   push:
-    branches: [feat/c3-usb03-shared-com-manager]
+    branches: [feat/c3-usb03-shared-com-manager, feat/c3-usb04-credit-v2]
   pull_request:
     paths:
       - 'src/serial_mux*.py'

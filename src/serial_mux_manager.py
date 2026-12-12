@@ -10,8 +10,8 @@ import time
 from serial_mux_wire import Decoder, encode, FLAG, MAX_PAYLOAD
 
 CONTROL, REPL, DEBUG = 0, 1, 2
-HELLO, PING, CLOSE = 1, 2, 3
-MARKER = b"MPS-MUX-ARMED\r\n"
+HELLO, PING, CLOSE, CREDIT, ACK = 1, 2, 3, 4, 5
+MARKER = b"MPS-MUX-CREDIT2\r\n"
 
 
 class MuxError(OSError):
@@ -80,6 +80,8 @@ class SharedSerial:
     def __init__(self, physical, *, queue_limit=65536, heartbeat=0.5,
                  pong_timeout=1.8, on_fault=None):
         self.physical = physical
+        if not 1 <= queue_limit <= 65536:
+            raise ValueError('invalid receive queue limit')
         self.queue_limit = queue_limit
         self.heartbeat = heartbeat
         self.pong_timeout = pong_timeout
@@ -95,6 +97,15 @@ class SharedSerial:
         self._tx_seq = [0] * 4
         self._rx_seq = [0] * 4
         self._control = None
+        self._device_credit = {REPL: 0, DEBUG: 0}
+        self._device_capacity = {REPL: 1024, DEBUG: 512}
+        self._host_credit = {REPL: 0, DEBUG: 0}
+        self._grants = {REPL: 0, DEBUG: 0}
+        self._debug_waiters = 0
+        self._debug_run = 0
+        self._data_tx = {REPL: 0, DEBUG: 0}
+        self._data_acked = {REPL: 0, DEBUG: 0}
+        self._pending_data = None
         self._control_deadline = 0.0
         self._last_ping = 0.0
         self._frames = StrictFrames()
@@ -171,6 +182,8 @@ class SharedSerial:
                 raise MuxError("HELLO acknowledgement timeout")
             self._rx_seq[CONTROL] = 1
             with self._cv:
+                self._grants = {REPL: min(self.queue_limit, 8192),
+                                DEBUG: min(self.queue_limit, 8192)}
                 self._state = "active"
             self._last_ping = time.monotonic()
             self._reader = threading.Thread(target=self._read_loop, name="mps-shared-com", daemon=True)
@@ -180,25 +193,55 @@ class SharedSerial:
             self.close()
             raise
 
+    def _grant_channel(self):
+        for ch in (DEBUG, REPL):
+            if self._grants[ch] and (self._grants[ch] >= MAX_PAYLOAD or
+                                    self._host_credit[ch] <= 256):
+                return ch
+        return None
+
     def _send(self, ch, payload, *, control=False):
+        # One outstanding host frame across all channels, including control.
+        # A physical ingress ACK is distinct from application consumption.
         with self._tx:
             with self._cv:
                 if control:
                     if self._state not in ("active", "closing"):
-                        raise MuxError("control session inactive")
-                    if self._control is not None:
-                        raise MuxError("control request already pending")
-                    self._control = payload
-                    self._control_deadline = time.monotonic() + self.pong_timeout
+                        return False
                 else:
                     self._require_active()
+                if self._control is not None:
+                    return False
+                if not control:
+                    if (self._grant_channel() is not None or
+                        time.monotonic() - self._last_ping >= self.heartbeat or
+                        self._device_credit[ch] < len(payload) or
+                        (ch == REPL and self._debug_waiters and self._debug_run < 4)):
+                        return False
                 seq = self._tx_seq[ch]
+                if control:
+                    self._control = payload
+                    if payload[0] == CREDIT:
+                        target = payload[1]
+                        amount = int.from_bytes(payload[2:], "little")
+                        if amount > self._grants[target]:
+                            raise MuxError("credit accounting error")
+                        self._grants[target] -= amount
+                        self._host_credit[target] += amount
+                else:
+                    self._control = bytes((ACK, ch)) + seq.to_bytes(2, "little")
+                    self._pending_data = (ch, len(payload))
+                    self._device_credit[ch] -= len(payload)
+                    self._data_tx[ch] += len(payload)
+                    self._debug_run = self._debug_run + 1 if ch == DEBUG else 0
+                self._control_deadline = time.monotonic() + self.pong_timeout
             try:
                 self._physical_write(encode(ch, seq, payload))
             except Exception as exc:
                 self._fault(exc)
                 raise
             self._tx_seq[ch] = (seq + 1) & 65535
+            return True
 
     def _accept(self, ch, seq, payload):
         with self._cv:
@@ -208,16 +251,29 @@ class SharedSerial:
                 raise MuxError("serial mux sequence gap or duplicate")
             self._rx_seq[ch] = (seq + 1) & 65535
             if ch == CONTROL:
-                if self._control is None or payload != self._control:
+                # CREDIT echo is a response; unsolicited CREDIT is a grant.
+                if self._control is not None and payload == self._control:
+                    self._control = None
+                    if self._pending_data is not None:
+                        target, amount = self._pending_data
+                        self._data_acked[target] += amount
+                        self._pending_data = None
+                    if payload == bytes((CLOSE,)):
+                        self._state = "closed"
+                        self._stop.set()
+                elif len(payload) == 4 and payload[0] == CREDIT and payload[1] in self._device_credit:
+                    target = payload[1]
+                    amount = int.from_bytes(payload[2:], "little")
+                    if not amount or self._device_credit[target] + amount > self._device_capacity[target]:
+                        raise MuxError("invalid device credit")
+                    self._device_credit[target] += amount
+                else:
                     raise MuxError("unexpected control acknowledgement")
-                self._control = None
-                if payload == bytes((CLOSE,)):
-                    self._state = "closed"
-                    self._stop.set()
             elif ch in self._queues and payload:
                 q = self._queues[ch]
-                if len(q) + len(payload) > self.queue_limit:
-                    raise MuxError("logical receive queue overflow")
+                if len(payload) > self._host_credit[ch] or len(q) + len(payload) > self.queue_limit:
+                    raise MuxError("logical receive queue overflow or credit violation")
+                self._host_credit[ch] -= len(payload)
                 q.extend(payload)
                 self._counts["repl_rx" if ch == REPL else "debug_rx"] += len(payload)
             else:
@@ -235,18 +291,22 @@ class SharedSerial:
                 with self._cv:
                     if self._control is not None and now >= self._control_deadline:
                         raise MuxError("serial mux heartbeat/control timeout")
-                    ping = (self._state == "active" and self._control is None
-                            and now - self._last_ping >= self.heartbeat)
-                if ping:
-                    # CLOSE may race this decision. Recheck under the TX
-                    # lock in the control sender; no new ping after CLOSE.
-                    if self._close_lock.acquire(blocking=False):
-                        try:
-                            if self.active:
-                                self._send(CONTROL, bytes((PING,)), control=True)
+                    request = None
+                    if self._state == "active" and self._control is None:
+                        if now - self._last_ping >= self.heartbeat:
+                            request = bytes((PING,))
+                        else:
+                            ch = self._grant_channel()
+                            if ch is not None:
+                                amount = min(self._grants[ch], 65535)
+                                request = bytes((CREDIT, ch)) + amount.to_bytes(2, "little")
+                if request and self._close_lock.acquire(blocking=False):
+                    try:
+                        if self.active and self._send(CONTROL, request, control=True):
+                            if request[0] == PING:
                                 self._last_ping = now
-                        finally:
-                            self._close_lock.release()
+                    finally:
+                        self._close_lock.release()
         except Exception as exc:
             self._fault(exc)
 
@@ -271,16 +331,43 @@ class SharedSerial:
             q = self._queues[ch]
             data = bytes(q[:n])
             del q[:len(data)]
+            self._grants[ch] += len(data)
+            self._cv.notify_all()
             return data
 
     def write(self, ch, data):
         data = bytes(data)
-        for i in range(0, len(data), MAX_PAYLOAD):
-            self._send(ch, data[i:i + MAX_PAYLOAD])
-            # Temporary conservative pacing, NOT a receiver credit protocol.
-            if i + MAX_PAYLOAD < len(data):
-                time.sleep(0.01)
-        return len(data)
+        if ch == DEBUG:
+            with self._cv:
+                self._debug_waiters += 1
+        try:
+            for i in range(0, len(data), MAX_PAYLOAD):
+                part = data[i:i + MAX_PAYLOAD]
+                deadline = time.monotonic() + 3.0
+                with self._cv:
+                    target = self._data_tx[ch] + len(part)
+                while not self._send(ch, part):
+                    with self._cv:
+                        self._require_active()
+                        if time.monotonic() >= deadline:
+                            raise MuxError("device credit or scheduling timeout")
+                        self._cv.wait(0.01)
+                with self._cv:
+                    while self._data_acked[ch] < target:
+                        self._require_active()
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise MuxError("data ACK timeout")
+                        self._cv.wait(remaining)
+            return len(data)
+        except Exception as exc:
+            self._fault(exc)
+            raise
+        finally:
+            if ch == DEBUG:
+                with self._cv:
+                    self._debug_waiters -= 1
+                    self._cv.notify_all()
 
     def flush(self):
         with self._tx:
@@ -291,7 +378,9 @@ class SharedSerial:
     def snapshot(self):
         with self._cv:
             return {"state": self._state, "error": self._error, **self._counts,
-                    "repl_pending": len(self._queues[REPL]), "debug_pending": len(self._queues[DEBUG])}
+                    "repl_pending": len(self._queues[REPL]), "debug_pending": len(self._queues[DEBUG]),
+                    "tx_payload": dict(self._data_tx), "acked_payload": dict(self._data_acked),
+                    "device_credit": dict(self._device_credit), "host_credit": dict(self._host_credit)}
 
     def close(self):
         # Do not hold the close lock while joining the reader.
