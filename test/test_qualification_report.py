@@ -26,7 +26,7 @@ class QualificationReportTests(unittest.TestCase):
 
     def test_qualification_python_store_alias_requires_same_identity(self):
         executable = r"C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_fixture\python3.13.exe"
-        local = r"C:\Users\fixture\AppData\Local"
+        local = r"C:\Users\user\AppData\Local"
         alias = local + r"\Microsoft\WindowsApps\python3.13.exe"
         with patch.object(runner.subprocess, "run", return_value=SimpleNamespace(
                 returncode=0, stdout=executable + "\n")) as run:
