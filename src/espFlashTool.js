@@ -8,7 +8,7 @@
 
 const vscode = require('vscode');
 const { destructiveFirmwareAllowed, requireDestructiveFirmwareAllowed, BLOCKED_MESSAGE } = require('./firmwareReleasePolicy');
-const { execFile, spawn } = require('child_process');
+const { execFile, spawn } = require('./environmentUse');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
