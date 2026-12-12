@@ -161,7 +161,7 @@ suite('REL-14A/B environment compatibility and migration', () => {
     });
 
     test('Store Python uses a verified absolute alias when its package executable is denied', async () => {
-        const localAppData = 'C:\\Users\\fixture\\AppData\\Local';
+        const localAppData = 'C:\\Users\\user\\AppData\\Local';
         const executable = 'C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_fixture\\python3.13.exe';
         const alias = path.win32.join(localAppData, 'Microsoft', 'WindowsApps', 'python3.13.exe');
         const calls = [];
@@ -186,7 +186,7 @@ suite('REL-14A/B environment compatibility and migration', () => {
                 { base: command.endsWith('python.exe'), executable: 'C:\\Other\\python.exe' }));
         };
         await assert.rejects(verifyBasePython({ command: 'python', args: [] }, {
-            execute, platform: 'win32', localAppData: 'C:\\Users\\fixture\\AppData\\Local'
+            execute, platform: 'win32', localAppData: 'C:\\Users\\user\\AppData\\Local'
         }), /verified absolute path/);
     });
 
