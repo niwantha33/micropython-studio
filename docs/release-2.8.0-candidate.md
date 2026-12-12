@@ -278,7 +278,11 @@ Use a dedicated Windows 11 VM or disposable Windows account, not your daily
 development home. Obtain the trusted original 2.7.1 VSIX and the exact
 successful main CI 2.8.0 candidate artifact. Keep both packages and the
 matching clean candidate checkout. Install 2.7.1, run its real Setup command,
-confirm MPFlash and DiskCache are installed, close Studio and record baseline.
+confirm at least one of MPFlash or DiskCache is installed, close Studio and record baseline.
+Record the actual detected set; do not install a missing retired dependency just
+for acceptance. A fresh 2.7.1 environment may contain neither; use a genuine
+legacy environment from an earlier customer installation. The candidate must
+still remove both retired dependencies from the active environment.
 No synthetic packages are accepted as a substitute for the owner exercise.
 
 ```powershell
