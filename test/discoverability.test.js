@@ -34,10 +34,12 @@ suite('Discoverability without unsupported debugger claims', () => {
   });
   test('automatic public release requires tag from main with matching version', () => {
     const workflow = fs.readFileSync(path.join(repo,'.github','workflows','ci.yml'),'utf8');
-    assert.ok(workflow.includes("name: Verify approved release tag"));
-    assert.ok(workflow.includes('git merge-base --is-ancestor HEAD origin/main'));
-    assert.ok(workflow.includes('tag_version="${GITHUB_REF_NAME#v}"'));
-    assert.ok(workflow.includes('needs: [build-vsix, verify-release]'));
+    assert.ok(workflow.includes("name: Verify owner-approved candidate and exact VSIX"));
+    assert.ok(workflow.includes('git rev-parse origin/main'));
+    assert.ok(workflow.includes('test "${GITHUB_REF_NAME}" = "v$package_version"'));
+    assert.ok(workflow.includes('secrets.MPS_RELEASE_APPROVAL'));
+    assert.strictEqual((workflow.match(/needs: \[verify-release\]/g)||[]).length,2);
+    assert.strictEqual((workflow.match(/name: approved-vsix/g)||[]).length,3);
   });
   test('public landing page is canonical, indexable and installation-linked', () => {
     assert.ok(landing.includes('micropython-live-debugger.html'));
