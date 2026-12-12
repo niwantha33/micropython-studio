@@ -180,3 +180,31 @@ Test real Windows 11 upgrade and Linux regressions. Retain private evidence
 bound to the tested VSIX and source commit; do not include sensitive local
 paths or credentials in public evidence. The hard hold is not an implementation
 of migration; all REL-14 functionality and actual tests remain outstanding.
+
+### REL-14A/B implementation candidate
+
+The existing Setup Development Environment command now distinguishes absent,
+incomplete, incompatible, compatible and unsafe environment paths. The legacy
+package probe uses isolated CPython without site initialization and inspects
+distribution metadata rather than importing retired packages. The modal repair
+confirmation is required before renaming an existing incompatible/incomplete
+environment. Closing or declining the dialog leaves it unchanged.
+
+Setup holds an exclusive directory lock, checks the current device-operation
+queue, serial connection and active native debug session, preflights a base
+CPython interpreter and rechecks the target directory before preserving it
+under a unique backup name. The new venv is created at the canonical path.
+Pinned requirements, pip check, the shipped host version checker and a final
+compatibility probe must pass before reporting success. Existing compatible
+environments retain the normal in-place package update path.
+
+No backup is automatically deleted or reactivated. A failure after backup
+preserves the original directory and incomplete replacement. The current lock
+rejects an interrupted setup until recovery is implemented; it does not yet
+provide crash-journal recovery or coordinate every tool and other running
+VS Code instance. Users must close other Studio windows and stop all Python
+tools before repair. REL-14C-F remain mandatory, including interrupted setup
+recovery, full operation coordination, repair command and exact installed
+upgrade acceptance. The publication hold stays false until the entire
+REL-14 implementation is qualified.
+
