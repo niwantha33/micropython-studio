@@ -8,7 +8,8 @@
       "python": [
         "test_serial_streaming.py",
         "test_virtual_serial_baseline.py",
-        "test_repl_reset_ownership.py"
+        "test_repl_reset_ownership.py",
+        "test_shared_serial_mux.py"
       ],
       "js": [
         "serialStreamingReliability.test.js",
@@ -25,7 +26,9 @@
         "src/deviceTerminal.js",
         "src/mpy_daemon.py",
         "src/stopExecution.js",
-        "src/mps_backend.py"
+        "src/mps_backend.py",
+        "src/serial_mux_manager.py",
+        "src/serial_mux_wire.py"
       ],
       "critical": true
     },
