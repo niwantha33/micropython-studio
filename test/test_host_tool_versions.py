@@ -1,0 +1,48 @@
+"""Unit tests for the shipped host-tool version policy; no pip or devices."""
+import importlib.metadata
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from host_tool_versions import read_pins, check_pins
+
+
+class HostToolVersionsTests(unittest.TestCase):
+    def test_shipped_baseline_is_exact_and_includes_runtime_tools(self):
+        pins = read_pins(ROOT / "requirements.txt")
+        self.assertEqual(set(pins), {"pyserial", "esptool", "mpremote", "mpflash",
+                         "circup", "websocket-client", "digi-xbee", "adafruit-ampy",
+                         "requests", "code2flow"})
+        self.assertEqual(pins["mpflash"], "1.29.4")
+        self.assertEqual(check_pins(pins, lookup=pins.__getitem__), [])
+
+    def test_missing_and_wrong_versions_fail_closed(self):
+        pins = {"circup": "3.2.1", "mpremote": "1.29.0"}
+        def lookup(name):
+            if name == "circup":
+                return "3.0.0"
+            raise importlib.metadata.PackageNotFoundError(name)
+        failures = check_pins(pins, lookup=lookup)
+        self.assertEqual(len(failures), 2)
+        self.assertIn("expected 3.2.1, found 3.0.0", failures[0])
+        self.assertIn("NOT INSTALLED", failures[1])
+        self.assertEqual(check_pins(pins, ["unknown"], lookup=lookup),
+                         ["Unknown host tool: unknown"])
+
+    def test_unpinned_duplicate_and_empty_manifests_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "requirements.txt"
+            for data in ["", "# empty\n", "mpremote>=1.29.0\n",
+                         "mpflash==1.29.4\nmpflash==1.29.4\n",
+                         "some_tool==1\nsome-tool==2\n", "--extra-index-url https://example.invalid"]:
+                with self.subTest(data=data):
+                    file.write_text(data, encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        read_pins(file)
+
+
+if __name__ == "__main__":
+    unittest.main()

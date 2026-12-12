@@ -92,3 +92,11 @@ Before creating a tag, the owner must:
 The environment protection/reviewer setup is a repository-owner action.
 No approval, environment secret, tag or release is created by this change.
 The host-only tests do not prove physical acceptance.
+
+## REL-06/07 dependency security
+
+Main CI run 48969488022 reported 14 npm development-graph vulnerabilities (1 critical, 6 high, 5 moderate, 2 low); production-only audit reported zero. The new full graph audit is a hard high/critical gate, with raw advisory JSON and a non-forced, review-only remediation patch retained even on failure. Do not apply the patch blindly or use npm audit fix --force. Review individual advisory and package changes, regenerate the lock with npm, and rerun complete qualification. No vulnerability remediation claim until the committed lock passes.
+
+Direct Python tool pins derive primarily from the successful Python 3.11 install in that run. Requests is made explicit; code2flow 2.5.1 is a new candidate dependency. Setup checks exact direct pins and pip check; missing requirements fail closed. Circup browsing cannot silently install host dependencies. Windows and Linux on Python 3.10, 3.11 and 3.13 must install, audit and smoke-check tools in disposable environments. The Python audit uses pip-audit 2.10.1 in a separate auditor venv and records resolved transitive versions. Direct pins are not a hash-locked transitive environment; future lock generation is separate. No MPY ABI compatibility claim: mpy-cross must match the target firmware, and full code2flow rendering needs Graphviz.
+
+Both Node and Python security jobs must pass before VSIX packaging and tag approval. Advisory or compatibility failures block release. Offline policy tests do not establish live dependency audit results. Security evidence is excluded from VSIX.

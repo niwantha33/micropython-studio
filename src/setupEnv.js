@@ -63,19 +63,14 @@ async function setupVirtualEnv(context, outputChannel) {
             await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], micropythonStudioDir);
         }
 
-        // Only a missing requirements file triggers the fallback, never a failed pip process.
-        if (await exists(requirementsPath)) {
-            await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', '-r', requirementsPath], micropythonStudioDir);
-        } else if (!venvExists) {
-            outputChannel.appendLine('requirements.txt not found. Installing default packages.');
-            const packages = [
-                'pyserial', 'adafruit-ampy', 'rshell', 'esptool',
-                'mpremote', 'mpflash==1.29.4', 'code2flow', 'websocket-client>=1.6.4'
-            ];
-            await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', ...packages], micropythonStudioDir);
-        } else {
-            outputChannel.appendLine('requirements.txt not found. Nothing to update.');
+        // A broken or missing package manifest is not permission to install
+        // unreviewed versions. Always use the shipped version baseline.
+        if (!await exists(requirementsPath)) {
+            throw new Error('Studio host requirements are missing. Reinstall the extension.');
         }
+        await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', '-r', requirementsPath], micropythonStudioDir);
+        await runCommand(outputChannel, venvPython, ['-m', 'pip', 'check'], micropythonStudioDir);
+        await runCommand(outputChannel, venvPython, [path.join(context.extensionPath, 'src', 'host_tool_versions.py')], micropythonStudioDir);
 
         vscode.window.showInformationMessage(
             venvExists ? 'Packages updated successfully!' : 'Virtual environment setup complete!'

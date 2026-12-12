@@ -74,7 +74,9 @@
     {
       "id": "ENV",
       "name": "Host Python / development environment setup",
-      "python": [],
+      "python": [
+        "test_host_tool_versions.py"
+      ],
       "js": [
         "pythonCommand.test.js",
         "onboardingPorts.test.js"
@@ -89,7 +91,10 @@
         "src/createNewProject.js",
         "requirements.txt",
         "test/qualification/mpflash_cli.py",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "src/host_tool_versions.py",
+        "src/packageManager.js",
+        "test/qualification/host_tool_audit.py"
       ],
       "critical": true
     },
@@ -469,7 +474,10 @@
       "paths": [
         "scripts/verify_release_approval.py",
         ".github/workflows/ci.yml",
-        "src/firmwareReleasePolicy.js"
+        "src/firmwareReleasePolicy.js",
+        "requirements.txt",
+        "package-lock.json",
+        "test/qualification/host_tool_audit.py"
       ],
       "critical": true
     }
