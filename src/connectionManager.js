@@ -3,6 +3,7 @@ const { spawn, assertAvailable } = require('./environmentUse');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { randomUUID } = require('crypto');
 const { getVenvPythonPathFolder, getVenvPythonPath } = require('./commonFxn');
 
 function getOutputChannel() {
@@ -70,6 +71,7 @@ class ConnectionManager extends EventEmitter {
         
         this.daemonProcess = null;
         this.daemonOwnerPid = null;
+        this.suspendedReservation = null;
         this.isLocked = false;
         this.isSuspended = false;
         this.isScriptRunning = false;
@@ -327,9 +329,12 @@ class ConnectionManager extends EventEmitter {
                 logMsg('[ConnectionManager] Daemon acknowledged suspension');
                 this.isSuspended = true;
                 // Do not claim the port on behalf of another active process.
+                this.suspendedReservation = null;
                 if (this.portName) {
                     try {
-                        fs.writeFileSync(getLockFilePath(this.portName), `${process.pid}:suspended_lock`, { flag: 'wx' });
+                        const reservation = process.pid + ':suspended_lock:' + randomUUID();
+                        fs.writeFileSync(getLockFilePath(this.portName), reservation, { flag: 'wx', mode: 0o600 });
+                        this.suspendedReservation = reservation;
                     } catch (err) {
                         // Another process may have legitimately acquired its lock.
                         if (err.code !== 'EEXIST') logMsg(`[ConnectionManager] Suspension lock: ${err.message}`);
@@ -443,11 +448,13 @@ class ConnectionManager extends EventEmitter {
     }
 
     _removeOurSuspendedLock() {
-        if (!this.portName) return;
+        const reservation = this.suspendedReservation;
+        this.suspendedReservation = null;
+        if (!this.portName || !reservation) return;
         const lock = getLockFilePath(this.portName);
         try {
             const value = fs.readFileSync(lock, 'utf8').trim();
-            if (value === `${process.pid}:suspended_lock`) fs.unlinkSync(lock);
+            if (value === reservation) fs.unlinkSync(lock);
         } catch (err) {
             if (err.code !== 'ENOENT') logMsg(`[ConnectionManager] Lock cleanup: ${err.message}`);
         }
