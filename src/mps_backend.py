@@ -74,6 +74,27 @@ def _get_lock_path(port: str) -> str:
     return os.path.join(tempfile.gettempdir(), lock_name)
 
 
+def _authorized_suspended_lock(port, owner_text):
+    """Accept only the reservation delegated to this backend by the Studio host.
+
+    Windows venv redirectors can change the immediate parent PID. Match the
+    exact live host reservation and selected port instead of guessing ancestry.
+    The local lock protocol coordinates cooperating Studio processes; it is
+    not a security boundary against another process running as the same user.
+    """
+    match = re.fullmatch(r"([1-9][0-9]{0,9}):suspended_lock:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", owner_text)
+    if not match or owner_text != os.environ.get("MPS_SERIAL_HANDOFF"):
+        return False
+    target = os.environ.get("MPS_SERIAL_HANDOFF_PORT", "")
+    if not target:
+        return False
+    if os.name == "nt" or (re.fullmatch(r"COM[1-9][0-9]*", port, re.I) and re.fullmatch(r"COM[1-9][0-9]*", target, re.I)):
+        same = port.upper() == target.upper()
+    else:
+        same = port == target
+    return same and int(match[1]) <= 0x7fffffff and _is_pid_running(int(match[1]))
+
+
 def _release_lock_if_owned(lock_path: str):
     """Never erase the VS Code suspended lock or another process's COM claim."""
     if not lock_path:
@@ -732,17 +753,9 @@ class SerialConnection:
                             sys.stderr.write(f"[LOCK] PID {pid}: Port {self.port} lock is already owned by this process. Bypassing.\n")
                         break
                     
-                    is_parent = False
-                    try:
-                        if hasattr(os, 'getppid') and old_pid == os.getppid():
-                            is_parent = True
-                    except:
-                        pass
-                    
-                    # Bypass lock check if it's a suspended_lock held by parent
-                    if owner == "suspended_lock" and is_parent:
+                    if _authorized_suspended_lock(self.port, content):
                         if g_verbose:
-                            sys.stderr.write(f"[LOCK] PID {pid}: Port {self.port} is locked by parent suspended lock. Bypassing.\n")
+                            sys.stderr.write(f"[LOCK] PID {pid}: Authorized Studio serial handoff.\n")
                         break
                     
                     if not _is_pid_running(old_pid):
@@ -773,6 +786,9 @@ class SerialConnection:
                     sys.stderr.write(f"{CLR_DIM} [LOCK] Waiting for port {self.port} to be released...{CLR_RESET}\r")
                 time.sleep(0.2)
         
+        else:
+            raise RuntimeError(f"Port {self.port} is still reserved; no serial connection opened.")
+
         # ── Serial Connection ────────────────────────────────────────────────
         last_err = None
         for attempt in range(15):
@@ -1437,14 +1453,7 @@ def _acquire_port_friendly(python_exe, port, retries=4):
                     pid = int(parts[0])
                     owner = parts[1] if len(parts) > 1 else "unknown"
                     locker_info = f"PID {pid} ({owner})"
-                is_self_or_parent = False
-                try:
-                    if pid == os.getpid():
-                        is_self_or_parent = True
-                    elif hasattr(os, 'getppid') and pid == os.getppid():
-                        is_self_or_parent = True
-                except:
-                    pass
+                is_self_or_parent = pid == os.getpid() or _authorized_suspended_lock(port, content)
 
                 if _is_pid_running(pid) and not is_self_or_parent:
                     locked = True
@@ -1838,16 +1847,9 @@ def run_mpremote(python_exe, args_list, timeout=60):
                         acquired = True
                         break
 
-                    is_parent = False
-                    try:
-                        if hasattr(os, 'getppid') and old_pid == os.getppid():
-                            is_parent = True
-                    except:
-                        pass
-
-                    if owner == "suspended_lock" and is_parent:
+                    if _authorized_suspended_lock(port, content):
                         if g_verbose:
-                            sys.stderr.write(f"[LOCK] PID {pid}: Port {port} is locked by parent suspended lock. Bypassing.\n")
+                            sys.stderr.write(f"[LOCK] PID {pid}: Authorized Studio serial handoff.\n")
                         acquired = True
                         break
 
@@ -3177,17 +3179,16 @@ def main():
         owned_by_parent = False
         claimed_lock = False
         try:
+            if os.environ.get("MPS_SERIAL_HANDOFF") and not os.path.exists(lock_path):
+                raise RuntimeError("Studio serial reservation disappeared before backend startup.")
             if os.path.exists(lock_path):
                 with open(lock_path, 'r', encoding='utf-8') as lock_file:
                     owner_text = lock_file.read().strip()
                 parts = owner_text.split(':', 1)
                 previous_pid = int(parts[0])
                 previous_role = parts[1] if len(parts) > 1 else 'unknown'
-                parent_pid = os.getppid() if hasattr(os, 'getppid') else None
-                owned_by_parent = (
-                    previous_pid == parent_pid and previous_role == 'suspended_lock'
-                )
-                if _is_pid_running(previous_pid) and not owned_by_parent:
+                owned_by_parent = _authorized_suspended_lock(port, owner_text)
+                if (os.environ.get("MPS_SERIAL_HANDOFF") or _is_pid_running(previous_pid)) and not owned_by_parent:
                     raise RuntimeError(
                         f'Port {port} is already locked by PID {previous_pid} '
                         f'({previous_role}); close that serial owner first.'
