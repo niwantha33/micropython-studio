@@ -1,7 +1,8 @@
 const path = require('path');
 const fs = require('fs');
 
-const Mocha = require('mocha');
+// Mocha 12 exposes its constructor as a named export.
+const { Mocha } = require('mocha');
 const { globSync } = require('glob');
 
 function run() {
