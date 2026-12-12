@@ -12,6 +12,10 @@ suite('UI01/UI02 Studio feature hub', () => {
         assert.ok(groups['Files & Sync'].includes('manageDeviceBackups'));
         assert.ok(groups['Tools & Analysis'].includes('checkPythonSyntax'));
         assert.ok(groups['AI & Help'].includes('openStudioHelp'));
+        for (const id of ['connectSharedSerial', 'disconnectSharedSerial', 'confirmSharedSerialReset']) {
+            assert.ok(groups['Debug & Runtime'].includes(id));
+            assert.ok(entries.some(entry => entry.id === id && entry.target === 'micropython-ide.' + id));
+        }
         assert.throws(() => buildCatalog(pkg.contributes.commands.slice(1)), /catalog/);
         assert.throws(() => buildCatalog([...pkg.contributes.commands, { command: 'micropython-ide.unmapped' }]), /cover/);
     });
