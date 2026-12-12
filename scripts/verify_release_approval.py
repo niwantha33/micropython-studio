@@ -8,6 +8,10 @@ import sys
 import zipfile
 from pathlib import Path
 
+# REL-14 / issue #164: remove this hard hold only in a reviewed implementation
+# PR after the upgrade/recovery regression suite is integrated and passes CI.
+REL14_IMPLEMENTATION_READY = False
+
 
 def require(condition, message):
     if not condition:
@@ -18,6 +22,11 @@ def digest(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
 
 
+def require_environment_upgrade_ready():
+    require(REL14_IMPLEMENTATION_READY is True,
+            "REL-14: customer environment upgrade and repair not qualified")
+
+
 def validate_approval(approval, commit, version):
     require(isinstance(approval, dict), "Approval must be a JSON object")
     require(re.fullmatch(r"[a-f0-9]{40}", commit), "Invalid candidate commit")
@@ -26,11 +35,13 @@ def validate_approval(approval, commit, version):
     for field in ("ci_run_id", "serial_run_id", "privacy_run_id"):
         require(type(approval.get(field)) is int and approval[field] > 0,
                 "Invalid approved run ID: " + field)
-    for field in ("vsix_sha256", "desktop_evidence_sha256", "hardware_evidence_sha256", "privacy_evidence_sha256"):
+    for field in ("vsix_sha256", "desktop_evidence_sha256", "hardware_evidence_sha256", "privacy_evidence_sha256", "environment_upgrade_evidence_sha256"):
         require(digest(approval.get(field)), "Missing or invalid evidence hash: " + field)
     require(approval.get("desktop_acceptance") == "PASS", "Installed desktop acceptance missing")
     require(approval.get("hardware_acceptance") == "PASS", "Physical acceptance missing")
     require(approval.get("privacy_acceptance") == "OWNER_REVIEW_COMPLETE", "Historical privacy owner review missing")
+    require(approval.get("environment_upgrade_acceptance") == "PASS", "REL-14 installed upgrade acceptance missing")
+    require(approval.get("environment_upgrade_from") == "2.7.1", "REL-14 legacy upgrade baseline missing")
     require(approval.get("firmware_policy") == "DOWNLOAD_ONLY", "Unapproved firmware scope")
     require(approval.get("owner_approved") is True, "Explicit owner approval missing")
 
@@ -79,6 +90,7 @@ def validate_evidence(approval, commit, report_dir, vsix_dir):
 def main():
     # Secret is read from stdin; never print its contents.
     mode, commit, version, *paths = sys.argv[1:]
+    require_environment_upgrade_ready()
     approval = json.load(sys.stdin)
     validate_approval(approval, commit, version)
     if mode == "ids":

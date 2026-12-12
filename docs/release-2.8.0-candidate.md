@@ -14,6 +14,7 @@ PR #114 was merged into the UI branch rather than main. Main at ffaf4fc90c92acbc
 | G4 installed desktop | Project creation/cancel, all feature headings/search, compact/full, connection indicator, file diff, syntax, sync, backup restore and real drag/drop | Pending |
 | G5 physical USB | Dedicated Pico 2 W and ESP32-S3, correct REPL/debug ports, existing sandbox qualification plus guarded FM acceptance below | Pending |
 | G6 privacy/security | Zero reported production and development npm vulnerabilities, all Python security jobs, current-source and incremental privacy checks, local historical owner review | Pending |
+| G8 REL-14 environment upgrade | Safe automatic customer repair, legacy environment preserved, successful installed 2.7.1 upgrade/recovery evidence on exact VSIX | **BLOCKED** |
 | G7 release approval | Review limitations, explicit owner approval, tag only the qualified main commit | Pending |
 
 ## Commands on a clean candidate checkout
@@ -58,13 +59,16 @@ Before creating a tag, the owner must:
    desktop workflows and dedicated Pico 2 W / ESP32-S3 physical acceptance.
    Test download-only scope and confirm destructive operations are unavailable.
    Retain the desktop and hardware reports and record their SHA-256 digests.
+   Complete REL-14 installed legacy-environment upgrade and recovery acceptance
+   on the exact same VSIX and retain its separate evidence digest.
 3. In repository Settings → Environments create `release-approval`, restrict
    deployments to the intended version tags, and configure owner-required
    reviewers where supported. Do not create an approval until evidence is
    reviewed. Add an **environment secret**, not a repository-wide secret,
    named `MPS_RELEASE_APPROVAL` with the JSON fields below. Replace every
-   placeholder with actual values; never commit this record. The three
-   acceptance hashes are owner attestations, not independent verification of hardware or historical privacy.
+   placeholder with actual values; never commit this record. The acceptance
+   hashes are owner attestations, not independent verification of hardware,
+   historical privacy or installed upgrade behavior.
 
 ```json
 {
@@ -80,6 +84,9 @@ Before creating a tag, the owner must:
   "desktop_acceptance": "PASS",
   "hardware_acceptance": "PASS",
   "privacy_acceptance": "OWNER_REVIEW_COMPLETE",
+  "environment_upgrade_from": "2.7.1",
+  "environment_upgrade_acceptance": "PASS",
+  "environment_upgrade_evidence_sha256": "<64-character SHA-256 of private installed upgrade/recovery report>",
   "firmware_policy": "DOWNLOAD_ONLY",
   "owner_approved": true
 }
@@ -147,3 +154,29 @@ This revision removes directly published contact email fields and replaces a tes
 Restore the exact npm-normalized lockfile; fresh CI must confirm dependency graph reproducibility and zero reported vulnerabilities. Both Linux and Windows clean host qualification, current-source privacy, and dependency checks are required before packaging. The tag verifier additionally requires exact successful main CI, serial and privacy workflow runs, both platform qualification receipts, the tested VSIX digest and explicit owner attestation of historical privacy review. No privacy exception, firmware promotion or history rewrite is authorized.
 
 Do not tag while any gate is red. If Windows host qualification fails, inspect the local private js-results.json rather than publishing raw logs. Physical and installed-desktop acceptance must be performed on the exact candidate VSIX. The previously reported historical findings and opaque binary objects require local owner review; they cannot be closed by this PR. Keep all private evidence outside public artifacts.
+
+## REL-14 — Mandatory customer upgrade/recovery release hold (P0)
+
+Issue [#164](https://github.com/niwantha33/micropython-studio/issues/164).
+Installed customer acceptance exposed a legacy Studio environment containing
+retired dependencies. Setup correctly rejects it but currently requires a
+manual directory rename. Existing green CI is insufficient to qualify this
+upgrade. Do not tag or publish 2.8.0.
+
+The release verifier holds publication with REL14_IMPLEMENTATION_READY=false
+until a reviewed implementation integrates and passes upgrade/recovery
+regression tests. A separate owner attestation from the installed 2.7.1 to
+exact-candidate VSIX upgrade is then required in the release approval record.
+Neither requirement waives existing security, privacy, firmware or hardware
+gates. Candidate VSIX packaging for engineering tests is still permitted.
+
+Acceptance scenarios: healthy/missing/incomplete/legacy environments,
+consent and cancellation, unique backup preservation, locked directories,
+concurrent requests, dependency installation failure, interruption, retry,
+validation and successful recovery. Build at the canonical venv path; do not
+relocate a newly created venv. Never automatically reactivate an incompatible
+backup. Keep customer projects, device configuration and user files intact.
+Test real Windows 11 upgrade and Linux regressions. Retain private evidence
+bound to the tested VSIX and source commit; do not include sensitive local
+paths or credentials in public evidence. The hard hold is not an implementation
+of migration; all REL-14 functionality and actual tests remain outstanding.

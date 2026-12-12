@@ -7,9 +7,10 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from verify_release_approval import validate_approval, validate_run, validate_evidence, validate_host_evidence
+from verify_release_approval import validate_approval, validate_run, validate_evidence, validate_host_evidence, require_environment_upgrade_ready
 
 
 class ReleaseApprovalTests(unittest.TestCase):
@@ -30,6 +31,9 @@ class ReleaseApprovalTests(unittest.TestCase):
             "hardware_evidence_sha256": "c" * 64,
             "privacy_evidence_sha256": "e" * 64,
             "privacy_acceptance": "OWNER_REVIEW_COMPLETE",
+            "environment_upgrade_evidence_sha256": "f" * 64,
+            "environment_upgrade_acceptance": "PASS",
+            "environment_upgrade_from": "2.7.1",
             "desktop_acceptance": "PASS", "hardware_acceptance": "PASS",
             "firmware_policy": "DOWNLOAD_ONLY", "owner_approved": True,
         }
@@ -40,6 +44,8 @@ class ReleaseApprovalTests(unittest.TestCase):
             ("commit", "d" * 40), ("version", "2.7.1"), ("ci_run_id", True),
             ("serial_run_id", -1), ("privacy_run_id", 0),
             ("privacy_acceptance", "PENDING_REVIEW"), ("privacy_evidence_sha256", ""), ("vsix_sha256", ""), ("owner_approved", False),
+            ("environment_upgrade_evidence_sha256", ""),
+            ("environment_upgrade_acceptance", "NOT RUN"), ("environment_upgrade_from", "2.7.0"),
             ("desktop_acceptance", "NOT RUN"), ("hardware_acceptance", "NOT RUN"),
             ("firmware_policy", "FLASH_ENABLED"), ("hardware_evidence_sha256", ""),
         ]:
@@ -49,6 +55,19 @@ class ReleaseApprovalTests(unittest.TestCase):
                     validate_approval(bad, self.commit, "2.8.0")
         with self.assertRaises(ValueError):
             validate_approval({}, self.commit, "2.8.0")
+
+    def test_environment_upgrade_hold_and_required_evidence(self):
+        with patch("verify_release_approval.REL14_IMPLEMENTATION_READY", False):
+            with self.assertRaisesRegex(ValueError, "REL-14"):
+                require_environment_upgrade_ready()
+        with patch("verify_release_approval.REL14_IMPLEMENTATION_READY", True):
+            require_environment_upgrade_ready()
+        for field in ("environment_upgrade_evidence_sha256", "environment_upgrade_acceptance",
+                      "environment_upgrade_from"):
+            approval = dict(self.approval)
+            del approval[field]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate_approval(approval, self.commit, "2.8.0")
 
     def test_only_successful_exact_main_push_runs(self):
         run = {"id": 1, "name": "CI - Build, Test & Release", "head_sha": self.commit,
