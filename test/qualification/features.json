@@ -192,7 +192,8 @@
         "src/firmwareOperation.js",
         "src/debug_firmware.json",
         "src/fast_port_scan.py",
-        "test/qualification/firmware.cjs"
+        "test/qualification/firmware.cjs",
+        "src/firmwareRoutes.js"
       ],
       "critical": true
     },
