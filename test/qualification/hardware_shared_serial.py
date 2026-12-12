@@ -44,6 +44,10 @@ def firmware_receipt(binary, version, board):
     require(fields.get("board") == {"esp32c3": "ESP32_GENERIC_C3", "esp32": "ESP32_GENERIC"}[board],
             "Candidate board mismatch")
     require(fields.get("serial_credit_revision") == "2", "Credit revision 2 required")
+    require(fields.get("qualification") == "UNVALIDATED_SHARED_SERIAL_DEBUGGER",
+            "Expected isolated shared serial debugger candidate")
+    require(fields.get("physical_transport") == {"esp32c3": "usb-serial-jtag", "esp32": "uart0"}[board],
+            "Physical transport mismatch")
     require(re.fullmatch(r"[0-9a-f]{40}", fields.get("source_commit", "")), "Missing source commit")
     return {"sha256": sha, "manifest": fields, "flash_identity": "operator_confirmed; no flash readback"}
 
@@ -178,6 +182,8 @@ def boundary(session, bridge, observe=lambda e: None):
     mux = bridge.snapshot("mux_snapshot")["snapshot"]
     require(native["errors"] == native["adapter"]["session_errors"] == native["adapter"]["write_errors"] == 0,
             "Device session error: " + repr(native))
+    require(native["ring_lost"] == 0 and native["pump"]["trace_dropped"] == 0
+            and native["pump"]["reply_dropped"] == 0, "Cumulative native/pump loss")
     require(native["ring_capacity"] == 16383 and 0 <= native["ring_peak"] <= 16383,
             "Wrong native RTA ring")
     require(native["credit"][1] == native["adapter"]["accepted"] ==
@@ -383,9 +389,13 @@ def main():
             total += result["target_events"]
         require(total == EXPECTED_TARGET_EVENTS, "Incomplete full stress suite")
         report["target_events"] = total
-        check("MUX-HIL-07 remove owned fixture",lambda:session.code("import sys\nsys.modules.pop("+repr(module)+",None)\nglobals().pop("+repr(module)+",None)\nos.remove("+repr(fixture)+")\nprint('REMOVED')"))
+        def remove_fixture():
+            value = session.code("import sys\nsys.modules.pop("+repr(module)+",None)\nglobals().pop("+repr(module)+",None)\nos.remove("+repr(fixture)+")\nassert "+repr(fixture[1:])+" not in os.listdir('/')\nprint('REMOVED')")
+            require(value == "REMOVED", "Fixture cleanup not confirmed")
+            return value
+        check("MUX-HIL-07 remove owned fixture",remove_fixture)
         check("MUX-HIL-08 final conservation",lambda:boundary(session,bridge))
-        check("MUX-HIL-09 acknowledged close / release COM",session.close)
+        check("MUX-HIL-09 acknowledged close / daemon exit",session.close)
         session = None
         report["status"] = "PASS"
     except Exception as exc:
@@ -393,6 +403,11 @@ def main():
         if session:
             report["last_events"] = session.history
             report["daemon_fault"] = session.failure
+            if not session.failure and not session.eof.is_set():
+                try:
+                    report["failure_mux_snapshot"] = SharedBridge(session).snapshot("mux_snapshot")
+                except Exception as diagnostic:
+                    report["failure_snapshot_error"] = str(diagnostic)
             try:
                 session.close(require_ack=False)
             except Exception as cleanup:
