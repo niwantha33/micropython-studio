@@ -56,6 +56,9 @@ const groups = {
     ],
     "Debug & Runtime": [
         "startDebug",
+        "connectSharedSerial",
+        "disconnectSharedSerial",
+        "confirmSharedSerialReset",
         "configureNativeDebug",
         "configureDebugAdapter",
         "flashDebugFirmware",

@@ -111,7 +111,8 @@ suite('Native DAP workflow and real target scopes', () => {
         assert.ok(bridge.includes('onDidDispose: session.onDidDispose'));
         assert.ok(bridge.includes('if (nativeOnly) return; // DAP'));
         assert.ok(bridge.includes("nativeEventSink = onEvent"));
-        assert.strictEqual((bridge.match(/bridge = spawn\(pyCmd/g) || []).length, 1);
+        assert.strictEqual((bridge.match(/\bspawn\(pyCmd/g) || []).length, 1);
+        assert.ok(bridge.includes("shared ? require('./sharedDebugBridge').createSharedDebugBridge(connection, port) :"));
     });
 
     test('bridge globals from trace pump are not presented as application globals', () => {
