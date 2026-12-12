@@ -31,7 +31,7 @@ const { AiAssistanceProvider } = require('./aiAssistance');
 const { startDebugger, showDebuggerDetails } = require('./mpyDebugger');
 const { registerNativeDebugger } = require('./nativeDebugger');
 const { resolveReplPort } = require('./debugProjectConfig');
-const { chooseDebugAdapter, findPotentialDebugPorts } = require('./debugAdapterConfig');
+const { chooseDebugAdapter, findPotentialDebugPorts, isEsp32C3Board } = require('./debugAdapterConfig');
 const { MemoryAnalyzer } = require('./memoryAnalyzer');
 const { registerMcuSidebar } = require('./mcuSidebar');
 const { comparePythonSource, isInsideProject } = require('./deviceSourceCheck');
@@ -133,6 +133,7 @@ async function offerDebugAdapterSetupOnDetection() {
     if (!configPath || !replPort || /^wss?:/i.test(replPort) ||
         gDeviceFirmware !== 'MicroPython' || promptedDebugProjects.has(configPath)) return;
     try {
+        if (isEsp32C3Board(await getConfigValue(configPath, 'device', 'mcu'))) return;
         const saved = await getConfigValue(configPath, 'debug', 'adapter_port') ||
             await getConfigValue(configPath, 'debug', 'port');
         if (saved) return;
