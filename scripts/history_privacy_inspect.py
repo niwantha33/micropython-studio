@@ -13,6 +13,7 @@ import struct
 import sys
 import uuid
 import zipfile
+import zlib
 
 from history_privacy_audit import private_destination
 from history_privacy_review import (
@@ -25,6 +26,8 @@ MAX_MEMBER = 2 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 MAX_MEMBERS = 200
 MAX_STRINGS = 200000
+MAX_STRING_CHARS = 2048
+MAX_SCANNED_CHARS = 2 * 1024 * 1024
 ASCII = re.compile(rb"[\x20-\x7e]{4,}")
 UTF16 = re.compile(rb"(?:[\x20-\x7e]\x00){4,}")
 
@@ -32,13 +35,25 @@ UTF16 = re.compile(rb"(?:[\x20-\x7e]\x00){4,}")
 def scan_strings(data, counts):
     """Count matching rules, not values; no execution or external decoders."""
     examined = 0
+    budget = MAX_SCANNED_CHARS
+    complete = True
     for regex, encoding in ((ASCII, "ascii"), (UTF16, "utf-16-le")):
         for match in regex.finditer(data):
-            if examined >= MAX_STRINGS:
+            if examined >= MAX_STRINGS or budget <= 0:
                 return examined, False
             examined += 1
-            counts.update(text_rules(match.group().decode(encoding)))
-    return examined, True
+            width = 2 if encoding == "utf-16-le" else 1
+            chars = (match.end() - match.start()) // width
+            take = min(chars, MAX_STRING_CHARS, budget)
+            if take < chars:
+                complete = False
+            budget -= take
+            value = data[match.start():match.start() + take * width].decode(encoding)
+            # Avoid running expensive general-purpose patterns on strings with
+            # no delimiters used by the existing privacy rules.
+            if any(marker in value for marker in ("@", ":", "-", "=", "/", chr(92))):
+                counts.update(text_rules(value))
+    return examined, complete
 
 
 def kind(data):
@@ -124,24 +139,25 @@ def inspect_zip(data, counts):
                         item.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}):
                     skipped += 1
                     continue
+                # Charge the declared expansion before opening, even on failure.
+                total += item.file_size
                 try:
                     with archive.open(item) as member:
                         payload = member.read(item.file_size + 1)
                     if len(payload) != item.file_size:
                         skipped += 1
                         continue
-                    total += len(payload)
                     _, ok = scan_strings(payload, counts)
                     if not ok or kind(payload) in {"ZIP", "gzip", "tar", "7z"}:
                         complete = False
                     inspected += 1
-                except (OSError, RuntimeError, ValueError, NotImplementedError, zipfile.BadZipFile):
+                except (OSError, RuntimeError, ValueError, NotImplementedError, zipfile.BadZipFile, zlib.error):
                     skipped += 1
             skipped += max(0, len(members) - MAX_MEMBERS)
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
         notes.append("ZIP directory could not be parsed")
         complete = False
-    notes.append("Members string-scanned: %d; skipped: %d; expanded bytes: %d" %
+    notes.append("Members string-scanned: %d; skipped: %d; expansion budget used: %d" %
                  (inspected, skipped, total))
     notes.append("Nested archives and decoded document/image contents require review")
     return notes, complete and skipped == 0
@@ -268,10 +284,17 @@ def render(review, details, filename):
            '<h1>Private historical privacy review</h1><p>Never publish. No automatic approvals. No execution, network requests or raw matched values. A bounded scan is not a clean-binary or malware verdict.</p>',
            '<header><strong id="remaining"></strong> <button id="save" type="button">Export review JSON</button><p>Save exported JSON into private-evidence; validate with the existing owner review manager. Do not enter secret values in justifications.</p></header>']
     for i, (row, item) in enumerate(zip(review["items"], details)):
+        suggestion = ("Consider CREDENTIAL_INVALIDATED only if the credential is confirmed retired and not reused."
+                      if row["category"] == "credential" else
+                      "Consider FALSE_POSITIVE only after verifying the original fixture."
+                      if row["hint"] == "possible-synthetic-fixture" else
+                      "Inspect the original context and document the privacy disposition."
+                      if row["category"] == "privacy" else
+                      "Inspect the original object offline before selecting BINARY_REVIEWED.")
         options = "".join('<option value="' + escape(v) + '">' + escape(v) + '</option>' for v in choices(row))
         out.append('<article><h2>' + escape(row["id"] + " — " + row["category"]) + '</h2><p>' +
                    escape(row["rule"] + " | current exact match: " + row["current_exact_match"] + " | " + row["hint"]) +
-                   '</p><details><summary>Private locations and inspection evidence</summary><pre>' +
+                   '</p><p>' + escape(suggestion) + '</p><details><summary>Private locations and inspection evidence</summary><pre>' +
                    escape(json.dumps(item, ensure_ascii=True, indent=2)) + '</pre></details><label>Decision <select id="d' +
                    str(i) + '">' + options + '</select></label><label>Owner justification<textarea id="j' + str(i) +
                    '"></textarea></label></article>')
