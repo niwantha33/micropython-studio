@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from verify_release_approval import validate_approval, validate_run, validate_evidence
+from verify_release_approval import validate_approval, validate_run, validate_evidence, validate_host_evidence
 
 
 class ReleaseApprovalTests(unittest.TestCase):
@@ -24,10 +24,12 @@ class ReleaseApprovalTests(unittest.TestCase):
         self.image = buffer.getvalue()
         self.approval = {
             "commit": self.commit, "version": "2.8.0",
-            "ci_run_id": 1, "serial_run_id": 2,
+            "ci_run_id": 1, "serial_run_id": 2, "privacy_run_id": 3,
             "vsix_sha256": hashlib.sha256(self.image).hexdigest(),
             "desktop_evidence_sha256": "b" * 64,
             "hardware_evidence_sha256": "c" * 64,
+            "privacy_evidence_sha256": "e" * 64,
+            "privacy_acceptance": "OWNER_REVIEW_COMPLETE",
             "desktop_acceptance": "PASS", "hardware_acceptance": "PASS",
             "firmware_policy": "DOWNLOAD_ONLY", "owner_approved": True,
         }
@@ -36,7 +38,8 @@ class ReleaseApprovalTests(unittest.TestCase):
         validate_approval(self.approval, self.commit, "2.8.0")
         for key, value in [
             ("commit", "d" * 40), ("version", "2.7.1"), ("ci_run_id", True),
-            ("serial_run_id", -1), ("vsix_sha256", ""), ("owner_approved", False),
+            ("serial_run_id", -1), ("privacy_run_id", 0),
+            ("privacy_acceptance", "PENDING_REVIEW"), ("privacy_evidence_sha256", ""), ("vsix_sha256", ""), ("owner_approved", False),
             ("desktop_acceptance", "NOT RUN"), ("hardware_acceptance", "NOT RUN"),
             ("firmware_policy", "FLASH_ENABLED"), ("hardware_evidence_sha256", ""),
         ]:
@@ -76,10 +79,13 @@ class ReleaseApprovalTests(unittest.TestCase):
                 (reports / "report.json").write_text(json.dumps(r))
                 (reports / "firmware-host.json").write_text(json.dumps(f))
             write(report, firmware)
+            validate_host_evidence(self.commit, reports)
             validate_evidence(self.approval, self.commit, reports, vsix)
             for key, value in [("commit", "d" * 40), ("working_tree", "dirty"),
                                ("mode", "quick"), ("status", "FAIL"), ("jobs", [])]:
                 write({**report, key: value}, firmware)
+                with self.subTest(platform="windows", key=key), self.assertRaises(ValueError):
+                    validate_host_evidence(self.commit, reports)
                 with self.subTest(key=key), self.assertRaises(ValueError):
                     validate_evidence(self.approval, self.commit, reports, vsix)
             for key, value in [("commit", "d" * 40), ("dirty", True),
