@@ -13,6 +13,25 @@ spec.loader.exec_module(runner)
 
 class QualificationReportTests(unittest.TestCase):
 
+    def test_checkout_state_includes_untracked_files_and_fails_closed(self):
+        with patch.object(runner, "git", side_effect=["abc", ""]) as git:
+            self.assertEqual(runner.checkout_state(), ("abc", False))
+            git.assert_called_with("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
+        for status in ("?? backup.js", " M src/main.js", "M  src/main.js"):
+            with patch.object(runner, "git", side_effect=["abc", status]):
+                self.assertEqual(runner.checkout_state(), ("abc", True))
+        with patch.object(runner, "git", side_effect=RuntimeError("Git failed")):
+            self.assertEqual(runner.checkout_state(), ("UNKNOWN", True))
+
+    def test_require_clean_rejects_dirty_checkout_before_launching_tests(self):
+        with patch.object(runner.sys, "argv", ["qualify.py", "--require-clean"]), \
+                patch.object(runner, "checkout_state", return_value=("abc", True)), \
+                patch.object(runner, "run_job") as job, \
+                patch.object(runner, "write_report") as report:
+            self.assertEqual(runner.main(), 1)
+            job.assert_not_called()
+            report.assert_not_called()
+
     def test_desktop_workflow_evidence_requires_exact_real_host_results(self):
         rows = runner.desktop_workflow_evidence([])
         self.assertEqual(len(rows), 8)

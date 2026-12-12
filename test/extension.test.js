@@ -66,23 +66,44 @@ suite('IDE command qualification', function () {
         });
     }
 
-    async function openConfig() {
-        const main = await vscode.workspace.openTextDocument(path.join(root, 'main.py'));
-        await vscode.window.showTextDocument(main);
-        // A sidebar refresh locates the fixture without touching hardware.
-        await vscode.commands.executeCommand(id + 'refreshMcuSidebar');
-        await vscode.commands.executeCommand(id + 'openMcuConfig');
+    async function openConfig(source = path.join(root, 'main.py'), expected = config, refresh = false) {
+        const main = await vscode.workspace.openTextDocument(source);
+        await vscode.window.showTextDocument(main, { preserveFocus: false });
+        // No timer sleeps or retries: the command must work while the sidebar
+        // refresh triggered by the editor change is still pending.
+        if (refresh) await vscode.commands.executeCommand(id + 'refreshMcuSidebar');
+        assert.strictEqual(await vscode.commands.executeCommand(id + 'openMcuConfig'), true);
         const uri = vscode.window.activeTextEditor?.document.uri;
         assert.ok(uri && uri.scheme === 'file', 'Expected the fixture configuration editor');
-        assert.strictEqual(canonicalPath(uri.fsPath), canonicalPath(config));
+        assert.strictEqual(canonicalPath(uri.fsPath), canonicalPath(expected));
     }
 
     test('executed micropython-ide.refreshMcuSidebar', async () => {
-        await openConfig();
+        await openConfig(path.join(root, 'main.py'), config, true);
     });
 
     test('executed micropython-ide.openMcuConfig', async () => {
         await openConfig();
+    });
+
+    test('configuration command follows rapid project changes without using a stale sidebar cache', async () => {
+        const nested = path.join(root, 'qa-sidebar-nested');
+        const nestedMain = path.join(nested, 'main.py');
+        const nestedConfig = path.join(nested, 'device.cfg');
+        const original = fs.readFileSync(config);
+        fs.mkdirSync(nested);
+        try {
+            fs.writeFileSync(nestedMain, 'print("nested")\n', { flag: 'wx' });
+            fs.writeFileSync(nestedConfig, original, { flag: 'wx' });
+            await openConfig(nestedMain, nestedConfig);
+            await openConfig();
+            await openConfig(nestedMain, nestedConfig);
+            await openConfig();
+            assert.deepStrictEqual(fs.readFileSync(nestedConfig), original);
+            assert.deepStrictEqual(fs.readFileSync(config), original);
+        } finally {
+            fs.rmSync(nested, { recursive: true, force: true });
+        }
     });
 
     test('executed micropython-ide.openFileManager', async () => {

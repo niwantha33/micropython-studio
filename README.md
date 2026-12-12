@@ -227,6 +227,18 @@ If something breaks, please open an issue with:
 
 ---
 
+## Developer qualification (host only)
+
+Run the full automated suite from a clean checkout with Node.js and the supported Python tools installed:
+
+```powershell
+git status --short
+npm ci
+npm run qualify -- --require-clean
+```
+
+The optional clean-checkout gate refuses staged, modified or untracked files before running tests and checks that HEAD and the working tree are still clean at the end. A dirty preflight does not produce a new report. Keep local backups outside the repository or use a separate Git worktree; do not delete local work just to pass the gate. Review `reports/qualification/index.html` from the current run. Host checks do not certify physical boards, firmware flashing, shared-serial hardware, or visual GUI acceptance.
+
 ## Useful Links
 
 - [Project Website](https://niwantha33.github.io/micropython-studio/)
