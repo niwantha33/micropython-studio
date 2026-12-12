@@ -33,3 +33,62 @@ If vsce is not installed, use the CI-produced VSIX or install a reviewed version
 
 ## Remaining limitations
 No approved simulator assets, physical qualification pending, no exact MicroPython compiler checks, no automatic wireless liveness, legacy transfers outside guarded backup history. No new hardware or firmware support claims.
+
+
+## REL-04 / REL-05 download-only release gate
+
+2.8.0 must ship with `src/firmwareReleasePolicy.js` denying all built-in
+Pico firmware writes, ESP writes and full-chip erase. There is no runtime
+setting, environment-variable or webview bypass. Firmware downloads,
+read-only runtime inspection, host recovery export and documented manual
+publisher installation remain available. The developer-only hardware sandbox
+is excluded from the VSIX. Engineering fault injection tests use isolated
+mock policy injection, not a customer-accessible toggle.
+
+Before creating a tag, the owner must:
+
+1. Merge reviewed changes, confirm current main CI and serial baseline pass,
+   and download the `qualification-report` and `vsix-package` artifacts
+   from that exact successful main push.
+2. Install that exact VSIX on a clean Windows environment and verify upgrade,
+   desktop workflows and dedicated Pico 2 W / ESP32-S3 physical acceptance.
+   Test download-only scope and confirm destructive operations are unavailable.
+   Retain the desktop and hardware reports and record their SHA-256 digests.
+3. In repository Settings → Environments create `release-approval`, restrict
+   deployments to the intended version tags, and configure owner-required
+   reviewers where supported. Do not create an approval until evidence is
+   reviewed. Add an **environment secret**, not a repository-wide secret,
+   named `MPS_RELEASE_APPROVAL` with the JSON fields below. Replace every
+   placeholder with actual values; never commit this record. The two
+   acceptance hashes are owner attestations, not independent hardware checks.
+
+```json
+{
+  "commit": "<40-character current main SHA>",
+  "version": "2.8.0",
+  "ci_run_id": 0,
+  "serial_run_id": 0,
+  "vsix_sha256": "<64-character SHA-256 of tested VSIX>",
+  "desktop_evidence_sha256": "<64-character SHA-256>",
+  "hardware_evidence_sha256": "<64-character SHA-256>",
+  "desktop_acceptance": "PASS",
+  "hardware_acceptance": "PASS",
+  "firmware_policy": "DOWNLOAD_ONLY",
+  "owner_approved": true
+}
+```
+
+4. Only then create the matching version tag on current main. The tag job
+   reruns automated qualification, checks the approval and exact successful
+   main push run IDs, downloads the approved package and report, verifies
+   report identity and cleanliness, VSIX SHA-256, package version, embedded
+   build commit and disabled-write policy. Both GitHub and Marketplace/OpenVSX
+   publication depend on this gate and consume the same approved artifact,
+   not a rebuilt package. Missing/stale/expired artifacts, a moved main,
+   failed checks or mismatched approval block publishing.
+5. Remove the environment approval secret after release. Do not reuse it
+   for a different revision or version.
+
+The environment protection/reviewer setup is a repository-owner action.
+No approval, environment secret, tag or release is created by this change.
+The host-only tests do not prove physical acceptance.

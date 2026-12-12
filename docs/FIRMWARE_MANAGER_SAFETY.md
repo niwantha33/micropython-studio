@@ -147,3 +147,7 @@ distribution. Do not use the development source repository as a download
 destination. Release asset availability/actual bytes and installed desktop
 workflow must still be verified; this navigation audit is not physical
 firmware qualification.
+
+## REL-04 release policy (supersedes expert write paths above)
+
+For 2.8.0, built-in Pico and ESP firmware writes and ESP full-chip erase are disabled at both command entry and mutation boundaries. There is no customer-accessible override. Safe download, experimental documentation, runtime inspection and host backup recovery export remain available. Developer-only qualification fixtures may inject a mock policy; the shipped extension cannot enable destructive operations. Re-enable only with reviewed source changes and FW-09 acceptance.

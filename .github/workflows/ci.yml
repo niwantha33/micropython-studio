@@ -62,35 +62,59 @@ jobs:
           if-no-files-found: warn
 
   verify-release:
-    name: Verify approved release tag
+    name: Verify owner-approved candidate and exact VSIX
     if: startsWith(github.ref, 'refs/tags/v')
+    needs: lint-and-test
     runs-on: ubuntu-latest
+    environment: release-approval
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Checkout full history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Require matching package version and approved main history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Require exact main commit, explicit owner approval and passing evidence
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVAL: ${{ secrets.MPS_RELEASE_APPROVAL }}
         run: |
           set -euo pipefail
           git fetch origin main
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "Release tag does not point to a commit on main; refusing publication." >&2
+          commit="$(git rev-parse HEAD)"
+          if [ "$commit" != "$(git rev-parse origin/main)" ]; then
+            echo "Tag must point to current main HEAD; refusing publication." >&2
             exit 1
           fi
           package_version="$(node -p "require('./package.json').version")"
-          tag_version="${GITHUB_REF_NAME#v}"
-          if [ "$tag_version" != "$package_version" ]; then
-            echo "Release tag v$tag_version does not match package.json $package_version." >&2
-            exit 1
-          fi
-          echo "Approved release: v$package_version (source is on main)."
+          test "${GITHUB_REF_NAME}" = "v$package_version"
+          test -n "$APPROVAL" || { echo "Missing owner release approval." >&2; exit 1; }
+          ids="$(printf '%s' "$APPROVAL" | python scripts/verify_release_approval.py ids "$commit" "$package_version")"
+          read -r ci_run serial_run <<< "$ids"
+          evidence="$(mktemp -d)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ci_run" > "$evidence/ci.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$serial_run" > "$evidence/serial.json"
+          gh run download "$ci_run" --repo "$GITHUB_REPOSITORY" -n qualification-report -D "$evidence/reports"
+          gh run download "$ci_run" --repo "$GITHUB_REPOSITORY" -n vsix-package -D "$evidence/vsix"
+          printf '%s' "$APPROVAL" | python scripts/verify_release_approval.py verify "$commit" "$package_version" "$evidence/ci.json" "$evidence/serial.json" "$evidence/reports" "$evidence/vsix"
+          mkdir approved-vsix
+          cp "$evidence/vsix/"*.vsix approved-vsix/
+      - name: Upload only the exact owner-approved VSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: approved-vsix
+          path: approved-vsix/*.vsix
+          if-no-files-found: error
+          retention-days: 7
 
   build-vsix:
     name: Build VSIX
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     needs: lint-and-test
     runs-on: ubuntu-latest
     outputs:
@@ -120,7 +144,7 @@ jobs:
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-vsix, verify-release]
+    needs: [verify-release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -129,7 +153,7 @@ jobs:
       - name: Download VSIX
         uses: actions/download-artifact@v4
         with:
-          name: vsix-package
+          name: approved-vsix
           path: ./
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -141,7 +165,7 @@ jobs:
   publish-marketplace:
     name: Publish to VS Code Marketplace & OpenVSX
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-vsix, verify-release]
+    needs: [verify-release]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -153,7 +177,7 @@ jobs:
       - name: Download VSIX
         uses: actions/download-artifact@v4
         with:
-          name: vsix-package
+          name: approved-vsix
           path: ./
       - name: Publish to VS Code Marketplace
         run: npx vsce publish --packagePath "$(ls *.vsix | head -n1)"

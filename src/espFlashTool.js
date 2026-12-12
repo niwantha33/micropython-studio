@@ -7,6 +7,7 @@
  */
 
 const vscode = require('vscode');
+const { destructiveFirmwareAllowed, requireDestructiveFirmwareAllowed, BLOCKED_MESSAGE } = require('./firmwareReleasePolicy');
 const { execFile, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -65,6 +66,10 @@ function scanComPorts(context) {
  * @param {string|null} currentDevicePort
  */
 async function openEspFlashTool(context, outputChannel, currentDevicePort) {
+    if (!destructiveFirmwareAllowed()) {
+        vscode.window.showWarningMessage(BLOCKED_MESSAGE);
+        return;
+    }
     if (activePanel) {
         activePanel.reveal(vscode.ViewColumn.One);
         return;
@@ -169,6 +174,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 break;
 
             case 'startFlash': {
+                if (!destructiveFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); break; }
                 // This is an explicitly unmanaged expert path, not a verified release installer.
                 const settings = message.settings;
                 if (activeOperation || !settings || !Array.isArray(settings.rows)) break;
@@ -184,6 +190,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             }
 
             case 'eraseFlash':
+                if (!destructiveFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); break; }
                 const confirm = await vscode.window.showWarningMessage(
                     `Erase flash on device at ${message.settings.port}? This will erase all firmware and files on the chip. Studio requires a readable idle runtime and verified unencrypted filesystem backup first; firmware image itself is not backed up.`,
                     { modal: true },
@@ -217,6 +224,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
     });
 
     async function runEsptool(settings, action) {
+        if (!destructiveFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); return; }
         if (activeOperation) {
             vscode.window.showWarningMessage('A firmware operation is already in progress.');
             return;
@@ -297,6 +305,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 await checkUsb();
                 await journal(backup,'write-started');
                 guard();
+                requireDestructiveFirmwareAllowed();
                 writeStarted = true;
                 await phase([...base, 'erase_flash'], 300000);
                 await journal(backup,'write-observed');
@@ -324,6 +333,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             progress(20, 'Writing firmware');
             await journal(backup,'write-started');
             guard();
+            requireDestructiveFirmwareAllowed();
             writeStarted = true;
             await phase([...base, 'write_flash', '-z', '--flash_size', 'detect', row.offset, file], 600000);
             await checkUsb();

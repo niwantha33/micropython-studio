@@ -1,0 +1,101 @@
+"""Host-only release approval rejection tests."""
+import hashlib
+import io
+import zipfile
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from verify_release_approval import validate_approval, validate_run, validate_evidence
+
+
+class ReleaseApprovalTests(unittest.TestCase):
+    def setUp(self):
+        self.commit = "a" * 40
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as package:
+            package.writestr("extension/package.json", json.dumps({"version": "2.8.0"}))
+            package.writestr("extension/src/build_info.json", json.dumps({"version": "2.8.0", "commit": self.commit}))
+            package.writestr("extension/src/firmwareReleasePolicy.js",
+                             (Path(__file__).resolve().parents[1] / "src" / "firmwareReleasePolicy.js").read_bytes())
+        self.image = buffer.getvalue()
+        self.approval = {
+            "commit": self.commit, "version": "2.8.0",
+            "ci_run_id": 1, "serial_run_id": 2,
+            "vsix_sha256": hashlib.sha256(self.image).hexdigest(),
+            "desktop_evidence_sha256": "b" * 64,
+            "hardware_evidence_sha256": "c" * 64,
+            "desktop_acceptance": "PASS", "hardware_acceptance": "PASS",
+            "firmware_policy": "DOWNLOAD_ONLY", "owner_approved": True,
+        }
+
+    def test_explicit_exact_approval(self):
+        validate_approval(self.approval, self.commit, "2.8.0")
+        for key, value in [
+            ("commit", "d" * 40), ("version", "2.7.1"), ("ci_run_id", True),
+            ("serial_run_id", -1), ("vsix_sha256", ""), ("owner_approved", False),
+            ("desktop_acceptance", "NOT RUN"), ("hardware_acceptance", "NOT RUN"),
+            ("firmware_policy", "FLASH_ENABLED"), ("hardware_evidence_sha256", ""),
+        ]:
+            with self.subTest(key=key):
+                bad = {**self.approval, key: value}
+                with self.assertRaises(ValueError):
+                    validate_approval(bad, self.commit, "2.8.0")
+        with self.assertRaises(ValueError):
+            validate_approval({}, self.commit, "2.8.0")
+
+    def test_only_successful_exact_main_push_runs(self):
+        run = {"id": 1, "name": "CI - Build, Test & Release", "head_sha": self.commit,
+               "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success"}
+        validate_run(run, self.commit, run["name"], 1)
+        for key, value in [
+            ("id", 3), ("name", "Other"), ("head_sha", "d" * 40),
+            ("head_branch", "other"), ("event", "pull_request"),
+            ("status", "in_progress"), ("conclusion", "failure"),
+        ]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate_run({**run, key: value}, self.commit, run["name"], 1)
+
+    def test_report_and_package_must_match_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports = root / "reports"
+            vsix = root / "vsix"
+            reports.mkdir()
+            vsix.mkdir()
+            package = vsix / "candidate.vsix"
+            package.write_bytes(self.image)
+            report = {"commit": self.commit, "working_tree": "clean", "mode": "full",
+                      "status": "AUTOMATED CHECKS PASS", "jobs": [{"status": "PASS"}]}
+            firmware = {"commit": self.commit, "dirty": False, "status": "PASS",
+                        "total": 40, "passed": 40, "failed": 0}
+            def write(r, f):
+                (reports / "report.json").write_text(json.dumps(r))
+                (reports / "firmware-host.json").write_text(json.dumps(f))
+            write(report, firmware)
+            validate_evidence(self.approval, self.commit, reports, vsix)
+            for key, value in [("commit", "d" * 40), ("working_tree", "dirty"),
+                               ("mode", "quick"), ("status", "FAIL"), ("jobs", [])]:
+                write({**report, key: value}, firmware)
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    validate_evidence(self.approval, self.commit, reports, vsix)
+            for key, value in [("commit", "d" * 40), ("dirty", True),
+                               ("status", "FAIL"), ("failed", 1), ("passed", 39)]:
+                write(report, {**firmware, key: value})
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    validate_evidence(self.approval, self.commit, reports, vsix)
+            write(report, firmware)
+            package.write_bytes(b"modified")
+            with self.assertRaises(ValueError):
+                validate_evidence(self.approval, self.commit, reports, vsix)
+            package.write_bytes(self.image)
+            (vsix / "other.vsix").write_bytes(self.image)
+            with self.assertRaises(ValueError):
+                validate_evidence(self.approval, self.commit, reports, vsix)
+
+
+if __name__ == "__main__":
+    unittest.main()
