@@ -990,6 +990,7 @@
     "qualify:quick": "node test/qualification/launch.cjs --quick",
     "qualify:firmware": "node test/qualification/firmware.cjs",
     "qualify:hardware": "node test/qualification/launch-hardware.cjs",
+    "qualify:shared-serial": "node test/qualification/launch-shared-serial.cjs",
     "sandbox": "node test/qualification/launch-sandbox.cjs",
     "audit:features": "node test/qualification/feature-audit.cjs"
   },

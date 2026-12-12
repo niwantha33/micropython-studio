@@ -1,7 +1,7 @@
 name: Shared serial mux host qualification
 on:
   push:
-    branches: [feat/c3-usb03-shared-com-manager, feat/c3-usb04-credit-v2, feat/c3-usb05-shared-port-ui]
+    branches: [feat/c3-usb03-shared-com-manager, feat/c3-usb04-credit-v2, feat/c3-usb05-shared-port-ui, feat/c3-usb06-shared-hil]
   pull_request:
     paths:
       - 'src/serial_mux*.py'
@@ -13,6 +13,8 @@ on:
       - 'src/nativeDebugger.js'
       - 'src/mpyDebugger.js'
       - 'test/sharedSerialUi.test.cjs'
+      - 'test/qualification/*shared*'
+      - 'test/test_shared_serial_hil.py'
       - '.github/workflows/shared-serial-mux.yml'
   workflow_dispatch:
 permissions:
@@ -35,5 +37,7 @@ jobs:
       - run: node --test test/sharedSerialUi.test.cjs
       - run: python -m py_compile src/serial_mux_wire.py src/serial_mux_manager.py src/mpy_daemon.py src/dbg_bridge.py
       - run: python -m unittest discover -s test -p test_shared_serial_mux.py -v
+      - run: python -m unittest discover -s test -p test_shared_serial_hil.py -v
+      - run: python test/qualification/hardware_shared_serial.py --help
       - run: python -m unittest discover -s test -p test_virtual_serial_baseline.py -v
       - run: python -m unittest discover -s test -p test_debug_bridge_stream.py -v

@@ -330,7 +330,9 @@ class MpyDaemon:
         msg = cmd.get("command")
         if not isinstance(msg, dict):
             raise ValueError("missing debugger command")
-        if msg.get("op") == "stream_stats":
+        if msg.get("op") == "mux_snapshot":
+            self._mux_debug_event(evt="mux_snapshot", snapshot=self.mux.snapshot())
+        elif msg.get("op") == "stream_stats":
             with self._mux_debug_stats["lock"]:
                 stats = {k: v for k, v in self._mux_debug_stats.items() if k != "lock"}
             self._mux_debug_event(evt="stream_stats", **stats)
@@ -343,6 +345,7 @@ class MpyDaemon:
         if self.mux:
             self._mux_debug_stop.set()
             self.mux.close()
+            self.send_event("shared_serial_closed", {"snapshot": self.mux.snapshot()})
             if self._mux_debug_thread:
                 self._mux_debug_thread.join(timeout=0.3)
 
