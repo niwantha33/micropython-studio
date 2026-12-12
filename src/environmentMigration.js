@@ -67,15 +67,51 @@ async function inspectEnvironment(root, python, { io = fs, execute = execFile } 
     return { state: 'COMPATIBLE', reason: 'Existing isolated Python can be updated.' };
 }
 
-async function verifyBasePython(candidate, { execute = execFile } = {}) {
-    const result = await capture(candidate.command, [...candidate.args, '-I', '-c',
-        'import json, sys; print(json.dumps({"base": sys.prefix == sys.base_prefix, "executable": sys.executable}))'], execute);
-    if (!result || result.base !== true || typeof result.executable !== 'string' ||
-        !path.isAbsolute(result.executable)) {
+async function verifyBasePython(candidate, { execute = execFile, platform = process.platform,
+    localAppData = process.env.LOCALAPPDATA } = {}) {
+    const paths = platform === 'win32' ? path.win32 : path.posix;
+    const identity = value => platform === 'win32' ? paths.normalize(value).toLowerCase() : paths.normalize(value);
+    const script = 'import json, sys; print(json.dumps({"base": sys.prefix == sys.base_prefix, "executable": sys.executable}))';
+    const probe = (command, args) => capture(command, [...args, '-I', '-c', script], execute);
+    const valid = value => value && value.base === true && typeof value.executable === 'string' &&
+        paths.isAbsolute(value.executable);
+    const result = await probe(candidate.command, candidate.args);
+    if (!valid(result)) {
         throw new Error('Select a base CPython installation, not a virtual environment, in Studio settings.');
     }
-    // Use the resolved executable rather than re-resolving PATH after backup.
-    return { command: result.executable, args: [] };
+    // Pin a directly launchable absolute path before backing up anything.
+    // Store Python may report a protected package executable even when its
+    // app execution alias is the only path the extension host can launch.
+    const same = value => valid(value) && identity(value.executable) === identity(result.executable);
+    if (paths.isAbsolute(candidate.command) && candidate.args.length === 0 &&
+        identity(candidate.command) === identity(result.executable)) {
+        return { command: candidate.command, args: [] };
+    }
+    const commands = [result.executable];
+    const store = platform === 'win32' &&
+        /\\WindowsApps\\PythonSoftwareFoundation\.Python\.[^\\]+\\/i.test(result.executable);
+    if (store) {
+        if (paths.isAbsolute(candidate.command) && candidate.args.length === 0) {
+            commands.push(candidate.command);
+        }
+        if (localAppData && paths.isAbsolute(localAppData)) {
+            const aliases = paths.join(localAppData, 'Microsoft', 'WindowsApps');
+            commands.push(paths.join(aliases, paths.basename(result.executable)),
+                paths.join(aliases, 'python.exe'));
+        }
+    }
+    const attempted = new Set();
+    for (const command of commands) {
+        if (attempted.has(identity(command))) continue;
+        attempted.add(identity(command));
+        try {
+            if (same(await probe(command, []))) return { command, args: [] };
+        } catch (_) {
+            // Another absolute launcher may be usable; never fall back to PATH.
+        }
+    }
+    throw new Error('Base CPython cannot be launched through a verified absolute path. ' +
+        'Enable its Windows app execution alias or select a working python.org installation in Studio settings.');
 }
 
 async function withSetupLock(studio, operation, io = fs, options = {}) {

@@ -160,6 +160,64 @@ suite('REL-14A/B environment compatibility and migration', () => {
         assert.strictEqual(await withSetupLock(studio, async () => 'ok'), 'ok');
     });
 
+    test('Store Python uses a verified absolute alias when its package executable is denied', async () => {
+        const localAppData = 'C:\\Users\\fixture\\AppData\\Local';
+        const executable = 'C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_fixture\\python3.13.exe';
+        const alias = path.win32.join(localAppData, 'Microsoft', 'WindowsApps', 'python3.13.exe');
+        const calls = [];
+        const execute = (command, args, options, callback) => {
+            calls.push(command);
+            assert.strictEqual(options.shell, false);
+            assert.ok(args.includes('-I'));
+            if (command === executable) return callback(Object.assign(new Error('denied'), { code: 'EPERM' }));
+            assert.ok(command === 'python' || command === alias);
+            callback(null, JSON.stringify({ base: true, executable }));
+        };
+        assert.deepStrictEqual(await verifyBasePython({ command: 'python', args: [] },
+            { execute, platform: 'win32', localAppData }), { command: alias, args: [] });
+        assert.deepStrictEqual(calls, ['python', executable, alias]);
+    });
+
+    test('Store Python refuses aliases that identify a different interpreter or a venv', async () => {
+        const executable = 'C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_fixture\\python3.13.exe';
+        const execute = (command, _args, _options, callback) => {
+            if (command === executable) return callback(Object.assign(new Error('denied'), { code: 'EPERM' }));
+            callback(null, JSON.stringify(command === 'python' ? { base: true, executable } :
+                { base: command.endsWith('python.exe'), executable: 'C:\\Other\\python.exe' }));
+        };
+        await assert.rejects(verifyBasePython({ command: 'python', args: [] }, {
+            execute, platform: 'win32', localAppData: 'C:\\Users\\fixture\\AppData\\Local'
+        }), /verified absolute path/);
+    });
+
+    test('regular Python resolution pins and re-probes the reported executable', async () => {
+        const executable = path.resolve(studio, 'base-python');
+        const calls = [];
+        const execute = (command, args, _options, callback) => {
+            calls.push({ command, args });
+            callback(null, JSON.stringify({ base: true, executable }));
+        };
+        assert.deepStrictEqual(await verifyBasePython({ command: 'py', args: ['-3'] }, { execute }),
+            { command: executable, args: [] });
+        assert.strictEqual(calls[0].args[0], '-3');
+        assert.strictEqual(calls[1].command, executable);
+        assert.strictEqual(calls[1].args[0], '-I');
+    });
+
+    test('unlaunchable resolved Python fails before migration changes original files', async () => {
+        await fixture();
+        const executable = path.resolve(studio, 'base-python');
+        const execute = (command, _args, _options, callback) => {
+            if (command === executable) return callback(Object.assign(new Error('denied'), { code: 'EPERM' }));
+            callback(null, JSON.stringify({ base: true, executable }));
+        };
+        await assert.rejects(prepareEnvironment(options({
+            basePython: () => verifyBasePython({ command: 'python', args: [] }, { execute })
+        })), /verified absolute path/);
+        assert.deepStrictEqual(await fs.readdir(studio), ['.venv']);
+        assert.strictEqual(await fs.readFile(path.join(root, 'original.txt'), 'utf8'), 'preserve these bytes');
+    });
+
     test('base Python must not be another virtual environment', async () => {
         const command = path.resolve(studio, 'base-python');
         await assert.rejects(verifyBasePython({ command, args: [] },
