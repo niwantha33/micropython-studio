@@ -94,17 +94,62 @@ class SerialPackageHandshakeTests(unittest.TestCase):
             conn.exec_code("print(123)", allow_soft_reset=False)
         conn.enter_raw_repl.assert_called_once_with(soft_reset=False)
 
-    def test_package_command_disables_reset_fallback(self):
+    def test_tcp_package_command_disables_reset_fallback(self):
         conn = Mock()
         conn.exec_code.return_value = (0, b"Installation successful!\r\n<<MIP_DONE>>\r\n", b"")
         with patch.object(self.backend, "_acquire_port_friendly", return_value=True), \
                 patch.object(self.backend, "SerialConnection", return_value=conn):
             with self.assertRaises(SystemExit) as result:
-                self.backend.cmd_mip("python", "COM29", "base64")
+                self.backend.cmd_mip("python", "tcp:localhost:4444", "base64")
         self.assertEqual(result.exception.code, 0)
         self.assertFalse(conn.exec_code.call_args.kwargs["allow_soft_reset"])
         self.assertFalse(conn.exec_code.call_args.kwargs["soft_reset"])
         conn.close.assert_called_once()
+
+    def test_usb_package_uses_official_installer_without_reset(self):
+        with patch.object(self.backend, "_acquire_port_friendly", return_value=True), \
+                patch.object(self.backend, "run_mpremote") as run, \
+                patch.object(self.backend, "SerialConnection") as serial:
+            run.return_value = self.backend.subprocess.CompletedProcess([], 0, "Installing: /lib/datetime.mpy\nDone\n", "")
+            with self.assertRaises(SystemExit) as result:
+                self.backend.cmd_mip("python", "COM29", "datetime", "https://example.org/index", "/lib")
+            self.assertEqual(result.exception.code, 0)
+            run.assert_called_once_with(
+                "python", ["resume", "connect", "COM29", "mip", "install",
+                           "--target", "/lib", "--index", "https://example.org/index", "datetime"],
+                timeout=180, strict_completion=True)
+            serial.assert_not_called()
+
+    def test_usb_package_requires_success_exit_and_completion(self):
+        for rc, output, expected in [(1, "Done\n", 1), (0, "Installing...\n", 1),
+                                     (0, "Done\n", 0)]:
+            with self.subTest(rc=rc, output=output), \
+                    patch.object(self.backend, "_acquire_port_friendly", return_value=True), \
+                    patch.object(self.backend, "run_mpremote",
+                                 return_value=self.backend.subprocess.CompletedProcess([], rc, output, "")), \
+                    patch.object(self.backend, "SerialConnection") as serial:
+                with self.assertRaises(SystemExit) as result:
+                    self.backend.cmd_mip("python", "COM29", "datetime")
+                self.assertEqual(result.exception.code, expected)
+                serial.assert_not_called()
+
+    def test_strict_installer_timeout_is_failure_and_preserves_delegated_lock(self):
+        import os
+        import uuid
+        backend = self.backend
+        token = "6540:suspended_lock:" + str(uuid.uuid4())
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "port.lock"
+            lock.write_text(token, encoding="utf-8")
+            env = {"MPS_SERIAL_HANDOFF": token, "MPS_SERIAL_HANDOFF_PORT": "COM29"}
+            args = ["resume", "connect", "COM29", "mip", "install", "datetime"]
+            with patch.dict(os.environ, env), \
+                    patch.object(backend, "_get_lock_path", return_value=str(lock)), \
+                    patch.object(backend, "_is_pid_running", return_value=True), \
+                    patch.object(backend.subprocess, "run", side_effect=backend.subprocess.TimeoutExpired(args, 180, output=b"Installing...\n")):
+                result = backend.run_mpremote("python", args, timeout=180, strict_completion=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(lock.read_text(encoding="utf-8"), token)
 
     def test_modem_lines_configured_before_open(self):
         events = []
