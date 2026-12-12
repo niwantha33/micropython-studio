@@ -37,6 +37,7 @@ const groups = {
         "refreshMcuFolder",
         "updateDevicePort",
         "openShell",
+        "disconnectDeviceShell",
         "openWebReplTerminal",
         "openDeviceDashboard",
         "refreshMcuSidebar",

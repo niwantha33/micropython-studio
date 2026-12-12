@@ -19,7 +19,7 @@
         "replStability.test.js",
         "serialFileHandoff.test.js",
         "serialForegroundDebug.test.js",
-        "replResetOwnership.test.js",
+        "replResetOwnership.test.js", "disconnectDeviceShell.test.js",
         "runTargetLifecycle.test.js"
       ],
       "paths": [
