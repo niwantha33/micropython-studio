@@ -1,13 +1,14 @@
 # Studio 2.8.0 direct host-tool baseline. Core versions observed in successful
 # main CI run 48969488022 (Python 3.11); new code2flow pin needs matrix checks.
+# MPFlash omitted: its DiskCache dependency has an unfixed advisory.
 # Transitive dependencies are resolved by pip; see CI freeze/audit artifacts.
 pyserial==3.5
 esptool==5.7.0
 mpremote==1.29.0
-mpflash==1.29.4
 circup==3.2.1
 websocket-client==1.9.2
 digi-xbee==1.5.0
 adafruit-ampy==1.1.0
 requests==2.34.2
 code2flow==2.5.1
+setuptools==84.1.0

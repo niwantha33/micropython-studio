@@ -141,28 +141,25 @@ suite('Firmware workflow fault injection (host only)',()=>{
         assert.ok(!ext.includes('openEspFlashTool(context, outputChannel, gRemoteDevicePort)'));
     });
 
-    test('standard download uses global directory option and literal arguments, never writes to a device',async()=>{
-        const calls=[];
-        const errors=[];
-        const dest='C:\\My Firmware Downloads\\Pico W';
-        const mock={
-            vscode:{window:{showInputBox:async()=> 'RPI_PICO_W',
-                showQuickPick:async items=>items.find(item=>item.label==='1.25.0'),
-                showOpenDialog:async()=>[{fsPath:dest}],
-                showErrorMessage:message=>errors.push(message)}},
-            child_process:{execFile(exe,args,opts,cb){
-                calls.push({exe,args,opts});
-                cb(null,args[0]==='list'?'[]':'downloaded','');
-            }},
-            './commonFxn':{getVenvPythonPathFolder:()=>'/test',getVenvToolPath:()=>'/test/mpflash'},
-            './connectionManager':{isConnected:false}
-        };
-        await load('flashFirmware.js',mock).downloadFirmware(output(),true);
-        assert.deepStrictEqual(calls.map(call=>call.args),[
-            ['list','--json'],['--dir',dest,'download','--board','RPI_PICO_W','--version','1.25.0']
-        ]);
-        assert.strictEqual(calls[1].opts.shell,undefined);
-        assert.deepStrictEqual(errors,[]);
+    test('standard firmware opens only exact official board page, with no serial or subprocess access',async()=>{
+        const opened=[];
+        const deny=()=>{throw Error('Unexpected device access');};
+        const mock={vscode:{window:{
+            showQuickPick:async items=>items.find(item=>item.board==='RPI_PICO_W'),
+            showWarningMessage:async()=> 'Open Official Firmware Page',
+            showErrorMessage:deny
+        },Uri:{parse:url=>url},env:{openExternal:async url=>{opened.push(url);return true;}}},
+        child_process:{execFile:deny,spawn:deny}, './connectionManager':{isConnected:false},
+        './commonFxn':{getVenvPythonPathFolder:deny,getVenvToolPath:deny}};
+        await load('flashFirmware.js',mock).downloadFirmware(output());
+        assert.deepStrictEqual(opened,['https://micropython.org/download/RPI_PICO_W/']);
+        mock.vscode.window.showWarningMessage=async()=>undefined;
+        await load('flashFirmware.js',mock).downloadFirmware(output());
+        assert.strictEqual(opened.length,1);
+        mock.vscode.window.showQuickPick=async()=>({board:'../../wrong'});
+        mock.vscode.window.showErrorMessage=()=>{};
+        await load('flashFirmware.js',mock).downloadFirmware(output());
+        assert.strictEqual(opened.length,1);
     });
 
     test('Pico real command handler gates write on backup, identity and journal',async()=>{

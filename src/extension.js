@@ -1896,7 +1896,7 @@ function activate(context) {
             const pick = await vscode.window.showQuickPick([
                 {
                     label: '$(cloud-download) Standard MicroPython — download only',
-                    description: 'Official firmware via mpflash; image not independently verified',
+                    description: 'Open exact official MicroPython board page; manual download',
                     type: 'download'
                 },
                 {
@@ -1927,7 +1927,7 @@ function activate(context) {
             ], { placeHolder: 'Firmware Manager — choose firmware channel and operation' });
             if (!pick) return;
             if (pick.type === 'download') {
-                await downloadFirmware(outputChannel, true);
+                await downloadFirmware(outputChannel);
             } else if (pick.type === 'recovery') {
                 try {
                     const { readRecord, exportBackup } = require('./firmwareBackup');
@@ -1967,7 +1967,7 @@ function activate(context) {
     // Download firmware only (no flash)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.downloadFirmware', async () => {
-            await downloadFirmware(outputChannel, true);
+            await downloadFirmware(outputChannel);
         })
     );
 
