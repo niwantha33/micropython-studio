@@ -23,9 +23,9 @@ function fixture() {
     const calls = [];
     const manager = {
         portName: 'COM7', isConnected: true, isSuspended: false,
-        daemonProcess: { pid: 234 },
-        async suspend() { calls.push('suspend'); this.isSuspended = true; },
-        async resume() { calls.push('resume'); this.isSuspended = false; },
+        daemonProcess: { pid: 234 }, daemonOwnerPid: 234,
+        async suspend() { calls.push('suspend'); this.isSuspended = true; lock = '123:suspended_lock'; },
+        async resume() { calls.push('resume'); this.isSuspended = false; lock = null; },
         async catFile(file) { calls.push('cat:' + file); return Buffer.from('print(7)'); }
     };
     const queue = load('wsQueue.js', {
@@ -81,6 +81,54 @@ suite('Serial file access and queued port handoff', () => {
         await operation;
         assert.deepStrictEqual(f.calls, ['suspend', 'package', 'resume']);
     });
+    test('Windows venv launcher PID differs from actual daemon PID; reset still hands off', async () => {
+        const f = fixture();
+        f.manager.daemonOwnerPid = 567;
+        f.setLock('567:daemon');
+        await f.queue.run(async () => f.calls.push('reset'), 'Hard Reset', false, 'com7');
+        assert.deepStrictEqual(f.calls, ['suspend', 'reset', 'resume']);
+        assert.strictEqual(f.queue.pending, 0);
+    });
+
+    test('launcher PID does not authorize a foreign daemon lock', async () => {
+        const f = fixture();
+        f.manager.daemonOwnerPid = 567;
+        f.setLock('234:daemon');
+        await assert.rejects(f.queue.run(async () => f.calls.push('unsafe'), 'Hard Reset', false, 'COM7'), /still owned/);
+        assert.deepStrictEqual(f.calls, []);
+    });
+
+    test('actual daemon PID does not authorize a different lock role', async () => {
+        const f = fixture();
+        f.setLock('234:cli_run');
+        await assert.rejects(f.queue.run(async () => f.calls.push('unsafe'), 'Hard Reset', false, 'COM7'), /still owned/);
+        assert.deepStrictEqual(f.calls, []);
+    });
+
+    test('foreign owner acquired after suspension prevents reset', async () => {
+        const f = fixture();
+        f.manager.suspend = async () => {
+            f.calls.push('suspend');
+            f.manager.isSuspended = true;
+            f.setLock('456:cli_run');
+        };
+        await assert.rejects(f.queue.run(async () => f.calls.push('unsafe'), 'Hard Reset', false, 'COM7'), /still owned after handoff/);
+        assert.deepStrictEqual(f.calls, ['suspend', 'resume']);
+    });
+
+    test('reset targeting a different port does not suspend the connected REPL', async () => {
+        const f = fixture();
+        await f.queue.run(async () => f.calls.push('reset'), 'Hard Reset', false, 'COM8');
+        assert.deepStrictEqual(f.calls, ['reset']);
+    });
+
+    test('shared-serial debugger cannot hand off an active mux for reset', async () => {
+        const f = fixture();
+        f.manager.sharedSerial = true;
+        await assert.rejects(f.queue.run(async () => f.calls.push('unsafe'), 'Hard Reset', false, 'COM7'), /Disconnect the shared-serial debugger/);
+        assert.deepStrictEqual(f.calls, []);
+    });
+
     test('our acknowledged suspension reservation does not impose a 12 second wait', async () => {
         const f = fixture();
         f.manager.isSuspended = true;
