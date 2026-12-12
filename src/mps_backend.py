@@ -1494,6 +1494,34 @@ def _has_package_files(directory: Path) -> bool:
     return directory.is_dir() and any(f.is_file() for f in directory.rglob('*'))
 
 
+def _mip_device_success(output):
+    """mip.install may return normally after a failed/partial installation."""
+    lines = {line.strip() for line in output.splitlines()}
+    return ("Done" in lines and "<<MIP_RETURNED>>" in lines and "<<MIP_DONE>>" in lines
+            and not any(line.startswith(("ERROR:", "NETWORK_ERROR", "Package may be partially installed",
+                                         "Package not found:", "File not found:")) for line in lines))
+
+
+def _push_staged_package(python_exe, port, source, dest):
+    """Push only downloaded files through one reserved, reset-free mpremote session."""
+    children = sorted(source.iterdir())
+    files = sorted(f for f in source.rglob('*') if f.is_file())
+    if not files:
+        raise RuntimeError("Downloaded package is empty")
+    expected = [(dest.rstrip('/') + '/' + f.relative_to(source).as_posix(), f.stat().st_size)
+                for f in files]
+    verify = ("import os\n"
+              "for _p, _size in " + repr(expected) + ":\n"
+              "    if os.stat(_p)[6] != _size: raise OSError('Package file size mismatch: ' + _p)\n"
+              "print('<<MPS_PACKAGE_VERIFIED>>')")
+    args = ['resume', 'connect', port, '+', 'exec', _mkdir_p_code(dest),
+            '+', 'fs', 'cp', '-r', *[str(p) for p in children], ':' + dest.rstrip('/') + '/',
+            '+', 'exec', verify]
+    result = run_mpremote(python_exe, args, timeout=180, strict_completion=True)
+    if result.returncode != 0 or '<<MPS_PACKAGE_VERIFIED>>' not in result.stdout.splitlines():
+        raise RuntimeError("Staged package upload failed or was not verified")
+
+
 def cmd_mip(python_exe: str, port: str, package: str, index: str = None, dest: str = '/lib'):
     """Install a package on-device, falling back to PC-side download if needed."""
     sys.stderr.write(f"   Starting mip installation for '{package}' on {_safe_package_port_label(port)}\n")
@@ -1502,23 +1530,6 @@ def cmd_mip(python_exe: str, port: str, package: str, index: str = None, dest: s
     if not _acquire_port_friendly(python_exe, port):
         sys.exit(1)
     
-    # For USB/UART use the official host-side installer: the PC downloads
-    # dependencies and mpremote handles raw REPL and binary file transfer.
-    # Keep the existing Digi and network transport paths separate.
-    if not _is_ws_port(port) and not _is_tcp_port(port) and "digidotcom" not in package.lower():
-        args = ['resume', 'connect', port, 'mip', 'install', '--target', dest]
-        if index:
-            args.extend(['--index', index])
-        args.append(package)
-        print("Installing via host mpremote (no automatic soft reset)...", file=sys.stderr)
-        result = run_mpremote(python_exe, args, timeout=180, strict_completion=True)
-        if result.returncode != 0:
-            sys.exit(result.returncode)
-        if 'Done' not in result.stdout.splitlines():
-            print("Package installation incomplete: mpremote did not confirm completion.", file=sys.stderr)
-            sys.exit(1)
-        sys.exit(0)
-
     mip_code = f"""
 try:
     import mip as _mip
@@ -1533,9 +1544,9 @@ if _mip is not None:
     try:
         print("mip.install({package!r}, target={dest!r})")
         _mip.install({package!r}{f', index={index!r}' if index else ''}, target={dest!r})
-        print("Installation successful!")
+        print("<<MIP_RETURNED>>")
     except OSError as _e:
-        print("NETWORK_ERROR")
+        print("NETWORK_ERROR:", repr(_e))
     except Exception as _e:
         print("ERROR: Installation failed: " + repr(_e))
 print("<<MIP_DONE>>")
@@ -1549,7 +1560,7 @@ print("<<MIP_DONE>>")
             try:
                 conn.connect()
                 output = conn.run_file_content(mip_code)
-                return 0, "NETWORK_ERROR" in output, "ERROR: device has no mip/upip" in output, "Installation successful!" in output
+                return 0, "NETWORK_ERROR" in output, "ERROR: device has no mip/upip" in output, _mip_device_success(output)
             finally:
                 conn.close()
         else:
@@ -1562,7 +1573,7 @@ print("<<MIP_DONE>>")
                 
                 output = stdout.decode('utf-8', errors='replace')
                 if MPS_DEBUG: sys.stderr.write(f"DEBUG: Device output: {output.strip()}\n")
-                return rc, "NETWORK_ERROR" in output, "ERROR: device has no mip/upip" in output, "Installation successful!" in output
+                return rc, "NETWORK_ERROR" in output, "ERROR: device has no mip/upip" in output, _mip_device_success(output)
             finally:
                 conn.close()
 
@@ -1575,28 +1586,25 @@ print("<<MIP_DONE>>")
         sys.stderr.write(f"   Digi/XBee package detected. Using PC-side fallback...\n")
         is_network_error = True # Force fallback
     else:
-        rc, is_network_error, is_no_mip, is_success = _run_on_device()
-        # Check for success message in addition to return code
-        # (MicroPython sys.exit(1) doesn't always signal properly in raw REPL stderr)
+        try:
+            rc, is_network_error, is_no_mip, is_success = _run_on_device()
+        except Exception as error:
+            print("On-device install transport failed: " + type(error).__name__, file=sys.stderr)
+            rc, is_network_error, is_no_mip, is_success = 1, False, False, False
         if rc == 0 and is_success and not is_network_error and not is_no_mip:
-            if MPS_DEBUG: sys.stderr.write("INFO: On-device installation check complete.\n")
             sys.exit(0)
-
-    if not is_network_error and not is_no_mip:
-        if MPS_DEBUG: sys.stderr.write(f"INFO: On-device installation failed with code {rc}. No network error or missing mip/upip detected.\n")
-        print(f"On-device installation failed.", file=sys.stderr)
-        # Raw-REPL execution can return rc=0 even when the device-side script
-        # reports a failed install. Never propagate a successful process exit
-        # when the explicit success marker was not observed.
-        sys.exit(rc if rc != 0 else 1)
+        if not is_network_error and not is_no_mip:
+            print(f"On-device installation failed (exit {rc}); trying PC download.", file=sys.stderr)
 
     # ── Fallback: PC-side download ─────────────────────────────────────────
     if "digidotcom" in package.lower():
         msg = "Digi/XBee package detected. Using PC-side fallback..."
     elif is_no_mip:
         msg = "Device has no mip/upip. Falling back to PC-side download..."
+    elif is_network_error:
+        msg = "Device network or I/O failed. Falling back to PC-side download..."
     else:
-        msg = "Device has no network. Falling back to PC-side download..."
+        msg = "Device installation not confirmed. Falling back to PC-side download..."
 
     if MPS_DEBUG: sys.stderr.write(f"INFO: {msg}\n")
     print(msg, file=sys.stderr)
@@ -1618,7 +1626,7 @@ print("<<MIP_DONE>>")
             mpremote.mip._install_package(
                 transport,
                 package,
-                index or mpremote.mip._PACKAGE_INDEX,
+                (index or mpremote.mip._PACKAGE_INDEX).rstrip('/'),
                 dest,
                 None,  # version
                 False # mpy (force .py)
@@ -1634,27 +1642,29 @@ print("<<MIP_DONE>>")
                 print(f"PC-side download failed: {e}", file=sys.stderr)
                 sys.exit(1)
 
-        print(f"   Uploading to device...", file=sys.stderr)
-        conn = SerialConnection(port)
+        actual_source = base_dir / dest.lstrip('/')
+        if not _has_package_files(actual_source):
+            print("Package installation failed: Downloaded folder is empty", file=sys.stderr)
+            sys.exit(1)
+        print("   Uploading staged package to device...", file=sys.stderr)
         try:
-            conn.connect()
-            actual_source = base_dir / dest.lstrip('/')
-            if not actual_source.exists() or not actual_source.is_dir():
-                print(f"Upload failed: No files downloaded to {actual_source}", file=sys.stderr)
-                sys.exit(1)
-            if not _has_package_files(actual_source):
-                print(f"Package installation failed: Downloaded folder {actual_source} is empty", file=sys.stderr)
-                sys.exit(1)
-
-            sys.stderr.write(f"   Finalizing upload from {actual_source} to {dest}\n")
-            conn.put_directory(actual_source, dest)
+            if _is_ws_port(port):
+                # Existing WebREPL upload workflow owns its connection and exit status.
+                cmd_upload(python_exe, port, str(actual_source), dest, overwrite=True)
+            elif not _is_tcp_port(port) and "digidotcom" not in package.lower():
+                _push_staged_package(python_exe, port, actual_source, dest)
+            else:
+                conn = SerialConnection(port)
+                try:
+                    conn.connect()
+                    conn.put_directory(actual_source, dest)
+                finally:
+                    conn.close()
             print(f"Package '{package}' installed successfully via PC fallback.")
             sys.exit(0)
         except Exception as e:
             print(f"Upload failed: {e}", file=sys.stderr)
             sys.exit(1)
-        finally:
-            conn.close()
 
 
 def _download_digi_repo_folder(package_url: str, target_dir: Path):
