@@ -86,7 +86,10 @@
         "src/extension.js",
         "package.json",
         "src/onboardingPorts.js",
-        "src/createNewProject.js"
+        "src/createNewProject.js",
+        "requirements.txt",
+        "test/qualification/mpflash_cli.py",
+        ".github/workflows/ci.yml"
       ],
       "critical": true
     },
@@ -193,7 +196,10 @@
         "src/debug_firmware.json",
         "src/fast_port_scan.py",
         "test/qualification/firmware.cjs",
-        "src/firmwareRoutes.js"
+        "src/firmwareRoutes.js",
+        "requirements.txt",
+        "test/qualification/mpflash_cli.py",
+        ".github/workflows/ci.yml"
       ],
       "critical": true
     },

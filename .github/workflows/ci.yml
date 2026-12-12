@@ -45,6 +45,12 @@ jobs:
           python -m pip install -r requirements.txt --dry-run
           python -m py_compile src/mpy_daemon.py
           python -m py_compile src/*.py scripts/*.py
+      - name: Installed MPFlash CLI contract (no hardware)
+        run: |
+          python -m venv "$RUNNER_TEMP/mps-firmware-cli"
+          "$RUNNER_TEMP/mps-firmware-cli/bin/python" -m pip install -r requirements.txt
+          "$RUNNER_TEMP/mps-firmware-cli/bin/python" -m pip check
+          "$RUNNER_TEMP/mps-firmware-cli/bin/python" test/qualification/mpflash_cli.py
       - name: Full automated qualification
         run: npm run qualify
       - name: Upload qualification report

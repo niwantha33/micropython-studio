@@ -8,7 +8,7 @@ const { execFile } = require('child_process');
 const path = require('path');
 
 const MARKER = 'MPS_PYTHON_OK';
-const PROBE = 'import sys, venv; assert sys.version_info >= (3, 7) and sys.implementation.name == "cpython"; print("' + MARKER + '")';
+const PROBE = 'import sys, venv; assert sys.version_info >= (3, 10) and sys.implementation.name == "cpython"; print("' + MARKER + '")';
 
 function probePython(candidate, execute) {
     return new Promise(resolve => {
@@ -50,9 +50,9 @@ async function findPythonCommand({ platform = process.platform, pythonPath = '',
         if (await probePython(candidate, execute)) return candidate;
     }
     if (configured) {
-        throw new Error('Configured Python Path cannot run CPython 3.7+ with venv. Check the executable in MicroPython Studio settings.');
+        throw new Error('Configured Python Path cannot run CPython 3.10+ with venv. Check the executable in MicroPython Studio settings.');
     }
-    throw new Error('CPython 3.7+ with venv was not found. Install Python from python.org, add it to PATH and restart VS Code, or set MicroPython Studio: Python Path.');
+    throw new Error('CPython 3.10+ with venv was not found. Install Python from python.org, add it to PATH and restart VS Code, or set MicroPython Studio: Python Path.');
 }
 
 module.exports = { findPythonCommand };

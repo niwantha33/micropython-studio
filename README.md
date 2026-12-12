@@ -12,7 +12,7 @@
 
 ## Quick Start — blink an LED
 
-1. Install MicroPython Studio in VS Code and ensure host Python 3 is installed.
+1. Install MicroPython Studio in VS Code and ensure host CPython 3.10 or newer is installed.
 2. Connect a Raspberry Pi Pico 2 W running ordinary MicroPython firmware over USB using a data cable. If firmware is missing, follow the [board support guide](https://niwantha33.github.io/micropython-studio/board-support.html).
 3. Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) and run **MicroPython: Setup Development Environment**.
 4. Run **MicroPython: Create New Project**, select your board and COM/serial port, and save this example in a Python file.

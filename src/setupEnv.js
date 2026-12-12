@@ -50,6 +50,11 @@ async function setupVirtualEnv(context, outputChannel) {
         const venvExists = await exists(venvPython);
 
         if (venvExists) {
+            try {
+                await findPythonCommand({ pythonPath: venvPython });
+            } catch (error) {
+                throw new Error('Existing Studio virtual environment requires CPython 3.10+ with venv. Preserve or rename the old environment before running setup again. ' + error.message);
+            }
             outputChannel.appendLine('Virtual environment exists. Installing new packages...');
         } else {
             const python = await findPythonCommand({ pythonPath: getConfiguredPythonPath() });
@@ -65,7 +70,7 @@ async function setupVirtualEnv(context, outputChannel) {
             outputChannel.appendLine('requirements.txt not found. Installing default packages.');
             const packages = [
                 'pyserial', 'adafruit-ampy', 'rshell', 'esptool',
-                'mpremote', 'mpflash', 'code2flow', 'websocket-client>=1.6.4'
+                'mpremote', 'mpflash==1.29.4', 'code2flow', 'websocket-client>=1.6.4'
             ];
             await runCommand(outputChannel, venvPython, ['-m', 'pip', 'install', ...packages], micropythonStudioDir);
         } else {

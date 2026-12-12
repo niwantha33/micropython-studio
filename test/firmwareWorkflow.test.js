@@ -121,6 +121,30 @@ function esp(root,failure) {
 }
 
 suite('Firmware workflow fault injection (host only)',()=>{
+    test('standard download uses global directory option and literal arguments, never writes to a device',async()=>{
+        const calls=[];
+        const errors=[];
+        const dest='C:\\My Firmware Downloads\\Pico W';
+        const mock={
+            vscode:{window:{showInputBox:async()=> 'RPI_PICO_W',
+                showQuickPick:async items=>items.find(item=>item.label==='1.25.0'),
+                showOpenDialog:async()=>[{fsPath:dest}],
+                showErrorMessage:message=>errors.push(message)}},
+            child_process:{execFile(exe,args,opts,cb){
+                calls.push({exe,args,opts});
+                cb(null,args[0]==='list'?'[]':'downloaded','');
+            }},
+            './commonFxn':{getVenvPythonPathFolder:()=>'/test',getVenvToolPath:()=>'/test/mpflash'},
+            './connectionManager':{isConnected:false}
+        };
+        await load('flashFirmware.js',mock).downloadFirmware(output(),true);
+        assert.deepStrictEqual(calls.map(call=>call.args),[
+            ['list','--json'],['--dir',dest,'download','--board','RPI_PICO_W','--version','1.25.0']
+        ]);
+        assert.strictEqual(calls[1].opts.shell,undefined);
+        assert.deepStrictEqual(errors,[]);
+    });
+
     test('Pico real command handler gates write on backup, identity and journal',async()=>{
         for(const fault of ['wrong-board','usb','backup','swap','journal']){
             const f=pico(fault);await f.run();

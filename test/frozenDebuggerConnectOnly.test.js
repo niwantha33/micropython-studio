@@ -18,8 +18,17 @@ suite('Firmware-first debugger workflow', () => {
         assert.ok(dbg.includes("candidate.toUpperCase() === replPort.toUpperCase()"));
         assert.ok(dbg.includes("debugger requires the OTHER COM port"));
     });
-    test('firmware command navigates only, never flashes or overwrites boot.py', () => {
-        assert.ok(ext.includes("board.download_url"));
+    test('firmware command uses validated download routes, never flashes or overwrites boot.py', () => {
+        const start = ext.indexOf("registerCommand('micropython-ide.flashDebugFirmware'");
+        const end = ext.indexOf('// Native VS Code Run & Debug', start);
+        assert.ok(start >= 0 && end > start);
+        const command = ext.slice(start, end);
+        assert.ok(command.includes("require('./firmwareRoutes').firmwareRoutes(boards, channel)"));
+        assert.ok(command.includes("const approved = pick.kind === 'approved'"));
+        assert.ok(command.includes('await saveVerifiedArtifact(board, destination)'));
+        assert.ok(command.includes('const url = pick.page;'));
+        assert.ok(!/\b(?:flashFirmware|runMpflash|openEspFlashTool|uploadDebuggerFiles)\s*\(/.test(command));
+        assert.ok(!command.includes('boot.py'));
         assert.ok(ext.includes("vscode.env.openExternal(uri)"));
         assert.ok(ext.includes('Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE.'));
         assert.ok(!ext.includes("Firmware flashed. Pico is rebooting."));

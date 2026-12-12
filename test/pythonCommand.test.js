@@ -20,6 +20,7 @@ suite('Host Python discovery', () => {
         assert.deepStrictEqual(calls.map(call => call.command), ['python']);
         assert.deepStrictEqual(calls[0].args.slice(0, 2), ['-I', '-c']);
         assert.strictEqual(calls[0].options.shell, false);
+        assert.ok(calls[0].args[2].includes('sys.version_info >= (3, 10)'));
     });
 
     test('Windows falls back to the Python launcher and preserves -3 for venv creation', async () => {
@@ -50,7 +51,7 @@ suite('Host Python discovery', () => {
 
     test('missing Python fails explicitly rather than returning an unverified command', async () => {
         await assert.rejects(findPythonCommand({ platform: 'win32',
-            execute: fakeProbe({}, []) }), /CPython 3.7\+ with venv was not found/);
+            execute: fakeProbe({}, []) }), /CPython 3.10\+ with venv was not found/);
     });
 
     test('explicit absolute path including spaces is used literally without fallback', async () => {

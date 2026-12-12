@@ -1,6 +1,7 @@
 pyserial>=3.5
 esptool>=4.8.0
 mpremote>=1.24.0
+mpflash==1.29.4
 circup>=1.5.0
 websocket-client>=1.6.4
 digi-xbee>=1.4.1
