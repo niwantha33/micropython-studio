@@ -45,12 +45,6 @@ jobs:
           python -m pip install -r requirements.txt --dry-run
           python -m py_compile src/mpy_daemon.py
           python -m py_compile src/*.py scripts/*.py
-      - name: Installed MPFlash CLI contract (no hardware)
-        run: |
-          python -m venv "$RUNNER_TEMP/mps-firmware-cli"
-          "$RUNNER_TEMP/mps-firmware-cli/bin/python" -m pip install -r requirements.txt
-          "$RUNNER_TEMP/mps-firmware-cli/bin/python" -m pip check
-          "$RUNNER_TEMP/mps-firmware-cli/bin/python" test/qualification/mpflash_cli.py
       - name: Full automated qualification
         run: npm run qualify
       - name: Upload qualification report
@@ -86,6 +80,15 @@ jobs:
           npm audit fix --package-lock-only --ignore-scripts --json > security-evidence/npm-fix-proposal.json || true
           git diff -- package.json package-lock.json > security-evidence/npm-remediation.patch
           npm audit --package-lock-only --audit-level=high --json > security-evidence/npm-after-proposal.json || true
+          git restore -- package.json package-lock.json
+      - name: Generate major-version remediation candidate (review only)
+        if: failure()
+        run: |
+          git restore -- package.json package-lock.json
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact mocha@12.0.3 glob@15.0.3 eslint@10.17.0 > security-evidence/npm-major-resolution.log 2>&1 || true
+          cp package.json security-evidence/npm-candidate-package.json
+          cp package-lock.json security-evidence/npm-candidate-lock.json
+          npm audit --package-lock-only --audit-level=high --json > security-evidence/npm-major-audit.json || true
           git restore -- package.json package-lock.json
       - name: Upload audit evidence even on failure
         if: always()
