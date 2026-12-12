@@ -142,8 +142,7 @@ and checksum. The December 7, 2026 distribution LATEST.json identifies all
 five candidate paths and marks all five hardware_validated=false. Pico W
 approved version, source commit, digest, binary name and page are checked
 against the one-time release workflow. A catalog mismatch blocks navigation.
-Normal MicroPython downloads use mpflash and are separate from the debugger
-distribution. Do not use the development source repository as a download
+Normal MicroPython downloads open exact official micropython.org board pages and are separate from the debugger distribution. Do not use the development source repository as a download
 destination. Release asset availability/actual bytes and installed desktop
 workflow must still be verified; this navigation audit is not physical
 firmware qualification.
@@ -151,3 +150,7 @@ firmware qualification.
 ## REL-04 release policy (supersedes expert write paths above)
 
 For 2.8.0, built-in Pico and ESP firmware writes and ESP full-chip erase are disabled at both command entry and mutation boundaries. There is no customer-accessible override. Safe download, experimental documentation, runtime inspection and host backup recovery export remain available. Developer-only qualification fixtures may inject a mock policy; the shipped extension cannot enable destructive operations. Re-enable only with reviewed source changes and FW-09 acceptance.
+
+## REL-06A security change
+
+MPFlash is no longer installed or used by the public download/inspection paths: CI reported an unfixed DiskCache advisory in its dependency graph. Standard MicroPython uses the official board-specific browser page (manual stable firmware selection and download); the pinned verified Pico W debugger download still uses the dedicated firmware repository. Pico inspection uses USB inventory, an explicitly selected REPL interface and exact board, then checks runtime identity. Existing MPFlash/DiskCache environments must be preserved and renamed before setup creates a clean environment. Developer fault-injection fixtures retain the blocked legacy writer for regression testing only. No automatic flash is enabled.
