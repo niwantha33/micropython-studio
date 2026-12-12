@@ -284,7 +284,7 @@ All bundled third-party files retain their original license headers.
 
 Questions, bugs, and ideas are welcome.
 
-- Email: niwantha33@gmail.com
+- Security issues: use the [private vulnerability reporting page](https://github.com/niwantha33/micropython-studio/security/advisories/new) if enabled; do not post credentials or private logs in public issues.
 - Issues: [github.com/niwantha33/micropython-studio/issues](https://github.com/niwantha33/micropython-studio/issues)
 - YouTube: [youtube.com/@NiwanthaDev](https://www.youtube.com/@NiwanthaDev)
 
