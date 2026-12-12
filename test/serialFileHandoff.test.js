@@ -20,12 +20,14 @@ function load(name, dependencies, extra = {}) {
 
 function fixture() {
     let lock = null, clock = 0;
+    const reservation = '123:suspended_lock:' + require('crypto').randomUUID();
     const calls = [];
     const manager = {
         portName: 'COM7', isConnected: true, isSuspended: false,
         daemonProcess: { pid: 234 }, daemonOwnerPid: 234,
-        async suspend() { calls.push('suspend'); this.isSuspended = true; lock = '123:suspended_lock'; },
-        async resume() { calls.push('resume'); this.isSuspended = false; lock = null; },
+        suspendedReservation: null,
+        async suspend() { calls.push('suspend'); this.isSuspended = true; this.suspendedReservation = reservation; lock = reservation; },
+        async resume() { calls.push('resume'); this.isSuspended = false; this.suspendedReservation = null; lock = null; },
         async catFile(file) { calls.push('cat:' + file); return Buffer.from('print(7)'); }
     };
     const queue = load('wsQueue.js', {
@@ -61,7 +63,7 @@ function fixture() {
         './deviceUploadPaths': {}, './deviceOperationLog': {}
     });
     return { queue, manager, calls, explorer, shown, errors,
-        setLock(value) { lock = value; }, backendCalls() { return backendCalls; } };
+        setLock(value) { lock = value; }, reservation, backendCalls() { return backendCalls; } };
 }
 
 suite('Serial file access and queued port handoff', () => {
@@ -139,12 +141,13 @@ suite('Serial file access and queued port handoff', () => {
     test('our acknowledged suspension reservation does not impose a 12 second wait', async () => {
         const f = fixture();
         f.manager.isSuspended = true;
-        f.setLock('123:suspended_lock');
+        f.manager.suspendedReservation = f.reservation;
+        f.setLock(f.reservation);
         assert.strictEqual(await f.queue.run(async () => 'read', 'Read File'), 'read');
         assert.strictEqual(f.queue.pending, 0);
     });
 
-    for (const lock of ['456:suspended_lock', '456:cli_run', '123:cli_run']) {
+    for (const lock of ['456:suspended_lock', '456:cli_run', '123:cli_run', '123:suspended_lock']) {
         test('live owner is preserved: ' + lock, async () => {
             const f = fixture();
             f.manager.isSuspended = true;
