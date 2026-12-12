@@ -6,8 +6,20 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-function fixture(withBreakpoint = false) {
+function fixture(withBreakpoint = false, sharedPort = null) {
     const processes = [], views = [], events = [], logs = [], timers = new Set();
+    const connection = new EventEmitter();
+    connection.sharedSerial = !!sharedPort;
+    connection.isConnected = !!sharedPort;
+    connection.portName = sharedPort;
+    connection.commands = [];
+    connection.disconnects = 0;
+    connection.sendSharedDebug = command => connection.commands.push(command);
+    connection.disconnect = async () => {
+        connection.disconnects++;
+        connection.isConnected = false;
+        connection.emit('disconnected');
+    };
     const vscode = {
         SourceBreakpoint: class { constructor() {
             this.enabled = true;
@@ -53,6 +65,7 @@ function fixture(withBreakpoint = false) {
         require(name) {
             if (name === 'vscode') return vscode;
             if (name === 'child_process') return { spawn };
+            if (name === './connectionManager') return connection;
             if (name === './buildInfo') return { getBuildInfo: () => ({}) };
             if (name === 'fs') return { readFileSync(file, ...args) {
                 if (file === '/test/main.py') return 'def fxn():\n    while True:\n        print("hello")\n';
@@ -63,10 +76,52 @@ function fixture(withBreakpoint = false) {
     });
     const api = module.exports;
     const open = () => api.connectNativeDebugger({ extensionPath: '/extension' }, 'COM5', 'python', event => events.push(event));
-    return { api, processes, views, events, logs, timers, open };
+    return { api, processes, views, events, logs, timers, open, connection };
 }
 
 suite('Debugger process lifecycle (real controller with fake child transport)', () => {
+    test('dedicated CDC Details close/reopen preserves exactly one process and command channel', () => {
+        // A shared session on another port must not capture this dedicated CDC.
+        const f = fixture(false, 'COM7');
+        f.open();
+        const child = f.processes[0];
+        assert.strictEqual(f.processes.length, 1);
+        assert.strictEqual(f.connection.listenerCount('debug-event'), 0);
+        f.views[0].dispose();
+        assert.ok(!child.killed);
+        assert.strictEqual(child.commands.length, 0);
+        assert.strictEqual(f.api.showDebuggerDetails(), true);
+        assert.strictEqual(f.views.length, 2);
+        assert.strictEqual(f.processes.length, 1);
+        assert.strictEqual(f.api.sendNativeCommand('locals'), true);
+        assert.strictEqual(child.commands.at(-1).op, 'locals');
+        f.api.disconnectNativeDebugger();
+        assert.strictEqual(child.commands.at(-1).op, 'quit');
+        assert.strictEqual(f.connection.disconnects, 0);
+    });
+
+    test('shared COM Details close/reopen uses the real mux bridge without a second owner', async () => {
+        const f = fixture(false, 'com5');
+        f.open();
+        await Promise.resolve(); // allow the actual shared bridge open event
+        assert.strictEqual(f.processes.length, 0);
+        assert.strictEqual(f.connection.listenerCount('debug-event'), 1);
+        assert.strictEqual(f.connection.commands[0].op, 'clear_all_bp');
+        f.views[0].dispose();
+        assert.strictEqual(f.connection.disconnects, 0);
+        assert.strictEqual(f.api.showDebuggerDetails(), true);
+        assert.strictEqual(f.views.length, 2);
+        assert.strictEqual(f.processes.length, 0);
+        assert.strictEqual(f.connection.listenerCount('debug-event'), 1);
+        assert.strictEqual(f.api.sendNativeCommand('locals'), true);
+        assert.strictEqual(f.connection.commands.at(-1).op, 'locals');
+        f.api.disconnectNativeDebugger();
+        await Promise.resolve();
+        assert.strictEqual(f.connection.disconnects, 1);
+        assert.strictEqual(f.connection.listenerCount('debug-event'), 0);
+        assert.strictEqual(f.processes.length, 0);
+    });
+
     test('detach lets Python clean up without automatically resuming the application', () => {
         const f = fixture();
         f.open();
