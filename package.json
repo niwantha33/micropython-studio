@@ -621,6 +621,10 @@
           "when": "true"
         },
         {
+          "command": "micropython-ide.disconnectDeviceShell",
+          "when": "true"
+        },
+        {
           "command": "micropython-ide.mountMainFolder",
           "when": "true"
         },
