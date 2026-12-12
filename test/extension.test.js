@@ -87,23 +87,21 @@ suite('IDE command qualification', function () {
     });
 
     test('configuration command follows rapid project changes without using a stale sidebar cache', async () => {
-        const nested = path.join(root, 'qa-sidebar-nested');
+        // The launcher owns this disposable workspace and removes it after the
+        // extension host exits. Do not delete open/observed documents while
+        // VS Code's Windows file watchers may still hold handles.
+        const nested = fs.mkdtempSync(path.join(root, 'qa-sidebar-nested-'));
         const nestedMain = path.join(nested, 'main.py');
         const nestedConfig = path.join(nested, 'device.cfg');
         const original = fs.readFileSync(config);
-        fs.mkdirSync(nested);
-        try {
-            fs.writeFileSync(nestedMain, 'print("nested")\n', { flag: 'wx' });
-            fs.writeFileSync(nestedConfig, original, { flag: 'wx' });
-            await openConfig(nestedMain, nestedConfig);
-            await openConfig();
-            await openConfig(nestedMain, nestedConfig);
-            await openConfig();
-            assert.deepStrictEqual(fs.readFileSync(nestedConfig), original);
-            assert.deepStrictEqual(fs.readFileSync(config), original);
-        } finally {
-            fs.rmSync(nested, { recursive: true, force: true });
-        }
+        fs.writeFileSync(nestedMain, 'print("nested")\n', { flag: 'wx' });
+        fs.writeFileSync(nestedConfig, original, { flag: 'wx' });
+        await openConfig(nestedMain, nestedConfig);
+        await openConfig();
+        await openConfig(nestedMain, nestedConfig);
+        await openConfig();
+        assert.deepStrictEqual(fs.readFileSync(nestedConfig), original);
+        assert.deepStrictEqual(fs.readFileSync(config), original);
     });
 
     test('executed micropython-ide.openFileManager', async () => {
