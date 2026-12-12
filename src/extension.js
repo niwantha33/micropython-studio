@@ -756,8 +756,8 @@ function activate(context) {
                 },
                 async (progress) => {
                     progress.report({ message: 'Setting up virtual environment...' });
-                    await setupVirtualEnv(context, getOutputChannel());
-                    progress.report({ message: 'Done!' });
+                    const python = await setupVirtualEnv(context, getOutputChannel());
+                    progress.report({ message: python ? 'Done!' : 'Cancelled — no changes' });
                 }
             );
         })
