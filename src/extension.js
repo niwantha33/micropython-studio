@@ -1464,21 +1464,18 @@ function activate(context) {
             // The published firmware repository is the only distribution
             // authority. Never directly download branch-tip or mutable
             // TestBuilds binaries through Studio's stable-release action.
-            const available = boards.filter(board =>
-                board.download_page &&
-                board.id !== 'esp32-c3' && board.id !== 'esp32-s2'
-            );
-            const filtered = available.filter(board => channel === 'debug' ? board.ready_for_release === true :
-                channel === 'experimental' ? board.ready_for_release !== true : true);
-            const pick = await vscode.window.showQuickPick(
-                filtered.map(board => ({ label: board.label, description: board.status, board })),
-                { placeHolder: 'Select exact debugger board — approved release or experimental documentation' }
-            );
+            let routes;
+            try {
+                routes = require('./firmwareRoutes').firmwareRoutes(boards, channel);
+            } catch (error) {
+                vscode.window.showErrorMessage('Invalid debugger firmware catalog: ' + error.message);
+                return;
+            }
+            const pick = await vscode.window.showQuickPick(routes,
+                { placeHolder: 'Select exact board and firmware channel — no automatic flashing' });
             if (!pick) return;
             const board = pick.board;
-            const approved = board.ready_for_release === true &&
-                typeof board.download_url === 'string' &&
-                /\/releases\/download\/[^/]+\//.test(board.download_url);
+            const approved = pick.kind === 'approved';
             const message = approved
                 ? `${board.label}: Hardware-tested, version-pinned firmware release. Studio verifies SHA-256 before saving to host storage. Verify the physical board and back up device files before manual flashing. Studio never flashes debugger firmware automatically.`
                 : `${board.label}: Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE. Hardware validation is incomplete. Studio opens the firmware repository page, not a mutable test binary. Back up device files before any manual flashing.`;
@@ -1506,7 +1503,7 @@ function activate(context) {
                 }
                 return;
             }
-            const url = board.download_page;
+            const url = pick.page;
             const uri = vscode.Uri.parse(url);
             if (uri.scheme !== 'https' || uri.authority !== 'github.com' ||
                 !uri.path.startsWith('/niwantha33/micropython_live_dbg_firmware/')) {
@@ -1983,7 +1980,7 @@ function activate(context) {
     // Download firmware only (no flash)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.downloadFirmware', async () => {
-            await downloadFirmware(outputChannel);
+            await downloadFirmware(outputChannel, true);
         })
     );
 
