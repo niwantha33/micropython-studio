@@ -2,6 +2,7 @@
 """Local historical triage. No matched values, uploads, or history edits."""
 import collections
 import hmac
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -114,6 +115,8 @@ def main():
             row.update(id="S%06d" % i, status="PENDING_REVIEW")
         data = {"schema": 1, "status": "REVIEW_REQUIRED" if groups or opaque or findings else "NO_PATTERN_FINDINGS",
                 "scope": "reachable-local-refs", "commits_examined": count,
+                "head": git("rev-parse", "HEAD").decode("ascii").strip(),
+                "refs_digest": hashlib.sha256(refs).hexdigest(),
                 "unique_objects": len(objects), "privacy_groups": groups,
                 "secret_locations": findings, "opaque_objects": opaque}
         write_index(path, data)
