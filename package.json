@@ -278,6 +278,12 @@
         "icon": "$(terminal)"
       },
       {
+        "command": "micropython-ide.disconnectDeviceShell",
+        "title": "MicroPython: Disconnect Device Shell",
+        "category": "MicroPython Studio",
+        "icon": "$(debug-disconnect)"
+      },
+      {
         "command": "micropython-ide.mountMainFolder",
         "title": "MicroPython: Mount & Run on Device",
         "category": "MicroPython Studio",
