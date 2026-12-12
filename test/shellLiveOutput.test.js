@@ -70,6 +70,19 @@ suite('Interactive Shell output through the real terminal controller', () => {
         await pty.handleInput('\x03');
         assert.strictEqual(writes.length, 3, 'Ctrl+C must bypass the busy-input gate');
         assert.strictEqual(writes[2][0], 3);
+        // A terminal may survive the explicit disconnect or failed shared
+        // session. Opening that same tab must reconnect the selected port.
+        manager.isConnected = false;
+        manager.isLocked = false;
+        manager.connect = async port => {
+            assert.strictEqual(port, 'com7');
+            connects++;
+            manager.isConnected = true;
+        };
+        await module.exports.openDeviceTerminal({}, 'com7');
+        assert.strictEqual(connects, 1);
+        await module.exports.openDeviceTerminal({}, 'com7');
+        assert.strictEqual(connects, 1, 'already connected shell must not reconnect');
         terminal.dispose();
         assert.strictEqual(manager.listenerCount('data'), 0);
     });
