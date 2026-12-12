@@ -9,7 +9,7 @@
 
 
 const vscode = require('vscode');
-const { execFile } = require('child_process');
+const { execFile } = require('./environmentUse');
 const { promisify } = require('util');
 const fs = require('fs');
 const pathMod = require('path');
