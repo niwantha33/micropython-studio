@@ -13,10 +13,34 @@ suite('2.6.1 COM reset and serial ownership handoff', () => {
 
     test('safe hard reset is exclusive backend operation, not unsupported daemon command', () => {
         assert.ok(extension.includes("'Hard Reset (exclusive handoff)'"));
-        assert.ok(extension.includes("() => _spawnAsync(venvPython, hrArgs)"));
+        assert.ok(extension.includes("() => _spawnAsync(venvPython, hrArgs, { queueOwnsHandoff: true })"));
+        assert.ok(extension.includes("'Hard Reset (exclusive handoff)', false, resetPort"));
         assert.ok(extension.includes('if (code !== 0)'));
         assert.ok(!extension.includes('connectionManager.hardReset()'));
         assert.ok(!daemon.includes('elif action == "hard_reset":'));
+    });
+
+    test('ownership handshake uses interpreter PID and rejects mismatched port', () => {
+        const original = {
+            portName: connectionManager.portName, daemonOwnerPid: connectionManager.daemonOwnerPid,
+            isConnected: connectionManager.isConnected, isSuspended: connectionManager.isSuspended
+        };
+        try {
+            connectionManager.portName = 'COM29';
+            connectionManager.isConnected = false;
+            connectionManager.daemonOwnerPid = null;
+            let rejected = false;
+            connectionManager._handleDaemonMessage({ type: 'connected', port: 'COM30', daemon_pid: 567 },
+                () => assert.fail('wrong port accepted'), () => { rejected = true; }, false);
+            assert.strictEqual(rejected, true);
+            assert.strictEqual(connectionManager.daemonOwnerPid, null);
+            let resolved = false;
+            connectionManager._handleDaemonMessage({ type: 'connected', port: 'COM29', daemon_pid: 567 },
+                () => { resolved = true; }, () => assert.fail('valid handshake rejected'), false);
+            assert.strictEqual(resolved, true);
+            assert.strictEqual(connectionManager.daemonOwnerPid, 567);
+            assert.strictEqual(connectionManager.isConnected, true);
+        } finally { Object.assign(connectionManager, original); }
     });
 
     test('serial daemon still acknowledges suspension and resume', async () => {

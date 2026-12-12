@@ -195,7 +195,7 @@ class MpyDaemon:
                         if self._try_reconnect():
                             # Reconnection is transport recovery, NOT permission
                             # to interrupt whatever script is now running.
-                            self.send_event("connected", {"port": self.port})
+                            self.send_event("connected", {"port": self.port, "daemon_pid": os.getpid()})
                             continue
                     time.sleep(0.1)
 
@@ -302,7 +302,7 @@ class MpyDaemon:
                         self._mux_debug_stats, self._mux_debug_event), daemon=True)
                 self._mux_debug_thread.start()
             self.running = True
-            self.send_event("connected", {"port": self.port, **({"shared_serial": True} if self.shared_serial else {})})
+            self.send_event("connected", {"port": self.port, "daemon_pid": os.getpid(), **({"shared_serial": True} if self.shared_serial else {})})
             
             # Start background RX thread and read loop
             threading.Thread(target=self._rx_loop, daemon=True).start()

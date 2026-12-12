@@ -49,12 +49,14 @@ function isPortLocked(port, daemonPid, isSuspended) {
   try {
     const content = fs.readFileSync(lockPath, 'utf8').trim();
     const parts = content.split(':');
-    const pid = parseInt(parts[0], 10);
+    const pid = Number(parts[0]);
     const owner = parts[1] || 'unknown';
-    if (isNaN(pid)) {
-      return false;
+    // An incomplete or malformed existing lock may be in the middle of
+    // publication. It is not evidence that COM is available.
+    if (!/^[1-9][0-9]*$/.test(parts[0]) || !Number.isSafeInteger(pid) || pid > 0x7fffffff) {
+      return true;
     }
-    if (daemonPid && pid === daemonPid) {
+    if (daemonPid && pid === daemonPid && owner === 'daemon') {
       return false;
     }
     // The acknowledged suspension reserves this port for our own backend
@@ -68,7 +70,7 @@ function isPortLocked(port, daemonPid, isSuspended) {
     // takes longer than eight seconds. That can reopen the COM mid-upload.
     return isPidRunning(pid);
   } catch (err) {
-    return false;
+    return err.code !== 'ENOENT';
   }
 }
 
@@ -144,7 +146,7 @@ class DeviceOperationQueue {
       const port = normalizeSerialPort(targetPort || connectionManager.portName);
       const sharedPort = samePort(port, connectionManager.portName);
       const daemonPid = sharedPort && connectionManager.isConnected && connectionManager.daemonProcess
-        ? connectionManager.daemonProcess.pid : null;
+        ? connectionManager.daemonOwnerPid : null;
 
       logMsg(`[wsQueue] Requesting access for: ${label}`);
 
@@ -181,11 +183,19 @@ class DeviceOperationQueue {
 
       const wasSuspended = connectionManager.isSuspended;
       const shouldSuspend = !useDirect && sharedPort && !wasSuspended && connectionManager.isConnected;
+      if (shouldSuspend && connectionManager.sharedSerial) {
+        throw new Error('Disconnect the shared-serial debugger before an exclusive serial operation.');
+      }
       if (shouldSuspend) {
         logMsg(`[wsQueue] Suspending connectionManager for: ${label}`);
         await connectionManager.suspend();
       }
       try {
+        // An acknowledgement alone does not authorize opening COM if a
+        // different owner acquired the lock during the handoff.
+        if (!useDirect && port && isPortLocked(port, null, sharedPort && connectionManager.isSuspended)) {
+          throw new Error(`Serial port ${port} is still owned after handoff. No operation was started.`);
+        }
         logMsg(`[wsQueue] Executing: ${label}`);
         return await fn();
       } finally {

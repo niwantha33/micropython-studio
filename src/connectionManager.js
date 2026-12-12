@@ -69,6 +69,7 @@ class ConnectionManager extends EventEmitter {
         this.isConnected = false;
         
         this.daemonProcess = null;
+        this.daemonOwnerPid = null;
         this.isLocked = false;
         this.isSuspended = false;
         this.isScriptRunning = false;
@@ -155,6 +156,7 @@ class ConnectionManager extends EventEmitter {
             logMsg(`[ConnectionManager] Spawning daemon process: ${pythonPath} ${daemonPath}`);
             this.daemonProcess = spawn(pythonPath, [daemonPath]);
             const daemon = this.daemonProcess;
+            this.daemonOwnerPid = null;
 
             let stdoutBuffer = '';
             let connected = false;
@@ -187,7 +189,7 @@ class ConnectionManager extends EventEmitter {
                     try {
                         const msg = JSON.parse(line);
                         this._handleDaemonMessage(msg, () => settle(), err => settle(err), connected);
-                        if (msg.type === 'connected') connected = true;
+                        if (msg.type === 'connected' && this.isConnected && this.daemonOwnerPid) connected = true;
                     } catch (e) {
                         console.error('Invalid JSON from daemon:', line, e);
                     }
@@ -237,6 +239,16 @@ class ConnectionManager extends EventEmitter {
     _handleDaemonMessage(msg, resolve, reject, connected) {
         switch (msg.type) {
             case 'connected':
+                // Windows venv redirectors can have a different PID from the
+                // actual Python interpreter that owns the serial lock.
+                if (!require('./devicePortSelection').samePort(msg.port, this.portName) ||
+                    !Number.isSafeInteger(msg.daemon_pid) || msg.daemon_pid <= 0 || msg.daemon_pid > 0x7fffffff) {
+                    const error = new Error('Invalid serial daemon ownership handshake. Reconnect using the current Studio version.');
+                    if (!connected) reject(error);
+                    else { this._daemonGone(error); void this.disconnect().catch(() => {}); }
+                    return;
+                }
+                this.daemonOwnerPid = msg.daemon_pid;
                 logMsg(`[ConnectionManager] Received 'connected' event from daemon`);
                 this.isConnected = true;
                 this.isSuspended = false;
@@ -449,6 +461,7 @@ class ConnectionManager extends EventEmitter {
     }
 
     _daemonGone(error) {
+        this.daemonOwnerPid = null;
         this.stopAutoResumeCheck();
         if (this.sharedSerial) {
             this.sharedSerial = false;
