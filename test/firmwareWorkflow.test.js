@@ -27,6 +27,7 @@ function pico(failure) {
     let scans=0,probes=0;
     const warnings=[];
     const mock={
+        './firmwareReleasePolicy':{destructiveFirmwareAllowed:()=>true,requireDestructiveFirmwareAllowed(){}}, // test-only loader injection
         vscode:{debug:{activeDebugSession:null},window:{
             showQuickPick:async items=>items[0],
             showWarningMessage:async (message,_options,button)=>{warnings.push(message);return button;},
@@ -75,6 +76,7 @@ function esp(root,failure) {
     const bytes=Buffer.alloc(1024);bytes[0]=0xe9;bytes[1]=1;bytes.writeUInt16LE(9,12);fs.writeFileSync(bin,bytes);
     const context={extensionPath:root,globalStorageUri:{fsPath:root},globalState:{get:(_k,v)=>v}};
     const mock={
+        './firmwareReleasePolicy':{destructiveFirmwareAllowed:()=>true,requireDestructiveFirmwareAllowed(){}}, // test-only loader injection
         vscode:{ViewColumn:{One:1},debug:{activeDebugSession:null},window:{createWebviewPanel:()=>panel,
             showWarningMessage:async(_m,_o,button)=>button}},
         child_process:{
@@ -121,6 +123,24 @@ function esp(root,failure) {
 }
 
 suite('Firmware workflow fault injection (host only)',()=>{
+    test('shipped policy blocks direct Pico and ESP entry points before any device or UI access',async()=>{
+        const policy=require('../src/firmwareReleasePolicy');
+        assert.strictEqual(policy.destructiveFirmwareAllowed(),false);
+        assert.throws(()=>policy.requireDestructiveFirmwareAllowed(),/disabled/);
+        const warnings=[];
+        const deny=()=>{throw Error('Unexpected device or UI access');};
+        const mock={vscode:{window:{showWarningMessage:msg=>warnings.push(msg),createWebviewPanel:deny}},
+            child_process:{execFile:deny,spawn:deny},'./connectionManager':{},
+            './commonFxn':{getVenvPythonPathFolder:deny,getVenvToolPath:deny,getVenvPythonPath:deny}};
+        await load('flashFirmware.js',mock).flashFirmware(null,null);
+        await load('espFlashTool.js',mock).openEspFlashTool(null,null,'COM22');
+        assert.strictEqual(warnings.length,2);
+        assert.ok(warnings.every(x=>x===policy.BLOCKED_MESSAGE));
+        const ext=fs.readFileSync(path.resolve(__dirname,'../src/extension.js'),'utf8');
+        assert.ok(!ext.includes('await flashFirmware(outputChannel, context)'));
+        assert.ok(!ext.includes('openEspFlashTool(context, outputChannel, gRemoteDevicePort)'));
+    });
+
     test('standard download uses global directory option and literal arguments, never writes to a device',async()=>{
         const calls=[];
         const errors=[];
