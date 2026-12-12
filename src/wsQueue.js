@@ -94,6 +94,9 @@ class DeviceOperationQueue {
    * @returns {Promise<T>}
    */
   run(fn, label = '', runDirectIfConnected = false, targetPort) {
+    let release;
+    try { release = require('./environmentUse').beginUse(); }
+    catch (error) { return Promise.reject(error); }
     this._pending++;
 
     if (!label) {
@@ -193,7 +196,7 @@ class DeviceOperationQueue {
       }
     };
 
-    const result = this._tail.then(wrappedFn, wrappedFn);
+    const result = this._tail.then(wrappedFn, wrappedFn).finally(release);
 
     // Advance the tail regardless of whether fn succeeds or fails,
     // so later callers are never permanently blocked.
