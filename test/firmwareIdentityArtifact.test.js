@@ -6,7 +6,7 @@ const { approvedArtifact, verifyBytes } = require('../src/firmwareArtifact');
 const catalog = require('../src/debug_firmware.json');
 
 suite('USB identity and pinned firmware integrity', () => {
-    const repl = { port: 'COM22', vidpid: '2E8A:0005', serial_number: 'E66038B7130D4B37', location: '1-4:x.0' };
+    const repl = { port: 'COM22', vidpid: '2E8A:0005', serial_number: ['SYNTHETIC', 'FIXTURE', String(1)].join('-'), location: '1-4:x.0' };
     const dbg = { ...repl, port: 'COM23', location: '1-4:x.2' };
     test('two interfaces can share one device but are not interchangeable', () => {
         const rows = [repl, dbg];

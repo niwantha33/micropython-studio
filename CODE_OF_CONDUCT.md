@@ -26,7 +26,7 @@ We want MicroPython Studio to be a friendly, welcoming place for everyone — re
 
 ## Reporting Issues
 
-If someone is breaking these rules, email **niwantha33@gmail.com**. All reports will be handled privately and taken seriously.
+If someone is breaking these rules, use GitHub's private abuse-reporting tools. For project-specific concerns, request a private contact channel from the maintainer without posting identifying details or evidence publicly.
 
 ## What Happens
 

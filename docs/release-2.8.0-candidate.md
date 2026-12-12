@@ -13,13 +13,17 @@ PR #114 was merged into the UI branch rather than main. Main at ffaf4fc90c92acbc
 | G3 package | CI VSIX artifact, SHA-256, install into clean Windows VS Code, confirm build identity and upgrade from 2.7.1 | Pending |
 | G4 installed desktop | Project creation/cancel, all feature headings/search, compact/full, connection indicator, file diff, syntax, sync, backup restore and real drag/drop | Pending |
 | G5 physical USB | Dedicated Pico 2 W and ESP32-S3, correct REPL/debug ports, existing sandbox qualification plus guarded FM acceptance below | Pending |
-| G6 release approval | Review limitations, owner approval, tag only the qualified main commit; existing CI publication gate | Pending |
+| G6 privacy/security | Zero reported production and development npm vulnerabilities, all Python security jobs, current-source and incremental privacy checks, local historical owner review | Pending |
+| G7 release approval | Review limitations, explicit owner approval, tag only the qualified main commit | Pending |
 
 ## Commands on a clean candidate checkout
     npm ci
     npm run audit:features
     npm run qualify:quick
-    npm run qualify
+    npm run qualify -- --require-clean
+    npm audit --audit-level=low
+    npm audit --omit=dev --audit-level=low
+    python scripts/privacy_gate.py --snapshot --with-secrets
     npx --no-install vsce package --no-yarn
 
 If vsce is not installed, use the CI-produced VSIX or install a reviewed version of @vscode/vsce. Review the qualification report and actual CI conclusions; never treat mere inventory coverage as a pass. Use npm run sandbox with a dedicated board and owner-selected profile; do not auto-flash production devices.
@@ -47,9 +51,9 @@ mock policy injection, not a customer-accessible toggle.
 
 Before creating a tag, the owner must:
 
-1. Merge reviewed changes, confirm current main CI and serial baseline pass,
-   and download the `qualification-report` and `vsix-package` artifacts
-   from that exact successful main push.
+1. Merge reviewed changes, confirm current main CI, serial baseline and privacy workflow pass,
+   and download the `qualification-report`, `qualification-report-windows` and `vsix-package`
+   artifacts from that exact successful main push. Complete historical privacy review locally and retain the private acceptance receipt.
 2. Install that exact VSIX on a clean Windows environment and verify upgrade,
    desktop workflows and dedicated Pico 2 W / ESP32-S3 physical acceptance.
    Test download-only scope and confirm destructive operations are unavailable.
@@ -59,8 +63,8 @@ Before creating a tag, the owner must:
    reviewers where supported. Do not create an approval until evidence is
    reviewed. Add an **environment secret**, not a repository-wide secret,
    named `MPS_RELEASE_APPROVAL` with the JSON fields below. Replace every
-   placeholder with actual values; never commit this record. The two
-   acceptance hashes are owner attestations, not independent hardware checks.
+   placeholder with actual values; never commit this record. The three
+   acceptance hashes are owner attestations, not independent verification of hardware or historical privacy.
 
 ```json
 {
@@ -68,11 +72,14 @@ Before creating a tag, the owner must:
   "version": "2.8.0",
   "ci_run_id": 0,
   "serial_run_id": 0,
+  "privacy_run_id": 0,
   "vsix_sha256": "<64-character SHA-256 of tested VSIX>",
   "desktop_evidence_sha256": "<64-character SHA-256>",
   "hardware_evidence_sha256": "<64-character SHA-256>",
+  "privacy_evidence_sha256": "<64-character SHA-256 of private owner acceptance receipt>",
   "desktop_acceptance": "PASS",
   "hardware_acceptance": "PASS",
+  "privacy_acceptance": "OWNER_REVIEW_COMPLETE",
   "firmware_policy": "DOWNLOAD_ONLY",
   "owner_approved": true
 }
@@ -132,3 +139,11 @@ the registry mismatch in current main without changing C3 functionality.
 A clean npm ci, fresh production/full audits, complete VS Code qualification,
 all six Python security matrix jobs and packaging must pass before release.
 No release approval, merge, or publication is implied.
+
+## Final release preparation — SEC-PRIV-07 / REL-08
+
+This revision removes directly published contact email fields and replaces a test USB serial literal with a generated synthetic identity. The maintainer must review the revised support/contact routes and enable private vulnerability reporting if desired. Historical copies are unaffected. A clean current-source scan is not a clean-history assertion.
+
+Restore the exact npm-normalized lockfile; fresh CI must confirm dependency graph reproducibility and zero reported vulnerabilities. Both Linux and Windows clean host qualification, current-source privacy, and dependency checks are required before packaging. The tag verifier additionally requires exact successful main CI, serial and privacy workflow runs, both platform qualification receipts, the tested VSIX digest and explicit owner attestation of historical privacy review. No privacy exception, firmware promotion or history rewrite is authorized.
+
+Do not tag while any gate is red. If Windows host qualification fails, inspect the local private js-results.json rather than publishing raw logs. Physical and installed-desktop acceptance must be performed on the exact candidate VSIX. The previously reported historical findings and opaque binary objects require local owner review; they cannot be closed by this PR. Keep all private evidence outside public artifacts.

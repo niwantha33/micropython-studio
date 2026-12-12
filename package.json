@@ -6,12 +6,10 @@
   "publisher": "niwantha33",
   "license": "MIT",
   "author": {
-    "name": "Niwantha Meepage",
-    "email": "niwantha33@gmail.com"
+    "name": "Niwantha Meepage"
   },
   "bugs": {
-    "url": "https://github.com/niwantha33/micropython-studio/issues",
-    "email": "niwantha33@gmail.com"
+    "url": "https://github.com/niwantha33/micropython-studio/issues"
   },
   "homepage": "https://niwantha33.github.io/micropython-studio/",
   "repository": {

@@ -49,7 +49,7 @@ jobs:
         run: |
           node -e "const assert = require('node:assert/strict'); const { Mocha } = require('mocha'); const fromMocha = require('node:module').createRequire(require.resolve('mocha')); assert.equal(fromMocha.resolve('glob'), require.resolve('glob')); assert.equal(fromMocha.resolve('minimatch'), require.resolve('minimatch')); assert.ok(fromMocha('glob').globSync('test/*.test.js').length > 0); assert.equal(fromMocha('minimatch').minimatch('test/example.test.js', 'test/*.test.js'), true); const runner = new Mocha({ui:'tdd'}); assert.ok(runner.suite);"
       - name: Full automated qualification
-        run: npm run qualify
+        run: npm run qualify -- --require-clean
       - name: Export allowlisted qualification receipt
         if: always()
         id: public_receipt
@@ -174,10 +174,31 @@ jobs:
           path: security-evidence/
           if-no-files-found: warn
 
+  release-source-privacy:
+    name: Release source privacy gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.11'
+          cache: false
+      - name: Install pinned Gitleaks
+        run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+      - name: Audit candidate source without publishing findings
+        run: python scripts/privacy_gate.py --snapshot --with-secrets
+
   verify-release:
     name: Verify owner-approved candidate and exact VSIX
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint-and-test, windows-qualification, dependency-security, python-tool-security]
+    needs: [lint-and-test, windows-qualification, dependency-security, python-tool-security, release-source-privacy]
     runs-on: ubuntu-latest
     environment: release-approval
     permissions:
@@ -208,13 +229,15 @@ jobs:
           test "${GITHUB_REF_NAME}" = "v$package_version"
           test -n "$APPROVAL" || { echo "Missing owner release approval." >&2; exit 1; }
           ids="$(printf '%s' "$APPROVAL" | python scripts/verify_release_approval.py ids "$commit" "$package_version")"
-          read -r ci_run serial_run <<< "$ids"
+          read -r ci_run serial_run privacy_run <<< "$ids"
           evidence="$(mktemp -d)"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ci_run" > "$evidence/ci.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$serial_run" > "$evidence/serial.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$privacy_run" > "$evidence/privacy.json"
           gh run download "$ci_run" --repo "$GITHUB_REPOSITORY" -n qualification-report -D "$evidence/reports"
+          gh run download "$ci_run" --repo "$GITHUB_REPOSITORY" -n qualification-report-windows -D "$evidence/windows"
           gh run download "$ci_run" --repo "$GITHUB_REPOSITORY" -n vsix-package -D "$evidence/vsix"
-          printf '%s' "$APPROVAL" | python scripts/verify_release_approval.py verify "$commit" "$package_version" "$evidence/ci.json" "$evidence/serial.json" "$evidence/reports" "$evidence/vsix"
+          printf '%s' "$APPROVAL" | python scripts/verify_release_approval.py verify "$commit" "$package_version" "$evidence/ci.json" "$evidence/serial.json" "$evidence/privacy.json" "$evidence/reports" "$evidence/windows" "$evidence/vsix"
           mkdir approved-vsix
           cp "$evidence/vsix/"*.vsix approved-vsix/
       - name: Upload only the exact owner-approved VSIX
@@ -228,7 +251,7 @@ jobs:
   build-vsix:
     name: Build VSIX
     if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-    needs: [lint-and-test, dependency-security, python-tool-security]
+    needs: [lint-and-test, windows-qualification, dependency-security, python-tool-security, release-source-privacy]
     runs-on: ubuntu-latest
     outputs:
       vsix_path: ${{ steps.package.outputs.vsix_path }}
