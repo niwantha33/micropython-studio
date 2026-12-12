@@ -26,6 +26,17 @@ def read_pins(path):
 
 def check_pins(pins, selected=(), lookup=version):
     failures = []
+    # Older Studio environments may retain vulnerable MPFlash/DiskCache.
+    # Do not silently uninstall packages from a user's existing environment.
+    if not selected:
+        for name in ("mpflash", "diskcache"):
+            try:
+                lookup(name)
+            except PackageNotFoundError:
+                continue
+            except KeyError:
+                continue
+            failures.append(name + ": retired dependency present; preserve/rename the old Studio venv and run setup again")
     for name in selected or pins:
         if name not in pins:
             failures.append("Unknown host tool: " + name)
