@@ -71,3 +71,23 @@ device.cfg
 reports/qualification/
 
 security-evidence/
+
+# SEC-PRIV-01: local-only evidence and credentials
+reports/qualification/
+private-evidence/
+security-evidence/
+*.raw
+*.pcap
+*.pcapng
+*.dmp
+*.key
+*.p12
+*.pfx
+*.log
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+device.cfg
+.python_history

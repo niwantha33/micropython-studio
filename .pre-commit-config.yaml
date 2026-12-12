@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: sec-priv-01
+        name: SEC-PRIV-01 privacy and secret gate
+        entry: python scripts/privacy_gate.py --staged --with-secrets
+        language: system
+        pass_filenames: false
+        always_run: true
