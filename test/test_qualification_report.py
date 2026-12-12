@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,28 @@ spec.loader.exec_module(runner)
 
 
 class QualificationReportTests(unittest.TestCase):
+
+    def test_qualification_python_preserves_explicit_override_and_regular_path(self):
+        with patch.object(runner.subprocess, "run") as run:
+            self.assertEqual(runner.qualification_python("/usr/bin/python3", "linux", {}), "/usr/bin/python3")
+            self.assertEqual(runner.qualification_python("ignored", "win32", {
+                "MPS_QUALIFY_PYTHON": r"C:\Custom\python.exe"
+            }), r"C:\Custom\python.exe")
+            run.assert_not_called()
+
+    def test_qualification_python_store_alias_requires_same_identity(self):
+        executable = r"C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_fixture\python3.13.exe"
+        local = r"C:\Users\fixture\AppData\Local"
+        alias = local + r"\Microsoft\WindowsApps\python3.13.exe"
+        with patch.object(runner.subprocess, "run", return_value=SimpleNamespace(
+                returncode=0, stdout=executable + "\n")) as run:
+            self.assertEqual(runner.qualification_python(executable, "win32", {"LOCALAPPDATA": local}), alias)
+            self.assertEqual(run.call_args.args[0][0], alias)
+        with patch.object(runner.subprocess, "run", return_value=SimpleNamespace(
+                returncode=0, stdout=r"C:\Other\python.exe")):
+            self.assertEqual(runner.qualification_python(executable, "win32", {"LOCALAPPDATA": local}), executable)
+        with patch.object(runner.subprocess, "run", side_effect=PermissionError("denied")):
+            self.assertEqual(runner.qualification_python(executable, "win32", {"LOCALAPPDATA": local}), executable)
 
     def test_checkout_state_includes_untracked_files_and_fails_closed(self):
         with patch.object(runner, "git", side_effect=["abc", ""]) as git:

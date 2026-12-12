@@ -2,6 +2,7 @@
 import argparse
 import html
 import json
+import ntpath
 import os
 import re
 from pathlib import Path
@@ -244,6 +245,32 @@ details{padding:8px;border-bottom:1px solid #ddd}small{color:#4b5563}
     (report_dir / "index.html").write_text(page, encoding="utf-8")
 
 
+def qualification_python(executable, platform, environ):
+    """Keep explicit overrides; map Store package paths to verified launch aliases."""
+    configured = environ.get("MPS_QUALIFY_PYTHON")
+    if configured:
+        return configured
+    if platform != "win32" or not re.search(
+            r"\\WindowsApps\\PythonSoftwareFoundation\.Python\.[^\\]+\\", executable, re.I):
+        return executable
+    local = environ.get("LOCALAPPDATA", "")
+    if ntpath.isabs(local):
+        aliases = ntpath.join(local, "Microsoft", "WindowsApps")
+        for name in dict.fromkeys((ntpath.basename(executable), "python.exe")):
+            command = ntpath.join(aliases, name)
+            try:
+                result = subprocess.run([command, "-I", "-c", "import sys; print(sys.executable)"],
+                                        capture_output=True, text=True, encoding="utf-8",
+                                        errors="replace", timeout=10)
+                if result.returncode == 0 and ntpath.normcase(ntpath.normpath(result.stdout.strip())) == \
+                        ntpath.normcase(ntpath.normpath(executable)):
+                    return command
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+    # Let the existing launch diagnostics report failure rather than switch versions.
+    return executable
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true")
@@ -294,7 +321,7 @@ def main():
         report_dir.mkdir(parents=True, exist_ok=True)
         result_file = report_dir / "js-results.json"
         result_file.unlink(missing_ok=True)
-        env = dict(os.environ, MPS_QUALIFY_JS_RESULTS=str(result_file), MPS_QUALIFY_PYTHON=sys.executable)
+        env = dict(os.environ, MPS_QUALIFY_JS_RESULTS=str(result_file), MPS_QUALIFY_PYTHON=qualification_python(sys.executable, sys.platform, os.environ))
         results["VS Code suite"] = run_job("VS Code suite", argv, timeout=600, env=env)
         records = []
         commands = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["contributes"]["commands"]
