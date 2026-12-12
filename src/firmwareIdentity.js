@@ -1,5 +1,5 @@
 'use strict';
-const { execFile } = require('child_process');
+const { execFile } = require('./environmentUse');
 const path = require('path');
 const { getVenvPythonPath, getVenvPythonPathFolder } = require('./commonFxn');
 
