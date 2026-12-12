@@ -41,7 +41,7 @@ function isPidRunning(pid) {
   }
 }
 
-function isPortLocked(port, daemonPid, isSuspended) {
+function isPortLocked(port, daemonPid, reservation) {
   const lockPath = getLockFilePath(port);
   if (!lockPath || !fs.existsSync(lockPath)) {
     return false;
@@ -62,7 +62,7 @@ function isPortLocked(port, daemonPid, isSuspended) {
     // The acknowledged suspension reserves this port for our own backend
     // children. It is not a foreign operation; the queue already serializes
     // those children. Never bypass another host's reservation or a live CLI.
-    if (isSuspended && pid === process.pid && owner === 'suspended_lock') {
+    if (reservation && content === reservation && pid === process.pid && owner === 'suspended_lock') {
       return false;
     }
     
@@ -157,7 +157,7 @@ class DeviceOperationQueue {
       if (!useDirect && port) {
         let lockChecked = false;
         const waitStart = Date.now();
-        while (isPortLocked(port, daemonPid, sharedPort && connectionManager.isSuspended)) {
+        while (isPortLocked(port, daemonPid, sharedPort && connectionManager.isSuspended ? connectionManager.suspendedReservation : null)) {
           if (Date.now() - waitStart > 12000) {
             throw new Error(`Serial port ${port} is still owned by another operation after 12 seconds. Close the other terminal or retry when upload completes.`);
           }
@@ -193,7 +193,7 @@ class DeviceOperationQueue {
       try {
         // An acknowledgement alone does not authorize opening COM if a
         // different owner acquired the lock during the handoff.
-        if (!useDirect && port && isPortLocked(port, null, sharedPort && connectionManager.isSuspended)) {
+        if (!useDirect && port && isPortLocked(port, null, sharedPort && connectionManager.isSuspended ? connectionManager.suspendedReservation : null)) {
           throw new Error(`Serial port ${port} is still owned after handoff. No operation was started.`);
         }
         logMsg(`[wsQueue] Executing: ${label}`);
