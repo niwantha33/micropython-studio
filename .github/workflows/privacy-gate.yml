@@ -27,5 +27,7 @@ jobs:
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
       - name: Synthetic regression tests
         run: python -m unittest discover -s scripts -p 'test_privacy_gate.py'
+      - name: Public evidence export regression tests
+        run: python -m unittest discover -s scripts -p 'test_public_qualification.py'
       - name: Scan without publishing sensitive findings
         run: python scripts/privacy_gate.py --ci
