@@ -29,9 +29,19 @@ async function openDeviceTerminal(_context, devicePort) {
 
     if (activeTerminal && samePort(activePort, devicePort)) {
         activeTerminal.show();
-        if (connectionManager.isConnected && samePort(connectionManager.portName, devicePort)
-            && connectionManager.isSuspended) {
-            vscode.window.showInformationMessage('REPL is temporarily busy with a device operation. It will be available when the owner resumes it.');
+        if (connectionManager.isConnected && samePort(connectionManager.portName, devicePort)) {
+            if (connectionManager.isSuspended) {
+                vscode.window.showInformationMessage('REPL is temporarily busy with a device operation. It will be available when the owner resumes it.');
+            }
+        } else {
+            // A visible terminal can outlive its daemon after explicit
+            // disconnect or debugger shutdown. Explicit Open Device Shell
+            // must reconnect, not simply reveal an offline terminal.
+            try {
+                await connectionManager.connect(devicePort);
+            } catch (error) {
+                vscode.window.showErrorMessage('Could not reconnect Device Shell: ' + error.message);
+            }
         }
         return;
     }
