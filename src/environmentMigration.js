@@ -112,6 +112,7 @@ async function preserveEnvironment(root, io = fs) {
  */
 async function prepareEnvironment({ root, python, inspect, consent, basePython, create, ensureIdle,
     onBackup = () => {}, io = fs }) {
+    const initialEntry = await statIfPresent(root, io);
     const initial = await inspect();
     if (initial.state === 'UNSAFE') throw new Error(initial.reason);
     if (initial.state === 'COMPATIBLE') return { state: initial.state, backup: null };
@@ -120,14 +121,21 @@ async function prepareEnvironment({ root, python, inspect, consent, basePython, 
     if (migrate && !await consent(initial)) return { state: 'CANCELLED', backup: null };
     await ensureIdle();
     const host = await basePython();
+    const relative = path.relative(root, path.resolve(host.command));
+    if (!relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))) {
+        throw new Error('Base Python must not be inside the environment being replaced.');
+    }
     // Recheck after the dialog/probe. Do not overwrite a newly appeared directory.
     const latest = await inspect();
-    if (latest.state !== initial.state || latest.reason !== initial.reason) {
+    const latestEntry = await statIfPresent(root, io);
+    const sameEntry = !initialEntry && !latestEntry || initialEntry && latestEntry &&
+        initialEntry.dev === latestEntry.dev && initialEntry.ino === latestEntry.ino;
+    if (!sameEntry || latest.state !== initial.state || latest.reason !== initial.reason) {
         throw new Error('Environment changed during setup. Run setup again.');
     }
+    await ensureIdle();
     let backup = null;
     if (migrate) {
-        await ensureIdle();
         backup = await preserveEnvironment(root, io);
         onBackup(backup);
     }
