@@ -114,3 +114,30 @@ content, revoke/rotate credentials immediately if applicable, audit private
 copies and logs, and coordinate history cleanup with the repository owner.
 History rewrites can disrupt clones and pinned firmware provenance and cannot
 recall already copied content. Do not force-push without explicit approval.
+
+## SEC-PRIV-05 — Historical exposure remediation (P0)
+
+Run locally in a complete clone after fetching the intended remotes, branches
+and tags. Keep existing refs until their audit is complete. The following
+command creates a unique ignored local index without copying secret values:
+
+```powershell
+python scripts/history_privacy_audit.py
+```
+
+The private index contains commit-level privacy counts and credential finding
+locations; it may still contain sensitive filenames. Keep it private, restrict
+access to the evidence directory (including inherited Windows permissions),
+and never upload it. The tool refuses CI execution and shallow clones and
+reports opaque binary deltas separately. Exit 0 means no pattern findings in
+scope; 1 means review required; 2 means the audit failed. It scans reachable
+local refs, not every remote cache, fork, reflog, deleted object or artifact.
+
+Keep this task P0 until each finding is privately reviewed, active credentials
+are revoked or rotated, retired credentials are confirmed invalid and not
+reused, remaining exposures are assessed, and the owner approves a remediation
+or documented residual-risk decision. Historical credential revocation is not
+the same as historical data removal. Never exempt actual credentials from the
+new-change gate. Do not rewrite or force-push history without separate owner
+approval and a provenance/migration plan. No public issue should contain finding
+locations or values. A successful audit run alone does not close this task.
