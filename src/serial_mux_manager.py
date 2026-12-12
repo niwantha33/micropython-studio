@@ -147,7 +147,8 @@ class SharedSerial:
                 return
             if len(data) > 4096:
                 raise MuxError("unexpected raw REPL output")
-        raise MuxError("raw REPL marker/prompt timeout")
+        raise MuxError("expected %r; received %d bytes (tail=%r)" %
+                       (suffix, len(data), bytes(data[-160:])))
 
     def activate(self, *, confirm_idle=False):
         if confirm_idle is not True:
@@ -156,18 +157,24 @@ class SharedSerial:
             if self._state != "raw":
                 raise MuxError("activation is one-shot")
             self._state = "arming"
+        phase = "friendly REPL write"
         try:
             # Only an empty line, never Ctrl+C/D or reset. Caller has confirmed
             # the device is idle and the friendly input line is empty.
             self._physical_write(b"\r")
+            phase = "friendly REPL prompt"
             self._raw_until(b">>> ", 2.0)
             nonce = secrets.token_bytes(16)
             command = ("import mps_serial_mux; mps_serial_mux.arm(bytes.fromhex('%s'))\r"
                        % nonce.hex()).encode("ascii")
+            phase = "mux arm command write"
             self._physical_write(command)
+            phase = "credit revision 2 marker"
             self._raw_until(MARKER, 2.0)
             hello = bytes((HELLO,)) + nonce
+            phase = "HELLO write"
             self._physical_write(encode(CONTROL, 0, hello))
+            phase = "HELLO acknowledgement"
             self._tx_seq[CONTROL] = 1
             deadline = time.monotonic() + 1.8
             while time.monotonic() < deadline:
@@ -189,9 +196,10 @@ class SharedSerial:
             self._reader = threading.Thread(target=self._read_loop, name="mps-shared-com", daemon=True)
             self._reader.start()
         except Exception as exc:
-            self._fault(exc)
+            error = MuxError("activation [%s]: %s" % (phase, exc))
+            self._fault(error)
             self.close()
-            raise
+            raise error from exc
 
     def _grant_channel(self):
         for ch in (DEBUG, REPL):

@@ -280,13 +280,16 @@ class MpyDaemon:
             self.serial.rts = False
             self.serial.open()
             
-            # Post-open configuration: assert DTR/RTS to enable transmission
-            try:
-                self.serial.dtr = True
-                self.serial.rts = True
-            except Exception as e:
-                if g_verbose:
-                    sys.stderr.write(f"[DAEMON] Failed to set DTR/RTS: {e}\n")
+            # Shared serial uses native USB Serial/JTAG or UART0: DTR/RTS
+            # transitions can trigger reset/download mode. Preserve inactive
+            # lines throughout activation; legacy transport is unchanged.
+            if not self.shared_serial:
+                try:
+                    self.serial.dtr = True
+                    self.serial.rts = True
+                except Exception as e:
+                    if g_verbose:
+                        sys.stderr.write(f"[DAEMON] Failed to set DTR/RTS: {e}\n")
             
             if self.shared_serial:
                 from serial_mux_manager import SharedSerial
