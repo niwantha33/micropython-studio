@@ -22,6 +22,16 @@ def git(*args):
     return result.stdout.strip()
 
 
+def checkout_state():
+    """Fail closed on missing Git or any staged, modified or untracked file."""
+    try:
+        commit = git("rev-parse", "HEAD")
+        dirty = bool(git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"))
+        return commit, dirty or not commit
+    except (OSError, RuntimeError):
+        return "UNKNOWN", True
+
+
 def impact(base, features):
     try:
         changes = set(git("diff", "--name-only", base + "...HEAD").splitlines())
@@ -161,9 +171,15 @@ details{padding:8px;border-bottom:1px solid #ddd}small{color:#4b5563}
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--require-clean", action="store_true",
+                        help="Reject dirty checkout and verify unchanged Git identity after tests")
     parser.add_argument("--base", default=os.environ.get("QUALIFY_BASE", "origin/main"))
     parser.add_argument("--report-dir", type=Path, help="New report directory for an isolated run")
     args = parser.parse_args()
+    commit, dirty = checkout_state()
+    if args.require_clean and dirty:
+        print("Git working tree: FAIL (dirty or Git identity unavailable; no new report produced)", file=sys.stderr)
+        return 1
     report_dir = args.report_dir.resolve() if args.report_dir else REPORT
     if args.report_dir:
         # Exclusive directory creation prevents stale JS or host evidence.
@@ -177,11 +193,6 @@ def main():
         raise SystemExit("Registry mismatch: " + repr((mapped ^ set(python_files),
                                                          mapped_js ^ set(js_files))))
     changes, affected = impact(args.base, features)
-    try:
-        commit = git("rev-parse", "HEAD")
-        dirty = bool(git("status", "--porcelain"))
-    except (OSError, RuntimeError):
-        commit, dirty = "UNKNOWN", True
     results = {}
     results["Feature inventory audit"] = run_job("Feature inventory audit", ["node", "test/qualification/feature-audit.cjs"], timeout=30)
     results["Firmware safety host qualification"] = run_job("Firmware safety host qualification",
@@ -249,6 +260,17 @@ def main():
                      "status": feature_status(evidence, {**results, **js_results}),
                      "affected": f["id"] in affected,
                      "evidence": f["python"] + f["js"]})
+    if args.require_clean:
+        final_commit, final_dirty = checkout_state()
+        changed = final_dirty or final_commit != commit
+        dirty = dirty or changed
+        status = "FAIL" if changed else "PASS"
+        results["Git working tree"] = {
+            "name": "Git working tree", "status": status, "seconds": 0,
+            "log": "Start: " + commit + "; end: " + final_commit +
+                   ("; changed or dirty" if changed else "; clean at both checks")
+        }
+        print("Git working tree:", status)
     failed = any(j["status"] != "PASS" for j in results.values())
     data = {"mode": "quick" if args.quick else "full", "commit": commit,
             "working_tree": "dirty" if dirty else "clean", "base": args.base,
