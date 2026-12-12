@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile } = require('./environmentUse');
 const { getVenvPythonPath, getVenvPythonPathFolder } = require('./commonFxn');
 
 let qemuProcess = null;

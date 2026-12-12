@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile } = require('./environmentUse');
 const { getVenvPythonPathFolder, getVenvToolPath } = require('./commonFxn');
 const { scanUsb, usbIdentity, sameUsbIdentity } = require('./firmwareIdentity');
 

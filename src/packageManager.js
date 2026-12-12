@@ -1,7 +1,7 @@
 const vscode = require('vscode');
 const https = require('https');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile } = require('./environmentUse');
 const { getDeviceSecret } = require('./deviceSecrets');
 const { getVenvPythonPathFolder, getVenvPythonPath, redactDevicePort } = require('./commonFxn');
 const wsQueue = require('./wsQueue');

@@ -238,3 +238,31 @@ upgrade acceptance remain pending REL-14D-F. Synthetic filesystem regression
 tests do not establish actual Windows interruption/reboot behavior.
 Publication hold remains active.
 
+### REL-14D/E repair and coordination candidate
+
+Use **MicroPython: Repair Development Environment** from the Command Palette,
+the Project feature group or Studio welcome view. Repair explicitly requests
+a clean replacement even when the existing interpreter is compatible. It
+uses the same consent, backup, journal, installation and validation workflow
+as Setup. Stage messages cover checking, base Python, preservation, creation,
+installation and validation. Installation errors offer Retry Setup and Show
+Output; uncertain interruption requires a real computer restart before
+recovery confirmation. Raw subprocess logs stay in the local output channel
+and may contain sensitive machine details; review before sharing.
+
+Covered queue operations, CLI subprocesses, serial daemon and the Studio
+mpremote terminal publish environment-use leases. Setup checks users before
+and after acquiring its maintenance lock; new covered operations fail closed
+while maintenance or a non-ready journal exists. Cross-window coordination
+applies to participating code paths only. Live owners cannot be cleared;
+dead-owner leases require restart confirmation. No running device operation
+is forcibly stopped or terminated to acquire a repair lock.
+
+Close other Studio windows, external Python processes, all device terminals,
+native debug sessions and other tools before starting repair. Older installed
+versions, externally launched processes and uninstrumented paths do not
+participate in the lease protocol. Do not claim complete cross-version or
+external-process exclusion. The journal is not a hardware readiness check.
+Actual Windows installed upgrade/recovery, cross-window stress and device
+qualification remain pending; REL-14F and the publication hold are mandatory.
+

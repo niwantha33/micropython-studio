@@ -4,6 +4,7 @@ const prefix = 'micropython-ide.';
 const groups = {
     "Project": [
         "setupEnvironment",
+        "repairEnvironment",
         "createNewProject",
         "openExistingProjectFolder",
         "openMcuConfig"

@@ -6,7 +6,7 @@
 const vscode = require('vscode');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn } = require('./environmentUse');
 const { getBuildInfo } = require('./buildInfo');
 const { parseRtaNameReply } = require('./rtaNameParser');
 const { parseDeviceLiteral, evaluateCondition } = require('./safeCondition');

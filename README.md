@@ -122,6 +122,7 @@ On compatible **debugger-enabled firmware**, MicroPython Studio provides source 
 | Command | What It Does |
 |---------|--------------|
 | `MicroPython: Setup Development Environment` | Creates the Python environment and installs required tools |
+| `MicroPython: Repair Development Environment` | Preserves the old environment, creates and validates a clean replacement with your confirmation |
 | `MicroPython: Create New Project` | Starts a guided project setup |
 | `MicroPython: Open Existing Project` | Opens a project with existing device configuration |
 | `MicroPython: Refresh Device Files` | Connects to the board and refreshes the device file tree |

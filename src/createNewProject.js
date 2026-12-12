@@ -9,7 +9,7 @@
 const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs').promises;
-const { execFile } = require('child_process');
+const { execFile } = require('./environmentUse');
 const { getVenvPythonPathFolder, getVenvPythonPath, getMicropythonStudioPath } = require('./commonFxn');
 const { runCommand } = require('./runCommand');
 const { parseOnboardingPorts } = require('./onboardingPorts');

@@ -2,7 +2,7 @@ const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { execFile } = require("child_process");
+const { execFile } = require("./environmentUse");
 const { runMpremote } = require("./runCommand");
 const wsQueue = require("./wsQueue");
 
