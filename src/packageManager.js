@@ -291,14 +291,15 @@ async function openCircuitPythonPackageManager(deviceCodeDir, runProcess, findDr
     }, async (progress) => {
         progress.report({ message: 'Fetching complete library list (may take a few seconds)...' });
         
-        // Ensure circup is installed 
+        // Never install or upgrade host tooling as a side effect of browsing.
+        // Validate the same version manifest used by explicit Studio setup.
         const venvPython = getVenvPythonPath(venvFolder);
         await new Promise((resolve, reject) => {
-            execFile(venvPython, ['-m', 'pip', 'install', 'circup'], {
-                timeout: 120000, maxBuffer: 1024 * 1024, windowsHide: true
-            }, error => error ? reject(error) : resolve());
+            execFile(venvPython, [path.join(__dirname, 'host_tool_versions.py'), 'circup'], {
+                timeout: 15000, maxBuffer: 128 * 1024, windowsHide: true
+            }, error => error ? reject(new Error('CircuitPython host tools are missing or out of date. Run Setup Development Environment.')) : resolve());
         });
-        
+
         return await fetchCircuitPythonPackageIndex();
     });
 
