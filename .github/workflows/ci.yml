@@ -50,13 +50,19 @@ jobs:
           node -e "const assert = require('node:assert/strict'); const { Mocha } = require('mocha'); const fromMocha = require('node:module').createRequire(require.resolve('mocha')); assert.equal(fromMocha.resolve('glob'), require.resolve('glob')); assert.equal(fromMocha.resolve('minimatch'), require.resolve('minimatch')); assert.ok(fromMocha('glob').globSync('test/*.test.js').length > 0); assert.equal(fromMocha('minimatch').minimatch('test/example.test.js', 'test/*.test.js'), true); const runner = new Mocha({ui:'tdd'}); assert.ok(runner.suite);"
       - name: Full automated qualification
         run: npm run qualify
-      - name: Upload qualification report
+      - name: Export allowlisted qualification receipt
         if: always()
+        id: public_receipt
+        run: python scripts/export_public_qualification.py --source reports/qualification --output "${{ runner.temp }}/public-qualification" --commit "${{ github.sha }}"
+      - name: Upload qualification report (receipt only)
+        if: always() && steps.public_receipt.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: qualification-report
-          path: reports/qualification/
-          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/public-qualification/report.json
+            ${{ runner.temp }}/public-qualification/firmware-host.json
+          if-no-files-found: error
 
   windows-qualification:
     name: Windows automated qualification
@@ -80,13 +86,19 @@ jobs:
           node -e "const assert = require('node:assert/strict'); const { Mocha } = require('mocha'); const fromMocha = require('node:module').createRequire(require.resolve('mocha')); assert.equal(fromMocha.resolve('glob'), require.resolve('glob')); assert.equal(fromMocha.resolve('minimatch'), require.resolve('minimatch')); assert.ok(fromMocha('glob').globSync('test/*.test.js').length > 0); assert.equal(fromMocha('minimatch').minimatch('test/example.test.js', 'test/*.test.js'), true); const runner = new Mocha({ui:'tdd'}); assert.ok(runner.suite);"
       - name: Full automated qualification (clean checkout)
         run: npm run qualify -- --require-clean
-      - name: Upload Windows qualification report
+      - name: Export allowlisted qualification receipt
         if: always()
+        id: public_receipt
+        run: python scripts/export_public_qualification.py --source reports/qualification --output "${{ runner.temp }}/public-qualification" --commit "${{ github.sha }}"
+      - name: Upload Windows qualification report (receipt only)
+        if: always() && steps.public_receipt.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: qualification-report-windows
-          path: reports/qualification/
-          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/public-qualification/report.json
+            ${{ runner.temp }}/public-qualification/firmware-host.json
+          if-no-files-found: error
 
   dependency-security:
     name: Node dependency audit (including development)
