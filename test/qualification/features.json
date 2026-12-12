@@ -24,6 +24,8 @@
       ],
       "paths": [
         "src/connectionManager.js",
+        "src/serialHandoff.js",
+        "src/wsQueue.js",
         "src/deviceTerminal.js",
         "src/mpy_daemon.py",
         "src/stopExecution.js",

@@ -104,8 +104,20 @@ function track(start) {
         throw error;
     }
 }
-function spawn(...args) { return track(() => child.spawn(...args)); }
-function execFile(...args) { return track(() => child.execFile(...args)); }
+function withBackendReservation(args) {
+    const { isBackend, backendLaunchOptions } = require('./serialHandoff');
+    if (!isBackend(args[1])) return args;
+    const result = [...args];
+    const options = result[2];
+    const configured = backendLaunchOptions(result[1],
+        typeof options === 'object' && options !== null ? options : {},
+        require('./connectionManager'));
+    if (typeof options === 'function') result.splice(2, 0, configured);
+    else result[2] = configured;
+    return result;
+}
+function spawn(...args) { return track(() => child.spawn(...withBackendReservation(args))); }
+function execFile(...args) { return track(() => child.execFile(...withBackendReservation(args))); }
  // Preserve Node's promisified execFile contract, including stdout/stderr
  // and the child handle; the wrapper must not bypass the use lease.
 execFile[require('util').promisify.custom] = function (file, args, options) {
