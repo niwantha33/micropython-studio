@@ -202,7 +202,7 @@
     "viewsWelcome": [
       {
         "view": "micropython-ide-launch-view",
-        "contents": "Welcome to MicroPython Studio!\n\nUse Quick Actions for daily work, or search every Studio feature by name.\n\n[$(search) Search Studio Features](command:micropython-ide.searchStudioFeatures)\n[$(gear) Studio Settings](command:micropython-ide.openStudioSettings)\n[$(book) Documentation](command:micropython-ide.openStudioHelp)\n\nGet started by setting up your environment and creating a project.\n\n[$(gear) Setup Environment](command:micropython-ide.setupEnvironment)\n[$(file-add) Create New Project](command:micropython-ide.createNewProject)\n[$(folder-opened) Open Existing Project](command:micropython-ide.openExistingProjectFolder)\n\n──────────────────────────\n\n[$(dashboard) Open Device Dashboard](command:micropython-ide.openDeviceDashboard)\n[$(refresh) Refresh Device Files](command:micropython-ide.refreshMcuFolder)\n[$(plug) Update Device Port](command:micropython-ide.updateDevicePort)\n[$(package) Install Package](command:micropython-ide.installPackage)\n[$(cloud-upload) Upload File to Device](command:micropython-ide.uploadFileToDevice)\n[$(cloud-upload) Upload Project to Device](command:micropython-ide.uploadProjectToDevice)\n\n──────────────────────────\n\n[$(flame) Flash Firmware to Device](command:micropython-ide.flashFirmware)\n[$(cloud-download) Download Firmware](command:micropython-ide.downloadFirmware)\n\n──────────────────────────\n\n[$(hubot) Enter Private AI Assistance](command:micropython-ide.enterAiAssistance)\n\n──────────────────────────\n\n[$(debug-alt) Start Debug](command:micropython-ide.startDebug)\n[$(plug) Configure Debug Adapter](command:micropython-ide.configureDebugAdapter)\n[$(cloud-download) Download Debug Firmware](command:micropython-ide.flashDebugFirmware)",
+        "contents": "Welcome to MicroPython Studio!\n\nUse Quick Actions for daily work, or search every Studio feature by name.\n\n[$(search) Search Studio Features](command:micropython-ide.searchStudioFeatures)\n[$(gear) Studio Settings](command:micropython-ide.openStudioSettings)\n[$(book) Documentation](command:micropython-ide.openStudioHelp)\n\nGet started by setting up your environment and creating a project.\n\n[$(gear) Setup Environment](command:micropython-ide.setupEnvironment)\n[$(file-add) Create New Project](command:micropython-ide.createNewProject)\n[$(folder-opened) Open Existing Project](command:micropython-ide.openExistingProjectFolder)\n\n──────────────────────────\n\n[$(dashboard) Open Device Dashboard](command:micropython-ide.openDeviceDashboard)\n[$(refresh) Refresh Device Files](command:micropython-ide.refreshMcuFolder)\n[$(plug) Update Device Port](command:micropython-ide.updateDevicePort)\n[$(package) Install Package](command:micropython-ide.installPackage)\n[$(cloud-upload) Upload File to Device](command:micropython-ide.uploadFileToDevice)\n[$(cloud-upload) Upload Project to Device](command:micropython-ide.uploadProjectToDevice)\n\n──────────────────────────\n\n[$(flame) Firmware Manager](command:micropython-ide.flashFirmware)\n[$(cloud-download) Download Firmware](command:micropython-ide.downloadFirmware)\n\n──────────────────────────\n\n[$(hubot) Enter Private AI Assistance](command:micropython-ide.enterAiAssistance)\n\n──────────────────────────\n\n[$(debug-alt) Start Debug](command:micropython-ide.startDebug)\n[$(plug) Configure Debug Adapter](command:micropython-ide.configureDebugAdapter)\n[$(cloud-download) Download Debug Firmware](command:micropython-ide.flashDebugFirmware)",
         "when": "true"
       }
     ],
@@ -365,7 +365,7 @@
       },
       {
         "command": "micropython-ide.flashFirmware",
-        "title": "MicroPython: Flash Firmware to Device",
+        "title": "MicroPython: Firmware Manager",
         "category": "MicroPython Studio",
         "icon": "$(flame)"
       },
@@ -973,6 +973,7 @@
     "test": "node ./test/runTest.js",
     "qualify": "node test/qualification/launch.cjs",
     "qualify:quick": "node test/qualification/launch.cjs --quick",
+    "qualify:firmware": "node test/qualification/firmware.cjs",
     "qualify:hardware": "node test/qualification/launch-hardware.cjs",
     "sandbox": "node test/qualification/launch-sandbox.cjs",
     "audit:features": "node test/qualification/feature-audit.cjs"

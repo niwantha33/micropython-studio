@@ -1,0 +1,234 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+const { createRequire } = require('module');
+const { EventEmitter } = require('events');
+const crypto = require('crypto');
+
+function load(name, overrides) {
+    const file=path.resolve(__dirname,'../src',name);
+    const nativeRequire=createRequire(file);
+    const module={exports:{}};
+    const localRequire=id=>Object.prototype.hasOwnProperty.call(overrides,id)?overrides[id]:nativeRequire(id);
+    vm.compileFunction(fs.readFileSync(file,'utf8'),['require','module','exports','__dirname','__filename'],
+        {filename:file})(localRequire,module,module.exports,path.dirname(file),file);
+    return module.exports;
+}
+const rootUsb={port:'COM22',vidpid:'2E8A:0005',serial:'ABC',location:'1-4:x.0',interface:''};
+const board={port:'COM22',board:'RPI_PICO_W',variant:'',serial:'ABC'};
+const runtime={deviceId:'a'.repeat(64),machine:'Raspberry Pi Pico W with RP2040',version:[1,27,0]};
+const output=()=>({show(){},appendLine(){}});
+function pico(failure) {
+    const events=[];
+    const usb={...rootUsb};
+    let scans=0,probes=0;
+    const warnings=[];
+    const mock={
+        vscode:{debug:{activeDebugSession:null},window:{
+            showQuickPick:async items=>items[0],
+            showWarningMessage:async (message,_options,button)=>{warnings.push(message);return button;},
+            showErrorMessage:message=>events.push('error:'+message)
+        }},
+        child_process:{execFile(_exe,args,_opts,cb){
+            if(args[0]==='list'){scans++;cb(null,JSON.stringify([board]));}
+            else if(args[0]==='flash'){
+                events.push('write');
+                cb(failure==='write'?new Error('writer failed'):null,'','');
+            } else throw new Error('Unexpected process');
+        }},
+        './commonFxn':{getVenvPythonPathFolder:()=>'/test',getVenvToolPath:()=>'/test/mpflash'},
+        './connectionManager':{isConnected:false},
+        './firmwareIdentity':{
+            scanUsb:async()=>{if(failure==='usb'&&scans>1)return [];return [usb];},
+            usbIdentity:(_port,rows)=>rows[0]||null,
+            sameUsbIdentity:(a,b)=>Boolean(a&&b&&a.serial===b.serial),
+            picoProfile:()=> 'picow'
+        },
+        './firmwareRuntime':{
+            probeRuntime:async()=>{probes++;events.push('probe'+probes);return failure==='swap'&&probes===2?{...runtime,deviceId:'b'.repeat(64)}:runtime;},
+            runtimeMatchesBoard:()=>failure!=='wrong-board',
+            verifyRuntime:()=>{events.push('runtime');if(failure==='runtime')throw Error('runtime mismatch');return {version:'1.27.0'};}
+        },
+        './firmwareBackup':{
+            createBackup:async()=>{events.push('backup');if(failure==='backup')throw Error('disk full');return {file:'/backup',folder:'/backup'};},
+            journal:async(_b,stage)=>{events.push(stage);if(failure==='journal'&&stage==='write-started')throw Error('disk full');},
+            compareAfter:async()=>{events.push('compare');if(failure==='compare')throw Error('read failed');return {unchanged:true};}
+        }
+    };
+    return {events,warnings,run:()=>load('flashFirmware.js',mock).flashFirmware(output(),{globalStorageUri:{fsPath:'/host'}})};
+}
+
+function esp(root,failure) {
+    const events=[];
+    let handler, dispose, done;
+    const completion=new Promise(resolve=>{done=resolve;});
+    const messages=[];
+    const device={...rootUsb,vidpid:'303A:1001'};
+    const before={deviceId:'a'.repeat(64),machine:'ESP32S3 module with ESP32S3',version:[1,27,0]};
+    let probes=0;
+    const panel={webview:{html:'',postMessage(msg){messages.push(msg);if(msg.type==='processState'&&!msg.running)done();},
+        onDidReceiveMessage(fn){handler=fn;}},onDidDispose(fn){dispose=fn;},reveal(){}};
+    const bin=path.join(root,'image.bin');
+    const bytes=Buffer.alloc(1024);bytes[0]=0xe9;bytes[1]=1;bytes.writeUInt16LE(9,12);fs.writeFileSync(bin,bytes);
+    const context={extensionPath:root,globalStorageUri:{fsPath:root},globalState:{get:(_k,v)=>v}};
+    const mock={
+        vscode:{ViewColumn:{One:1},debug:{activeDebugSession:null},window:{createWebviewPanel:()=>panel,
+            showWarningMessage:async(_m,_o,button)=>button}},
+        child_process:{
+            execFile(_exe,_args,_opts,cb){cb(null,JSON.stringify([{port:'COM22',desc:'Fixture'}]));},
+            spawn(_exe,args){
+                const stage=['flash_id','write_flash','verify_flash','erase_flash'].find(x=>args.includes(x));
+                assert.ok(stage);events.push(stage);
+                const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();
+                let closed=false;
+                const finish=code=>{if(!closed){closed=true;child.emit('close',code);}};
+                child.kill=()=>finish(null);
+                queueMicrotask(()=>{
+                    if(failure==='cancel'&&stage==='write_flash'){void handler({command:'stopProcess'});return;}
+                    finish(failure===stage?1:0);
+                });
+                return child;
+            }
+        },
+        './commonFxn':{getVenvPythonPathFolder:()=>root,getVenvPythonPath:()=>bin},
+        './connectionManager':{isConnected:false},
+        './firmwareIdentity':{
+            scanUsb:async()=>failure==='usb'&&events.includes('write_flash')?[]:[device],
+            usbIdentity:(_p,rows)=>rows[0]||null,
+            sameUsbIdentity:(a,b)=>Boolean(a&&b&&a.serial===b.serial)
+        },
+        './firmwareRuntime':{
+            probeRuntime:async()=>{events.push('probe'+(++probes));return before;},
+            runtimeMatchesBoard:()=>true,
+            verifyRuntime:()=>{events.push('runtime');if(failure==='runtime')throw Error('runtime mismatch');return {sameMcuObserved:true};}
+        },
+        './firmwareBackup':{
+            createBackup:async()=>{events.push('backup');if(failure==='backup')throw Error('disk full');return {file:'/backup'};},
+            journal:async(_b,stage)=>{events.push(stage);if(failure==='journal'&&stage==='write-started')throw Error('disk full');},
+            compareAfter:async()=>{events.push('compare');return {unchanged:true};}
+        }
+    };
+    return {events,messages,run:async(action='startFlash')=>{
+        await load('espFlashTool.js',mock).openEspFlashTool(context,output(),'COM22');
+        try{
+            await handler({command:action,settings:{port:'COM22',chipType:'esp32s3',baudRate:'115200',advanced:false,rows:[{path:bin,offset:'0x0',enabled:true}]}});
+            await completion;
+        }finally{dispose();}
+    }};
+}
+
+suite('Firmware workflow fault injection (host only)',()=>{
+    test('Pico real command handler gates write on backup, identity and journal',async()=>{
+        for(const fault of ['wrong-board','usb','backup','swap','journal']){
+            const f=pico(fault);await f.run();
+            assert.ok(!f.events.includes('write'),fault);
+            assert.ok(f.events.some(x=>x.startsWith('error:'))||fault==='usb',fault);
+        }
+        const f=pico();await f.run();
+        assert.deepStrictEqual(f.events,['probe1','backup','probe2','write-started','write','probe3','runtime','compare','write-observed']);
+    });
+    test('Pico interrupted write, runtime mismatch or post-write filesystem failure records unknown',async()=>{
+        for(const fault of ['write','runtime','compare']){
+            const f=pico(fault);await f.run();
+            assert.ok(f.events.includes('write'),fault);
+            assert.ok(f.events.includes('write-unknown'),fault);
+            assert.ok(!f.events.includes('write-observed'),fault);
+        }
+    });
+    test('ESP real panel handler sequences backup, chip probe, write, readback and runtime',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-workflow-'));
+        try{
+            const f=esp(root);await f.run();
+            assert.deepStrictEqual(f.events,['probe1','backup','probe2','flash_id','write-started','write_flash','verify_flash','probe3','runtime','compare','write-observed']);
+            const logs=f.messages.filter(x=>x.type==='log').map(x=>x.text).join('\n');
+            assert.ok(logs.includes('approvedImage":false'));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('ESP faults never become successful observations',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-workflow-'));
+        try{
+            for(const fault of ['backup','journal','flash_id','write_flash','verify_flash','usb','runtime','cancel']){
+                const f=esp(root,fault);await f.run();
+                assert.ok(!f.events.includes('write-observed'),fault);
+                if(['backup','journal','flash_id'].includes(fault)) assert.ok(!f.events.includes('write_flash'),fault);
+                else assert.ok(f.events.includes('write-unknown'),fault);
+                if(['write_flash','usb','cancel'].includes(fault)) assert.ok(!f.events.includes('verify_flash'),fault);
+            }
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('ESP erase is also gated on mandatory backup and journal',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-workflow-'));
+        try{
+            const blocked=esp(root,'backup');await blocked.run('eraseFlash');
+            assert.ok(!blocked.events.includes('erase_flash'));
+            const f=esp(root);await f.run('eraseFlash');
+            assert.deepStrictEqual(f.events,['probe1','backup','probe2','flash_id','write-started','erase_flash','write-observed']);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('actual backup transaction rejects changing contents, disconnect and storage failure',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-backup-'));
+        const uid='0123456789abcdef';
+        const deviceId=crypto.createHash('sha256').update(Buffer.from(uid,'hex')).digest('hex');
+        const stream=byte=>[['START',uid],['F','/main.py',1],['B',byte],['E'],['DONE',1,1,uid]]
+            .map(row=>'MPS_BACKUP='+JSON.stringify(row)).join('\n');
+        try{
+            for(const fault of ['changed','disconnect','storage','none']){
+                let reads=0;
+                const directory=path.join(root,fault);
+                if(fault==='storage')fs.writeFileSync(directory,'not a directory');
+                const backup=load('firmwareBackup.js',{
+                    './commonFxn':{getVenvPythonPathFolder:()=>root,getVenvToolPath:()=>'/mock'},
+                    './firmwareIdentity':{scanUsb:async()=>fault==='disconnect'&&reads>0?[]:[rootUsb],
+                        usbIdentity:(_p,rows)=>rows[0]||null,sameUsbIdentity:(a,b)=>Boolean(a&&b&&a.serial===b.serial)},
+                    child_process:{execFile(_exe,_args,_opts,cb){reads++;cb(null,stream(fault==='changed'&&reads===2?'02':'01'));}}
+                });
+                const options={root:directory,port:'COM22',usb:rootUsb,before:{deviceId},board:'RPI_PICO_W',intent:{action:'test'},guard(){}};
+                if(fault!=='none'){
+                    await assert.rejects(backup.createBackup(options));
+                    if(fault!=='storage')assert.ok(!fs.existsSync(directory),fault);
+                }else{
+                    const result=await backup.createBackup(options);
+                    assert.strictEqual(reads,2);
+                    assert.strictEqual(result.record.entries[0].data,'AQ==');
+                    await backup.journal(result,'write-started');
+                    await assert.rejects(backup.journal(result,'write-started'),/EEXIST/);
+                    assert.strictEqual((await backup.readRecord(result.file)).deviceId,deviceId);
+                }
+            }
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('approved artifact downloader refuses corrupt bytes and untrusted redirects before saving',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-download-'));
+        try{
+            const block=Buffer.alloc(512);
+            for(const [pos,value] of [[0,0x0a324655],[4,0x9e5d5157],[8,0x2000],[12,0x10000000],[16,256],[24,1],[28,0xe48bff56],[508,0x0ab16f30]])block.writeUInt32LE(value,pos);
+            const catalog=require('../src/debug_firmware.json');
+            const board={...catalog.boards.find(b=>b.id==='picow'),sha256:crypto.createHash('sha256').update(block).digest('hex')};
+            const dest=path.join(root,'micropython-studio-picow-debugger-v2.6.0.uf2');
+            function downloader(fault){
+                return load('firmwareArtifact.js',{https:{get(_url,cb){
+                    const req=new EventEmitter();req.destroy=err=>req.emit('error',err);
+                    queueMicrotask(()=>{
+                        const res=new EventEmitter();res.statusCode=fault==='redirect'?302:200;
+                        res.headers=fault==='redirect'?{location:'https://example.invalid/image'}:{};
+                        res.resume=()=>{};res.destroy=err=>{if(err)res.emit('error',err);};
+                        cb(res);
+                        if(fault==='aborted')res.emit('aborted');
+                        else if(fault!=='redirect'){res.emit('data',fault==='corrupt'?Buffer.alloc(512):block);res.emit('end');}
+                        req.emit('close');
+                    });return req;
+                }}});
+            }
+            for(const fault of ['corrupt','redirect','aborted']){
+                await assert.rejects(downloader(fault).saveVerifiedArtifact(board,dest));
+                assert.ok(!fs.existsSync(dest),fault);
+            }
+            await downloader().saveVerifiedArtifact(board,dest);
+            assert.deepStrictEqual(fs.readFileSync(dest),block);
+            await assert.rejects(downloader().saveVerifiedArtifact(board,dest),/EEXIST/);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+});

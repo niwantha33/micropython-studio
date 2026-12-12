@@ -171,12 +171,31 @@
       "python": [],
       "js": [
         "simpleFirmwareDownload.test.js",
-        "debugFirmwareSafety.test.js"
+        "debugFirmwareSafety.test.js",
+        "firmwareSafety.test.js",
+        "firmwareIdentityArtifact.test.js",
+        "firmwareBinary.test.js",
+        "firmwareRuntime.test.js",
+        "firmwareBackup.test.js",
+        "firmwareWorkflow.test.js"
       ],
       "paths": [
-        "src/extension.js"
+        "src/extension.js",
+        "src/flashFirmware.js",
+        "src/espFlashTool.js",
+        "src/firmwareSafety.js",
+        "src/firmwareIdentity.js",
+        "src/firmwareArtifact.js",
+        "src/firmwareBinary.js",
+        "src/firmwareRuntime.js",
+        "src/firmwareBackup.js",
+        "src/firmwareOperation.js",
+        "src/debug_firmware.json",
+        "src/fast_port_scan.py",
+        "test/qualification/firmware.cjs",
+        "src/firmwareRoutes.js"
       ],
-      "critical": false
+      "critical": true
     },
     {
       "id": "AI",

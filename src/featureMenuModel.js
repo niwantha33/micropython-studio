@@ -161,7 +161,7 @@ const quickActions = [
     },
     {
         "id": "flashFirmware",
-        "label": "Flash Firmware",
+        "label": "Firmware Manager",
         "icon": "flame"
     },
     {

@@ -1,5 +1,5 @@
 {
-  "_comment": "Firmware discovery ONLY. Downloads served exclusively from micropython_live_dbg_firmware. Stable releases are immutable; unvalidated Monday TestBuilds are browse-only. No automatic flash/upload.",
+  "_comment": "Firmware discovery and pinned verified download only. No automatic flash/upload. Weekly candidates remain browse-only.",
   "release_base": "https://github.com/niwantha33/micropython_live_dbg_firmware",
   "boards": [
     {
@@ -10,7 +10,10 @@
       "artifact_name": "weekly-candidate-pico2w-frozen-UNVALIDATED",
       "ready_for_release": false,
       "notes": "UNVALIDATED Monday candidate. Open dedicated firmware repository TestBuilds, verify board and VERSION/SHA256, and back up device files before manual testing. Never auto-flash.",
-      "download_url": null
+      "download_url": null,
+      "board_id": "RPI_PICO2_W",
+      "experimental_page": "https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/Pico2w",
+      "experimental_status": "Weekly candidate — TEST ONLY / UNVALIDATED"
     },
     {
       "id": "pico2",
@@ -20,7 +23,10 @@
       "artifact_name": "weekly-candidate-pico2-frozen-UNVALIDATED",
       "ready_for_release": false,
       "notes": "UNVALIDATED Monday candidate. Open dedicated firmware repository TestBuilds, verify board and VERSION/SHA256, and back up device files before manual testing. Never auto-flash.",
-      "download_url": null
+      "download_url": null,
+      "board_id": "RPI_PICO2",
+      "experimental_page": "https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/Pico2",
+      "experimental_status": "Weekly candidate — TEST ONLY / UNVALIDATED"
     },
     {
       "id": "picow",
@@ -30,7 +36,15 @@
       "artifact_name": null,
       "ready_for_release": true,
       "notes": "Pinned hardware-tested release: CDC0 REPL/upload, CDC1 debugger. Monday candidates cannot overwrite this release.",
-      "download_url": "https://github.com/niwantha33/micropython_live_dbg_firmware/releases/download/v2.6.0/micropython-studio-picow-debugger-v2.6.0.uf2"
+      "download_url": "https://github.com/niwantha33/micropython_live_dbg_firmware/releases/download/v2.6.0/micropython-studio-picow-debugger-v2.6.0.uf2",
+      "board_id": "RPI_PICO_W",
+      "version": "v2.6.0",
+      "channel": "debug-release",
+      "sha256": "f60599ccbb1e5ede74a87349b21e10a013d80e7b869aa1ee3072b7cdfa072630",
+      "source_commit": "fa76d1d54fa6dfcfd390c43e363d1a343d5e6825",
+      "digest_source": "https://github.com/niwantha33/micropython_live_dbg_firmware/blob/main/.github/workflows/release-v260-picow-once.yml",
+      "experimental_page": "https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/Picow",
+      "experimental_status": "Weekly candidate — TEST ONLY / UNVALIDATED"
     },
     {
       "id": "pico",
@@ -40,7 +54,10 @@
       "artifact_name": "weekly-candidate-pico-frozen-UNVALIDATED",
       "ready_for_release": false,
       "notes": "UNVALIDATED Monday candidate. Open dedicated firmware repository TestBuilds, verify board and VERSION/SHA256, and back up device files before manual testing. Never auto-flash.",
-      "download_url": null
+      "download_url": null,
+      "board_id": "RPI_PICO",
+      "experimental_page": "https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/Pico",
+      "experimental_status": "Weekly candidate — TEST ONLY / UNVALIDATED"
     },
     {
       "id": "esp32-s3",
@@ -50,7 +67,10 @@
       "artifact_name": "weekly-candidate-esp32s3-UNVALIDATED",
       "ready_for_release": false,
       "notes": "Preview only. Read complete flashing instructions in firmware repository. Serial/JTAG REPL/upload; native USB debugger.",
-      "download_url": null
+      "download_url": null,
+      "board_id": "ESP32_GENERIC_S3",
+      "experimental_page": "https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/ESP32S3",
+      "experimental_status": "Weekly candidate — TEST ONLY / UNVALIDATED"
     },
     {
       "id": "esp32-s2",
@@ -59,7 +79,8 @@
       "download_page": "https://github.com/niwantha33/micropython_live_dbg_firmware",
       "artifact_name": null,
       "ready_for_release": false,
-      "notes": "No validated standalone debugger image. Do not flash an image for another board."
+      "notes": "No validated standalone debugger image. Do not flash an image for another board.",
+      "download_url": null
     },
     {
       "id": "esp32-c3",
@@ -68,7 +89,8 @@
       "download_page": "https://github.com/niwantha33/micropython_live_dbg_firmware",
       "artifact_name": null,
       "ready_for_release": false,
-      "notes": "No validated standalone debugger image. Do not flash an image for another board."
+      "notes": "No validated standalone debugger image. Do not flash an image for another board.",
+      "download_url": null
     }
   ],
   "rta_certified": false,

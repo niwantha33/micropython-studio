@@ -35,6 +35,9 @@ def scan():
             'vendor': vendor,
             'desc': p.description or '',
             'hwid': p.hwid or '',
+            'serial_number': p.serial_number or '',
+            'location': p.location or '',
+            'interface': p.interface or '',
         })
     print(json.dumps(result))
 

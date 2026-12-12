@@ -10,10 +10,19 @@ const vscode = require('vscode');
 const { execFile, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const { createBackup, journal, compareAfter } = require('./firmwareBackup');
+const { scanUsb, usbIdentity, sameUsbIdentity } = require('./firmwareIdentity');
+const { probeRuntime, runtimeMatchesBoard, verifyRuntime } = require('./firmwareRuntime');
+const { verifyEspBin } = require('./firmwareBinary');
+const connectionManager = require('./connectionManager');
 const { getVenvPythonPathFolder, getVenvPythonPath } = require('./commonFxn');
 
 let activePanel = null;
 let activeProcess = null;
+let activeOperation = null;
+const { acquireFirmwareOperation } = require('./firmwareOperation');
 
 /**
  * Scan for connected serial ports using fast_port_scan.py.
@@ -162,187 +171,194 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             case 'startFlash': {
                 // This is an explicitly unmanaged expert path, not a verified release installer.
                 const settings = message.settings;
-                if (activeProcess || !settings || !Array.isArray(settings.rows)) break;
+                if (activeOperation || !settings || !Array.isArray(settings.rows)) break;
                 const rows = settings.advanced ? settings.rows.filter(row => row.enabled && row.path.trim()) : settings.rows.slice(0, 1);
                 const layout = rows.map(row => row.offset + ' : ' + path.basename(row.path)).join('\n');
                 const confirm = await vscode.window.showWarningMessage(
                     'Manual UNVERIFIED firmware flash on ' + settings.port + ' (' + settings.chipType + ')\n' +
-                    layout + '\nVerify exact board, firmware type, image checksum and offsets against the publisher instructions. ' +
-                    'This can replace debugger firmware and affect device files. Back up files first.',
+                    layout + '\nVerify exact board, firmware type, image checksum and offsets against the publisher instructions. Raw REPL can interrupt running code; use an idle board. ' +
+                    'This can replace debugger firmware and affect device files. Studio requires a verified unencrypted host filesystem backup that may contain credentials.',
                     { modal: true }, 'Flash Unverified Binary');
-                if (confirm === 'Flash Unverified Binary') runEsptool(settings, 'flash');
+                if (confirm === 'Flash Unverified Binary') await runEsptool(settings, 'flash');
                 break;
             }
 
             case 'eraseFlash':
                 const confirm = await vscode.window.showWarningMessage(
-                    `Erase flash on device at ${message.settings.port}? This will erase all firmware and files on the chip.`,
+                    `Erase flash on device at ${message.settings.port}? This will erase all firmware and files on the chip. Studio requires a readable idle runtime and verified unencrypted filesystem backup first; firmware image itself is not backed up.`,
                     { modal: true },
                     'Erase Now'
                 );
                 if (confirm === 'Erase Now') {
-                    runEsptool(message.settings, 'erase');
+                    await runEsptool(message.settings, 'erase');
                 }
                 break;
 
             case 'stopProcess':
-                if (activeProcess) {
-                    sendLog('\n[ABORTED] Stopping flashing process...\n');
-                    activeProcess.kill('SIGINT');
-                    setTimeout(() => {
-                        if (activeProcess) {
-                            activeProcess.kill('SIGKILL');
-                        }
-                    }, 1000);
+                if (activeOperation) {
+                    activeOperation.cancelled = true;
+                    sendLog('\n[ABORTED] Cancelling firmware operation; device state may be unknown.\n');
+                    const processToStop = activeProcess;
+                    if (processToStop) {
+                        processToStop.kill('SIGINT');
+                        setTimeout(() => { if (activeProcess === processToStop) processToStop.kill('SIGKILL'); }, 1000);
+                    }
                 }
                 break;
         }
     });
 
     panel.onDidDispose(() => {
-        if (activeProcess) {
-            activeProcess.kill();
-            activeProcess = null;
+        if (activeOperation && activeOperation.panel === panel) {
+            activeOperation.cancelled = true;
+            if (activeProcess) activeProcess.kill();
         }
         activePanel = null;
     });
 
-    /**
-     * Run esptool child process.
-     */
-    function runEsptool(settings, action) {
-        if (activeProcess) {
-            vscode.window.showWarningMessage('A flashing or erasing operation is already in progress.');
+    async function runEsptool(settings, action) {
+        if (activeOperation) {
+            vscode.window.showWarningMessage('A firmware operation is already in progress.');
             return;
         }
-
-        const venvFolder = getVenvPythonPathFolder();
-        const venvPython = getVenvPythonPath(venvFolder);
-
-        if (!fs.existsSync(venvPython)) {
-            sendLog('[ERROR] Python virtual environment executable not found. Please run "Setup Environment" first.\n');
-            sendProgress(0, 'Failed');
+        const release = acquireFirmwareOperation();
+        if (!release) {
+            vscode.window.showWarningMessage('Another firmware operation is in progress.');
             return;
         }
-
-        const args = ['-m', 'esptool'];
-
-        // Add serial port connection parameters
-        if (settings.port) {
-            args.push('--port', settings.port);
-        } else {
-            sendLog('[ERROR] No COM Port selected. Please select a valid COM port.\n');
-            sendProgress(0, 'Failed');
-            return;
+        const operation = { cancelled: false, panel };
+        activeOperation = operation;
+        let staged;
+        let writeStarted = false;
+        let backup;
+        const guard = () => {
+            if (operation.cancelled || activePanel !== panel) throw new Error('Firmware operation cancelled');
+            if (connectionManager.isConnected || vscode.debug.activeDebugSession) throw new Error('Studio REPL or debugger became active');
+        };
+        const setRunning = running => {
+            if (activePanel === panel) panel.webview.postMessage({ type: 'processState', running });
+        };
+        const log = text => { if (activePanel === panel) sendLog(text); };
+        const progress = (percent, status) => { if (activePanel === panel) sendProgress(percent, status); };
+        const python = getVenvPythonPath(getVenvPythonPathFolder());
+        function phase(args, timeout) {
+            guard();
+            return new Promise((resolve, reject) => {
+                const child = spawn(python, args, { windowsHide: true });
+                activeProcess = child;
+                let failure;
+                const timer = setTimeout(() => {
+                    failure = new Error('esptool phase timed out');
+                    child.kill('SIGKILL');
+                }, timeout);
+                child.stdout.on('data', data => log(data.toString()));
+                child.stderr.on('data', data => log(data.toString()));
+                child.on('error', error => { failure = error; });
+                child.on('close', code => {
+                    clearTimeout(timer);
+                    if (activeProcess === child) activeProcess = null;
+                    if (failure || code !== 0 || operation.cancelled) reject(failure || new Error('esptool phase failed or cancelled (exit ' + code + ')'));
+                    else resolve();
+                });
+            });
         }
-
-        if (settings.baudRate) {
-            args.push('--baud', settings.baudRate);
-        }
-
-        if (action === 'erase') {
-            if (settings.chipType) args.push('--chip', settings.chipType);
-            args.push('erase_flash');
-            sendLog(`Executing: python -m esptool --port ${settings.port} erase_flash\n`);
-            sendProgress(0, 'Erasing flash...');
-        } else {
-            // Flashing logic
-            if (settings.chipType) {
-                args.push('--chip', settings.chipType);
+        setRunning(true);
+        try {
+            guard();
+            if (!fs.existsSync(python)) throw new Error('Run Setup Environment first');
+            if (!settings || typeof settings.port !== 'string' ||
+                !/^(COM[1-9][0-9]*|\/dev\/[A-Za-z0-9_./:-]+)$/i.test(settings.port) ||
+                settings.port.includes('..') || !['esp32','esp32s2','esp32s3','esp32c3'].includes(settings.chipType)) {
+                throw new Error('Unsupported port or ESP chip profile');
             }
-
-            args.push('write_flash', '-z');
-
-            if (settings.advanced) {
-                if (settings.spiMode) {
-                    args.push('--flash_mode', settings.spiMode);
-                }
-                if (settings.spiSpeed) {
-                    args.push('--flash_freq', settings.spiSpeed);
-                }
-                if (settings.flashSize && settings.flashSize !== 'detect') {
-                    args.push('--flash_size', settings.flashSize);
-                } else {
-                    args.push('--flash_size', 'detect');
-                }
-            } else {
-                // In simple mode, default to detect/auto parameters
-                args.push('--flash_size', 'detect');
+            const original = usbIdentity(settings.port, await scanUsb());
+            if (!original || !original.location) throw new Error('Stable USB serial and location required');
+            const checkUsb = async () => {
+                guard();
+                if (!sameUsbIdentity(original, usbIdentity(settings.port, await scanUsb()))) throw new Error('USB interface changed');
+                guard();
+            };
+            async function preserve(before, intent) {
+                if (!runtimeMatchesBoard(before, settings.chipType)) throw new Error('Pre-flash runtime chip mismatch');
+                progress(8, 'Backing up device files twice');
+                backup = await createBackup({root:path.join(context.globalStorageUri.fsPath,'firmware-backups'),
+                    port:settings.port,usb:original,before,board:settings.chipType,intent,guard});
+                log('Verified filesystem backup: ' + backup.file + '\n');
+                const finalBefore = await probeRuntime(settings.port, original, guard);
+                if (finalBefore.deviceId !== before.deviceId || !runtimeMatchesBoard(finalBefore, settings.chipType)) throw new Error('Target changed after backup');
             }
-
-            // Parse rows of binaries
-            let filesAdded = 0;
-            const logDetails = [];
-            
-            if (settings.advanced) {
-                // Advanced mode: parse all enabled rows
-                for (const row of settings.rows) {
-                    if (row.enabled && row.path.trim()) {
-                        args.push(row.offset.trim(), row.path.trim());
-                        logDetails.push(`${row.offset} -> ${path.basename(row.path)}`);
-                        filesAdded++;
-                    }
-                }
-            } else {
-                // Simple mode: just write row 0 (MicroPython binary) at offset-0 (auto-determined address)
-                const mainRow = settings.rows[0];
-                if (mainRow && mainRow.path.trim()) {
-                    args.push(mainRow.offset.trim(), mainRow.path.trim());
-                    logDetails.push(`${mainRow.offset} -> ${path.basename(mainRow.path)}`);
-                    filesAdded++;
-                }
-            }
-
-            if (filesAdded === 0) {
-                sendLog('[ERROR] No binary files enabled or selected. Check at least one row and select a .bin file.\n');
-                sendProgress(0, 'Failed');
+            const base = ['-m', 'esptool', '--chip', settings.chipType, '--port', settings.port];
+            if (settings.baudRate && /^\d{4,7}$/.test(String(settings.baudRate))) base.push('--baud', String(settings.baudRate));
+            if (action === 'erase') {
+                const before = await probeRuntime(settings.port, original, guard);
+                await preserve(before,{action:'erase'});
+                await checkUsb();
+                await phase([...base, 'flash_id'], 90000);
+                await checkUsb();
+                await journal(backup,'write-started');
+                guard();
+                writeStarted = true;
+                await phase([...base, 'erase_flash'], 300000);
+                await journal(backup,'write-observed');
+                progress(100, 'Erase complete — firmware absent/unverified');
                 return;
             }
-
-            sendLog(`Executing: python -m esptool write_flash ${logDetails.join(', ')}\n`);
-            sendProgress(0, 'Connecting...');
+            if (settings.advanced) throw new Error('Advanced multi-file layouts require a verified manifest');
+            const row = settings.rows && settings.rows[0];
+            if (!row || typeof row.path !== 'string' || path.extname(row.path).toLowerCase() !== '.bin') throw new Error('Select a single MicroPython BIN');
+            const info = fs.statSync(row.path);
+            if (!info.isFile() || info.size > 16 * 1024 * 1024) throw new Error('Invalid binary file size');
+            const bytes = fs.readFileSync(row.path);
+            verifyEspBin(bytes, settings.chipType, row.offset);
+            const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+            staged = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-esp-'));
+            const file = path.join(staged, 'firmware.bin');
+            fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
+            progress(5, 'Checking runtime and chip');
+            const before = await probeRuntime(settings.port, original, guard);
+            await preserve(before,{action:'esp-flash',localImageSha256:digest,offset:row.offset});
+            await checkUsb();
+            await phase([...base, 'flash_id'], 90000);
+            await checkUsb();
+            if (crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest) throw new Error('Staged image changed');
+            progress(20, 'Writing firmware');
+            await journal(backup,'write-started');
+            guard();
+            writeStarted = true;
+            await phase([...base, 'write_flash', '-z', '--flash_size', 'detect', row.offset, file], 600000);
+            await checkUsb();
+            progress(75, 'Verifying flash bytes');
+            if (crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest) throw new Error('Staged image changed');
+            await phase([...base, 'verify_flash', '--flash_size', 'detect', row.offset, file], 600000);
+            await checkUsb();
+            progress(90, 'Checking runtime identity');
+            const after = await probeRuntime(settings.port, original, guard);
+            const receipt = verifyRuntime({ before, after, board: settings.chipType });
+            guard();
+            const filesystem = await compareAfter(backup,settings.port,original,guard);
+            await journal(backup,'write-observed');
+            log('Filesystem comparison: ' + JSON.stringify(filesystem) + '\n');
+            if (!filesystem.unchanged) vscode.window.showWarningMessage('Device filesystem changed. Review the saved backup before restoring files.');
+            log('Flash observation: ' + JSON.stringify({ ...receipt, writeReadbackVerified: true,
+                localImageSha256: digest, approvedImage: false, offset: row.offset }) + '\n');
+            progress(100, 'Readback and runtime observed — image approval unverified');
+            log('[NOTICE] Same MCU and flash readback observed. Exact board/module, firmware channel and approved image remain UNVERIFIED.\n');
+        } catch (error) {
+            if (backup && writeStarted) await journal(backup,'write-unknown').catch(() => {});
+            if (backup) log('Recovery backup retained: ' + backup.file + '\n');
+            progress(0, writeStarted ? 'Failed — device state unknown' : 'Blocked');
+            log('[ERROR] ' + error.message + (writeStarted ? '; device state unknown, use recovery instructions' : '; no write started') + '\n');
+        } finally {
+            if (staged) {
+                try { fs.rmSync(staged, { recursive: true, force: true }); }
+                catch (error) { log('[WARN] Temporary firmware cleanup failed: ' + error.message + '\n'); }
+            }
+            if (activeOperation === operation) activeOperation = null;
+            release();
+            setRunning(false);
         }
-
-        panel.webview.postMessage({ type: 'processState', running: true });
-
-        activeProcess = spawn(venvPython, args);
-
-        activeProcess.stdout.on('data', (data) => {
-            const output = data.toString();
-            sendLog(output);
-
-            // Parse progress percentage (e.g. "(12 %)" or "Writing at 0x00004000... (32 %)")
-            const match = output.match(/(\d+)\s*%/);
-            if (match) {
-                const percent = parseInt(match[1], 10);
-                sendProgress(percent, `Writing... ${percent}%`);
-            }
-        });
-
-        activeProcess.stderr.on('data', (data) => {
-            sendLog(data.toString());
-        });
-
-        activeProcess.on('close', (code) => {
-            panel.webview.postMessage({ type: 'processState', running: false });
-            activeProcess = null;
-
-            if (code === 0) {
-                sendProgress(100, action === 'erase' ? 'Erase Complete' : 'Write Complete — Runtime Unverified');
-                sendLog(action === 'erase' ? '\n[SUCCESS] Flash erased successfully!\n' : '\n[NOTICE] esptool write completed; firmware type and runtime identity are UNVERIFIED.\n');
-            } else {
-                sendProgress(0, 'Failed');
-                sendLog(`\n[ERROR] esptool exited with code ${code}\n`);
-            }
-        });
-
-        activeProcess.on('error', (err) => {
-            panel.webview.postMessage({ type: 'processState', running: false });
-            activeProcess = null;
-            sendProgress(0, 'Error');
-            sendLog(`\n[ERROR] Failed to start esptool subprocess: ${err.message}\n`);
-        });
     }
+
 }
 
 /**
