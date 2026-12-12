@@ -173,3 +173,62 @@ Do not merge findings across distinct values based solely on a common rule.
 No history rewriting or deletion is performed. Exit 0 means no pattern
 findings or opaque objects in scope, 1 means review required, and 2 means
 execution failed. SEC-PRIV-05 remains P0 until owner review is complete.
+
+## SEC-PRIV-06 — Local owner review manager
+
+After updating the repository, regenerate the triage index; the new version
+binds it to the examined HEAD and local refs. Run in the same full clone and
+do not fetch, switch commits or change refs between triage and review.
+
+```powershell
+python scripts/history_privacy_triage.py
+$triage = Get-ChildItem private-evidence/history-triage-*.json |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+python scripts/history_privacy_review.py --triage "$($triage.FullName)"
+$review = Get-ChildItem private-evidence/history-review-*.json |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+notepad "$($review.FullName)"
+```
+
+The checklist contains IDs that correspond to the private triage locations.
+Only edit each item's decision and justification. Do not put credential values
+in the justification. Possible synthetic fixtures are hints, not approvals.
+Binary categories are inferred from filename extensions, not content inspection.
+Current exact matches compare historical lines or paths/objects against HEAD;
+a missing exact match does not prove that a reformatted secret is absent.
+UNKNOWN means that uninspected content prevents a negative conclusion.
+
+Supported decisions:
+
+| Decision | Use |
+|---|---|
+| PENDING_REVIEW | Not reviewed |
+| FALSE_POSITIVE | Verified false positive |
+| CREDENTIAL_INVALIDATED | Owner confirms credential is retired or rotated and not reused |
+| EXPOSURE_REMOVED | Verified privacy exposure removed from current source, with no exact match |
+| RESIDUAL_RISK_ACCEPTED | Explicit, justified owner decision for non-credential findings |
+| BINARY_REVIEWED | Owner inspected the opaque object offline |
+
+Each completed decision requires a justification. Do not automatically accept
+test files or binary objects, and never execute historical firmware or programs
+for inspection. The manager does not verify the truth of an owner's statement.
+
+```powershell
+python scripts/history_privacy_review.py --triage "$($triage.FullName)" --review "$($review.FullName)"
+```
+
+Only after reviewing every item, verifying credential invalidation and
+completing independent current-source remediation, explicitly attest:
+
+```powershell
+python scripts/history_privacy_review.py --triage "$($triage.FullName)" --review "$($review.FullName)" --accept-owner
+```
+
+The last command revalidates the inventory and its binding, runs the current
+source and Gitleaks gate, and writes a private acceptance receipt only if
+everything passes. The console acceptance summary contains counts and status
+only. The receipt is local owner attestation, not proof of historical deletion,
+cryptographic approval, binary safety, or release authorization. Keep all
+three private JSON files local. Exit 1 indicates pending review or blocked
+acceptance, and exit 2 indicates invalid evidence or execution failure.
+
