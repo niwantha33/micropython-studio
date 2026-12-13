@@ -158,3 +158,84 @@ suite('REG-04A/B connected full MCU backup',()=>{
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
 });
+
+suite('REG-04C verified backup browser',()=>{
+    const { listBackups,loadBackup,compareBackups,previewPair,textContent }=require('../src/backupBrowserCore');
+    function seal(entries,extras={}){
+        const value={schema:1,board:'esp32c3',deviceId,createdAt:'2026-12-13T00:00:00Z',...extras,
+            entries,snapshotSha256:hash(JSON.stringify(entries))};
+        value.recordSha256=hash(JSON.stringify(value));
+        return value;
+    }
+    function file(name,bytes){
+        return {type:'file',path:name,size:bytes.length,sha256:hash(bytes),data:bytes.toString('base64')};
+    }
+    function store(root,id,value){
+        const folder=path.join(root,id);
+        fs.mkdirSync(folder);
+        fs.writeFileSync(path.join(folder,'backup.json'),JSON.stringify(value));
+    }
+    test('inventory verifies manifests and excludes partial, corrupt and foreign folders',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-browser-'));
+        try{
+            const good=seal([file('/a.py',Buffer.from('pass'))]);
+            store(root,'fw-good01',good);
+            const tampered={...good,board:'esp32s3'};
+            store(root,'fw-bad001',tampered);
+            fs.mkdirSync(path.join(root,'fw-temp01'));
+            fs.writeFileSync(path.join(root,'fw-temp01','backup.pending'),'partial');
+            store(root,'not-a-snapshot',good);
+            const result=await listBackups(root);
+            assert.strictEqual(result.invalid,1);
+            assert.strictEqual(result.incomplete,1);
+            assert.strictEqual(result.omitted,0);
+            assert.strictEqual(result.records.length,1);
+            assert.strictEqual(result.records[0].id,'fw-good01');
+            assert.strictEqual(result.records[0].files,1);
+            assert.strictEqual(result.records[0].bytes,4);
+            assert.ok(!Object.hasOwn(result.records[0],'entries'));
+            assert.deepStrictEqual(await loadBackup(root,'fw-good01',good.recordSha256),good);
+            await assert.rejects(loadBackup(root,'../escape'),/identifier/);
+            await assert.rejects(loadBackup(root,'fw-good01','a'.repeat(64)),/changed/);
+            await assert.rejects(listBackups(root,()=>{throw Error('cancelled');}),/cancelled/);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('compare same-board snapshots and report all four statuses',()=>{
+        const before=seal([file('/change.py',Buffer.from('old')),file('/remove.py',Buffer.from('gone')),
+            file('/same.mpy',Buffer.from([0,255]))]);
+        const after=seal([file('/change.py',Buffer.from('new')),file('/add.py',Buffer.from('')),
+            file('/same.mpy',Buffer.from([0,255]))]);
+        const result=compareBackups(before,after);
+        assert.deepStrictEqual(result.counts,{added:1,removed:1,changed:1,unchanged:1});
+        const row=name=>result.rows.find(r=>r.path===name);
+        assert.deepStrictEqual(previewPair(row('/change.py')),{kind:'text',left:'old',right:'new'});
+        assert.deepStrictEqual(previewPair(row('/add.py')),{kind:'text',left:'',right:''});
+        assert.strictEqual(previewPair(row('/remove.py')).right,'');
+        assert.strictEqual(previewPair(row('/same.mpy')).kind,'metadata');
+        assert.throws(()=>compareBackups(before,seal(after.entries,{deviceId:'b'.repeat(64)})),/same MCU/);
+        assert.throws(()=>compareBackups(before,seal(after.entries,{board:'esp32s3'})),/same MCU/);
+    });
+    test('binary, oversized and directory entries use metadata rather than text conversion',()=>{
+        for(const entry of [file('/binary.mpy',Buffer.from([0xff])),file('/large.txt',Buffer.alloc(131073,65)),
+            {type:'directory',path:'/lib'}]){
+            assert.strictEqual(textContent(entry),null);
+            const result=previewPair({before:entry,after:null});
+            assert.strictEqual(result.kind,'metadata');
+            assert.strictEqual(result.right,'Not present in this snapshot');
+        }
+        assert.strictEqual(textContent(file('/empty.py',Buffer.alloc(0))),'');
+        assert.strictEqual(textContent(file('/utf8.py',Buffer.from('hello π'))),'hello π');
+    });
+    test('browser is offline, read-only and registered in Device Files',()=>{
+        const pkg=require('../package.json');
+        const ui=fs.readFileSync(path.join(__dirname,'../src/backupBrowser.js'),'utf8');
+        const recovery=fs.readFileSync(path.join(__dirname,'../src/fileRecovery.js'),'utf8');
+        const command='micropython-ide.browseMcuFilesystemBackups';
+        assert.ok(pkg.contributes.commands.some(c=>c.command===command));
+        assert.ok(pkg.contributes.menus['view/title'].some(c=>c.command===command&&c.when==='view == micropython-ide-device-files'));
+        assert.ok(recovery.includes("require('./backupBrowser').registerBackupBrowser(context)"));
+        assert.ok(ui.includes('registerTextDocumentContentProvider'));
+        assert.ok(ui.includes("'vscode.diff'"));
+        assert.ok(!/runCodeSilently|writeFile|flashFirmware|execFile|writeRemote/.test(ui));
+    });
+});
