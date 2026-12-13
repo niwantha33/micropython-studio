@@ -44,15 +44,15 @@ suite('Board-specific pinout safety',()=>{
         }
     });
     test('official C3 DevKitM-1 J1 and J3 are distinct from generic C3',()=>{
-        const key='esp32_c3_devkitm1';
-        assert.deepStrictEqual(data[key].left,['GND','3V3','3V3','IO2','IO3','GND','RST','GND','IO0','IO1','IO10','GND','5V','5V','GND']);
-        assert.deepStrictEqual(data[key].right,['GND','TX/IO21','RX/IO20','GND','IO9','IO8','GND','IO7','IO6','IO5','IO4','GND','IO18','IO19','GND']);
-        assert.strictEqual(headerPins(data,key,'right')[12].position,'J3-13');
-        assert.strictEqual(headerPins(data,key,'right')[12].gpio,18);
-        assert.strictEqual(headerPins(data,key,'right')[12].caution,'USB D-');
-        assert.strictEqual(resolvePinoutKey('esp32',key,'Generic ESP32C3',data),'esp32_c3');
-        assert.strictEqual(canSelectReference(data,key,'Generic ESP32C3','esp32'),true);
-        assert.strictEqual(canSelectReference(data,key,'Generic ESP32S3','esp32'),false);
+        const boardProfile='esp32_c3_devkitm1';
+        assert.deepStrictEqual(data[boardProfile].left,['GND','3V3','3V3','IO2','IO3','GND','RST','GND','IO0','IO1','IO10','GND','5V','5V','GND']);
+        assert.deepStrictEqual(data[boardProfile].right,['GND','TX/IO21','RX/IO20','GND','IO9','IO8','GND','IO7','IO6','IO5','IO4','GND','IO18','IO19','GND']);
+        assert.strictEqual(headerPins(data,boardProfile,'right')[12].position,'J3-13');
+        assert.strictEqual(headerPins(data,boardProfile,'right')[12].gpio,18);
+        assert.strictEqual(headerPins(data,boardProfile,'right')[12].caution,'USB D-');
+        assert.strictEqual(resolvePinoutKey('esp32',boardProfile,'Generic ESP32C3',data),'esp32_c3');
+        assert.strictEqual(canSelectReference(data,boardProfile,'Generic ESP32C3','esp32'),true);
+        assert.strictEqual(canSelectReference(data,boardProfile,'Generic ESP32S3','esp32'),false);
     });
     test('S3 DevKitC-1 both revisions expose all 44 numbered pins and correct LED caution',()=>{
         for(const key of ['esp32_s3_devkitc1_v10','esp32_s3_devkitc1_v11']){
