@@ -401,7 +401,7 @@ try {
 }
 
 // Keep this board-identity logic separately unit-testable.
-const {resolvePinoutKey: resolveKey} = require('./pinoutResolver');
+const {resolvePinoutKey: resolveKey, verifiedReference, canSelectReference, headerPins} = require('./pinoutResolver');
 function resolvePinoutKey(platform, mcuFromCfg, machineStr) {
   return resolveKey(platform, mcuFromCfg, machineStr, PINOUT_DATA);
 }
@@ -410,140 +410,62 @@ function resolvePinoutKey(platform, mcuFromCfg, machineStr) {
  * Get Color class for pin based on its name
  */
 function getPinClass(pinName) {
-  const p = pinName.toUpperCase();
-  if (p.includes("GND")) return "gnd";
-  if (
-    p.includes("3V3") ||
-    p.includes("VBUS") ||
-    p.includes("VSYS") ||
-    p.includes("VIN") ||
-    p.includes("5V")
-  )
-    return "pwr";
-  if (
-    p.includes("A0") ||
-    p.includes("A1") ||
-    p.includes("A2") ||
-    p.includes("ADC")
-  )
-    return "adc";
-  if (p.includes("EN") || p.includes("RUN") || p.includes("RST")) return "ctrl";
-  if (p.includes("TX") || p.includes("RX")) return "uart";
+  const p=pinName.toUpperCase();
+  if(p.includes("GND")) return "gnd";
+  if(["3V3_EN","RUN","RST","EN"].includes(p)) return "ctrl";
+  if(["3V3","3V3(OUT)","VBUS","VSYS","VIN","5V"].includes(p)) return "pwr";
+  if(p==="ADC_VREF"||/_A[012]$/.test(p)) return "adc";
+  if(/^(TX|RX)\//.test(p)) return "uart";
   return "gpio";
-}
-
-/**
- * Extract the GPIO number from a pin label string.
- * e.g. "GP15" -> "15", "GP28_A2" -> "28", "IO23" -> "23", "D0/IO16" -> "16"
- */
-function extractGpioNumber(pinLabel) {
-  let m = pinLabel.match(/GP(\d+)/i);
-  if (m) return m[1];
-  m = pinLabel.match(/IO(\d+)/i);
-  if (m) return m[1];
-  // Bare numeric labels (e.g. Teensy "0", "13")
-  m = pinLabel.match(/^(\d+)$/);
-  if (m) return m[1];
-  return null;
 }
 
 /**
  * Generate HTML for the pinout diagram
  * @param {string} pinoutKey - resolved key from resolvePinoutKey()
  */
-function createPinoutHtml(pinoutKey) {
+function createPinoutHtml(pinoutKey, machine = "", platform = "", confirmed = false) {
   const data = PINOUT_DATA[pinoutKey];
-  if (!data) {
-    const options = Object.entries(PINOUT_DATA)
-      .map(([key, board]) => `<option value="${key}">${board.name}</option>`).join('');
-    return `<div class="pinout-header">🧷 Pinout <select id="pinoutBoardSelect" data-pinout-change="true">
-      <option value="" selected>Choose exact board</option>${options}</select></div>
-      <div class="pinout-note">No verified pinout is available for this device.
-      Choose the actual carrier board; do not use a generic MCU diagram for wiring.</div>`;
-  }
-  const safeNote = String(data.note || '').replace(/[&<>"']/g, c => ({
-    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
-  }[c]));
-  const warning = data.reference_only
-    ? '<div class="pinout-note">BOARD-SPECIFIC REFERENCE ONLY — check the actual PCB pin labels and schematic. ' + safeNote + '</div>'
-    : '<div class="pinout-note">' + safeNote + '</div>';
-  if (!data.left.length && !data.right.length) {
-    return `<div class="pinout-header">🧷 Pinout <select id="pinoutBoardSelect" data-pinout-change="true">
-      ${Object.entries(PINOUT_DATA).map(([k, v]) => `<option value="${k}" ${k === pinoutKey ? 'selected' : ''}>${v.name}</option>`).join('')}
-      </select></div>${warning}<div class="pinout-note">No GPIO mapping is displayed until this carrier is verified.</div>`;
-  }
-
-  let leftHtml = "";
-  let rightHtml = "";
-
-  // Generate Left Pins
-  for (const pin of data.left) {
-    const pClass = getPinClass(pin);
-    const gpioNum = extractGpioNumber(pin);
-    const gpioAttr = gpioNum !== null ? ` data-gpio="${gpioNum}"` : '';
-    leftHtml += `
-            <div class="pin-row">
-                <div class="pin left ${pClass}"${gpioAttr}><span class="pin-label">${pin}</span></div>
-            </div>
-        `;
-  }
-
-  // Generate Right Pins
-  for (const pin of data.right) {
-    const pClass = getPinClass(pin);
-    const gpioNum = extractGpioNumber(pin);
-    const gpioAttr = gpioNum !== null ? ` data-gpio="${gpioNum}"` : '';
-    rightHtml += `
-            <div class="pin-row">
-                <div class="pin right ${pClass}"${gpioAttr}><span class="pin-label">${pin}</span></div>
-            </div>
-        `;
-  }
-
-  const boardOptions = Object.entries(PINOUT_DATA)
-    .map(([k, v]) => `<option value="${k}" ${k === pinoutKey ? 'selected' : ''}>${v.name}</option>`)
-    .join('');
-
+  const valid = verifiedReference(PINOUT_DATA,pinoutKey) &&
+    canSelectReference(PINOUT_DATA,pinoutKey,machine,platform);
+  const options = Object.entries(PINOUT_DATA)
+    .filter(([key]) => canSelectReference(PINOUT_DATA,key,machine,platform))
+    .map(([key,board]) => `<option value="${escapeDashboardHtml(key)}" ${valid&&key===pinoutKey?'selected':''}>${escapeDashboardHtml(board.name)}</option>`).join('');
+  const selector = `<select id="pinoutBoardSelect" data-pinout-change="true"><option value="" ${valid?'':'selected'}>Choose exact carrier</option>${options}</select>`;
+  if(!valid) return `<div class="pinout-header">Pinout ${selector}</div>
+    <div class="pinout-note">${escapeDashboardHtml(data?.note||'No verified pinout is available for this device.')}
+    Confirm the physical carrier and revision before wiring. No GPIO mapping is displayed for unknown carriers.</div>`;
+  const warning = confirmed ? 'Manufacturer-documented reference selected by operator; not electrically verified.' :
+    'Firmware-reported Pico reference; physical carrier not verified. Check PCB and source.';
+  const rows=side=>headerPins(PINOUT_DATA,pinoutKey,side).map(pin=>{
+    const attr=pin.gpio!==null?` data-gpio="${pin.gpio}"`:'';
+    const label=escapeDashboardHtml(pin.position+' · '+pin.label);
+    const caution=pin.caution?' — '+pin.caution:'';
+    return `<div class="pin-row"><div class="pin ${side} ${getPinClass(pin.label)}"${attr}
+      title="${escapeDashboardHtml(pin.position+' '+pin.label+caution)}"><span class="pin-label">${label}</span>${pin.caution?'<span aria-label="Caution"> ⚠</span>':''}</div></div>`;
+  }).join('');
+  const orientation=data.header_scheme==='j1j3'?'Numbered connector reference: J1 and J3, in ascending pin order; not a physical board image.':'Component side, USB at top; right-side pin numbers descend from 40.';
   return `
-        <div class="pinout-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
-            <span style="font-size:13px;font-weight:600;color:var(--text-main);">🧷 Pinout</span>
-            <div style="display:flex;align-items:center;gap:8px;">
-                <button id="scanPinsBtn" class="btn-scan-pins" data-pinout-scan="true">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    Scan Pins
-                </button>
-                <select id="pinoutBoardSelect" data-pinout-change="true"
-                    style="background:#1e1e2e;color:#e2e8f0;border:1px solid rgba(99,102,241,0.3);border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;">
-                    ${boardOptions}
-                </select>
-            </div>
-        </div>
-        ${warning}
-        <div class="pinout-wrapper">
-            <div class="board-chip">
-                <div class="chip-label">${data.name.split(" ")[0]}</div>
-                <div class="pins-left">${leftHtml}</div>
-                <div class="pins-right">${rightHtml}</div>
-            </div>
-            <div class="pin-legend">
-                <div class="legend-item"><div class="dot pwr"></div>PWR</div>
-                <div class="legend-item"><div class="dot gnd"></div>GND</div>
-                <div class="legend-item"><div class="dot gpio"></div>GPIO</div>
-                <div class="legend-item"><div class="dot adc"></div>ADC</div>
-                <div class="legend-item"><div class="dot uart"></div>UART</div>
-                <div class="legend-item"><div class="dot ctrl"></div>CTRL</div>
-            </div>
-            <div id="pinScanStatus" class="pin-scan-status"></div>
-            <div id="pinUsageLegend" class="pin-usage-legend" style="display:none">
-                <div class="legend-item"><div class="dot pin-dot-out"></div>OUT</div>
-                <div class="legend-item"><div class="dot pin-dot-in"></div>IN</div>
-                <div class="legend-item"><div class="dot pin-dot-pwm"></div>PWM</div>
-                <div class="legend-item"><div class="dot pin-dot-adc"></div>ADC</div>
-                <div class="legend-item"><div class="dot pin-dot-i2c"></div>I2C</div>
-                <div class="legend-item"><div class="dot pin-dot-spi"></div>SPI</div>
-            </div>
-        </div>
-    `;
+    <div class="pinout-header"><span>Pinout</span><div>
+      <button id="scanPinsBtn" class="btn-scan-pins" data-pinout-scan="true">Scan Pins</button> ${selector}
+      <button data-pinout-source="true">Official source</button></div></div>
+    <div class="pinout-note">${escapeDashboardHtml(warning)} ${escapeDashboardHtml(data.note)}</div>
+    <div class="pinout-note">${escapeDashboardHtml(orientation)} Project pin scan is static source analysis only, not live GPIO state or safe-use approval.</div>
+    <div class="pinout-wrapper">
+      <div class="board-chip"><div class="chip-label">${data.header_scheme==='j1j3'?'J1 / J3':'PICO'}</div>
+        <div class="pins-left">${rows('left')}</div><div class="pins-right">${rows('right')}</div></div>
+      <div class="pin-legend">
+        <div class="legend-item"><div class="dot pwr"></div>PWR</div>
+        <div class="legend-item"><div class="dot gnd"></div>GND</div>
+        <div class="legend-item"><div class="dot gpio"></div>GPIO</div>
+        <div class="legend-item"><div class="dot adc"></div>ADC</div>
+        <div class="legend-item"><div class="dot uart"></div>UART</div>
+        <div class="legend-item"><div class="dot ctrl"></div>CTRL</div>
+      </div>
+      <div id="pinScanStatus" class="pin-scan-status"></div>
+      <div id="pinUsageLegend" class="pin-usage-legend" style="display:none">
+        ${['OUT','IN','PWM','ADC','I2C','SPI'].map(mode=>`<div class="legend-item"><div class="dot pin-dot-${mode.toLowerCase()}"></div>${mode}</div>`).join('')}
+      </div>
+    </div>`;
 }
 
 /**
@@ -1499,7 +1421,7 @@ function getWebviewContent(metrics) {
         <!-- Pinout Diagram Card -->
         <div class="card pinout-card">
             <div id="pinout-section">
-                ${createPinoutHtml(metrics.pinoutKey || metrics.platform)}
+                ${createPinoutHtml(metrics.pinoutKey, metrics.machine, metrics.platform)}
             </div>
         </div>
 
@@ -1705,6 +1627,7 @@ function getWebviewContent(metrics) {
         }
 
         function applyPinMap(pinMap) {
+            const safe = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
             // Clear previous highlights
             document.querySelectorAll('.pin.pin-used').forEach(el => {
                 el.className = el.className.replace(/\bpin-used\b/g, '').replace(/\bpin-mode-[A-Z_]+\b/g, '').trim();
@@ -1723,18 +1646,10 @@ function getWebviewContent(metrics) {
                 return;
             }
 
-            // Build a lookup: GPIO number string -> pin DOM element
-            // Match by label text (e.g. "GP15" -> 15, "IO23" -> 23, "D0/IO16" -> 16)
-            const gpioToEl = {};
-            document.querySelectorAll('.pin .pin-label').forEach(label => {
-                const text = label.textContent.trim();
-                let m = text.match(/GP(\d+)/i);
-                if (!m) m = text.match(/IO(\d+)/i);
-                if (!m) m = text.match(/^(\d+)$/);
-                if (m) {
-                    const pinDiv = label.closest('.pin') || label.parentElement;
-                    if (pinDiv) gpioToEl[m[1]] = pinDiv;
-                }
+            // Use only GPIO attributes emitted by the verified reference model.
+            const gpioToEl = Object.create(null);
+            document.querySelectorAll('.pin[data-gpio]').forEach(pin => {
+                gpioToEl[pin.dataset.gpio] = pin;
             });
 
             let matched = 0;
@@ -1742,12 +1657,6 @@ function getWebviewContent(metrics) {
             for (const [gpio, info] of Object.entries(pinMap)) {
                 let pinEl = gpioToEl[gpio];
                 
-                // Fallback to data-gpio attribute matching
-                if (!pinEl) {
-                    const attrMatch = document.querySelector('.pin[data-gpio="' + gpio + '"]');
-                    if (attrMatch) pinEl = attrMatch;
-                }
-
                 if (!pinEl) {
                     unmapped.push({ gpio, info });
                     continue;
@@ -1759,7 +1668,7 @@ function getWebviewContent(metrics) {
                 // Add hover tooltip (file:line detail)
                 const tip = document.createElement('div');
                 tip.className = 'pin-usage-tip';
-                tip.textContent = info.mode + ' in ' + info.file + ':' + info.line;
+                tip.textContent = info.mode + ' in ' + safe(info.file) + ':' + info.line;
                 pinEl.appendChild(tip);
 
                 // Add visible annotation tag on the diagram
@@ -1770,19 +1679,19 @@ function getWebviewContent(metrics) {
                 const modeShort = info.mode.replace('SPI_','').replace('I2C_','');
                 if (isLeft) {
                     tag.innerHTML = '<span class="tag-badge">' +
-                        '<span class="tag-file">[' + info.file + ']</span> ' +
-                        (name ? '<span class="tag-var">' + name + '</span> ' : '') +
+                        '<span class="tag-file">[' + safe(info.file) + ']</span> ' +
+                        (name ? '<span class="tag-var">' + safe(name) + '</span> ' : '') +
                         '<span class="tag-arrow">\u25C4</span> ' +
-                        '<span class="tag-mode">' + modeShort + '</span>' +
+                        '<span class="tag-mode">' + safe(modeShort) + '</span>' +
                         '</span>' +
                         '<span class="tag-connector"></span>';
                 } else {
                     tag.innerHTML = '<span class="tag-connector"></span>' +
                         '<span class="tag-badge">' +
-                        '<span class="tag-mode">' + modeShort + '</span> ' +
+                        '<span class="tag-mode">' + safe(modeShort) + '</span> ' +
                         '<span class="tag-arrow">\u25BA</span>' +
-                        (name ? ' <span class="tag-var">' + name + '</span> ' : '') +
-                        '<span class="tag-file">[' + info.file + ']</span>' +
+                        (name ? ' <span class="tag-var">' + safe(name) + '</span> ' : '') +
+                        '<span class="tag-file">[' + safe(info.file) + ']</span>' +
                         '</span>';
                 }
                 pinEl.appendChild(tag);
@@ -1814,13 +1723,13 @@ function getWebviewContent(metrics) {
                     const modeShort = u.info.mode.replace('SPI_','').replace('I2C_','');
                     const name = u.info.varName || '';
                     unmappedHtml += '<div class="tag-badge" style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); padding: 4px 8px; border-radius: 6px; font-family: \\'JetBrains Mono\\', \\'Consolas\\', monospace;">';
-                    unmappedHtml += '<span style="color:#e2e8f0; font-weight:700;">Pin ' + u.gpio + '</span>';
+                    unmappedHtml += '<span style="color:#e2e8f0; font-weight:700;">Pin ' + safe(u.gpio) + '</span>';
                     unmappedHtml += '<span class="tag-arrow" style="margin:0 6px; opacity:0.5; font-size:9px;">\u2192</span>';
-                    unmappedHtml += '<span class="tag-mode" style="color:var(--text-main); font-size:9px;">' + modeShort + '</span>';
+                    unmappedHtml += '<span class="tag-mode" style="color:var(--text-main); font-size:9px;">' + safe(modeShort) + '</span>';
                     if (name) {
-                        unmappedHtml += '<span style="margin-left:6px; opacity:0.7; color:#a5b4fc;">(' + name + ')</span>';
+                        unmappedHtml += '<span style="margin-left:6px; opacity:0.7; color:#a5b4fc;">(' + safe(name) + ')</span>';
                     }
-                    unmappedHtml += '<span style="margin-left:6px; opacity:0.6; color:#94a3b8; font-size:9px;">[' + u.info.file + ']</span>';
+                    unmappedHtml += '<span style="margin-left:6px; opacity:0.6; color:#94a3b8; font-size:9px;">[' + safe(u.info.file) + ']</span>';
                     unmappedHtml += '</div>';
                 }
                 unmappedContainer.innerHTML = unmappedHtml;
@@ -2113,6 +2022,7 @@ function getWebviewContent(metrics) {
         });
         document.addEventListener('click', event => {
             if (event.target.closest('[data-pinout-scan]')) scanProjectPins();
+            if (event.target.closest('[data-pinout-source]')) vscode.postMessage({command:'openPinoutSource'});
         });
         const controls = [
             ['webWorkflowToggleFormBtn', toggleWebWorkflowForm],
@@ -2266,10 +2176,12 @@ async function openDeviceDashboard(
 
   // Track active port (may change to ws: during session)
   let activePort = currentDevicePort;
+  let pinoutState = {key:null,machine:"",platform:"",confirmed:false};
+  let pinoutGeneration = 0;
 
   const panel = vscode.window.createWebviewPanel(
     "deviceDashboard",
-    `Device Dashboard & Telemetry: ${currentDevicePort}`,
+    `Device Dashboard & Telemetry: ${redactDevicePort(currentDevicePort)}`,
     vscode.ViewColumn.One,
     { enableScripts: true },
   );
@@ -2292,6 +2204,8 @@ async function openDeviceDashboard(
     </style></head><body><div class="loader"></div><div>Fetching telemetry from ${escapeDashboardHtml(redactDevicePort(currentDevicePort))}…</div></body></html>`;
 
   const updateDashboard = async () => {
+    const generation=++pinoutGeneration;
+    pinoutState={key:null,machine:"",platform:"",confirmed:false};
     try {
       const metrics = await gatherDeviceMetrics(
         outputChannel,
@@ -2307,6 +2221,8 @@ async function openDeviceDashboard(
       } catch (_) {}
 
       metrics.pinoutKey = resolvePinoutKey(metrics.platform, mcuFromCfg, metrics.machine);
+      if(generation!==pinoutGeneration)return;
+      pinoutState={key:metrics.pinoutKey,machine:metrics.machine,platform:metrics.platform,confirmed:false};
       panel.webview.html = getWebviewContent(metrics);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -2611,6 +2527,7 @@ print('OK')
 
       // ── Scan Project Pins ───────────────────────────────────────────────
       if (message.command === "scanProjectPins") {
+        if(!verifiedReference(PINOUT_DATA,pinoutState.key)||!canSelectReference(PINOUT_DATA,pinoutState.key,pinoutState.machine,pinoutState.platform))return;
         try {
           const pinMap = scanWorkspacePins(workspaceRoot);
           panel.webview.postMessage({ command: "pinMapResults", pinMap });
@@ -2623,12 +2540,24 @@ print('OK')
 
       // ── Switch to Wireless ──────────────────────────────────────────────
       if (message.command === "switchPinout") {
-        const key = message.boardKey;
-        if (PINOUT_DATA[key]) {
-          panel.webview.postMessage({
-            command: "updatePinout",
-            html: createPinoutHtml(key)
-          });
+        const key=message.boardKey;
+        const generation=++pinoutGeneration;
+        const previous=pinoutState;
+        if(key===""||!canSelectReference(PINOUT_DATA,key,previous.machine,previous.platform)){
+          pinoutState={...previous,key:null,confirmed:false};
+        }else{
+          const choice=await vscode.window.showWarningMessage(
+            "Confirm the physical PCB matches "+PINOUT_DATA[key].name+" and its revision. Firmware or module name alone cannot establish the carrier. Consult the official source before wiring.",
+            {modal:true},"Select Reference");
+          if(generation!==pinoutGeneration)return;
+          pinoutState=choice==="Select Reference"?{...previous,key,confirmed:true}:previous;
+        }
+        panel.webview.postMessage({command:"updatePinout",html:createPinoutHtml(pinoutState.key,pinoutState.machine,pinoutState.platform,pinoutState.confirmed)});
+        return;
+      }
+      if(message.command==="openPinoutSource"){
+        if(verifiedReference(PINOUT_DATA,pinoutState.key)&&canSelectReference(PINOUT_DATA,pinoutState.key,pinoutState.machine,pinoutState.platform)){
+          await vscode.env.openExternal(vscode.Uri.parse(PINOUT_DATA[pinoutState.key].source));
         }
         return;
       }
@@ -2649,6 +2578,9 @@ print('OK')
         }
         const wsPort = `ws:${savedIp},${savedSecret}`;
         activePort = wsPort;
+        pinoutGeneration++;
+        pinoutState={key:null,machine:"",platform:"",confirmed:false};
+        panel.webview.postMessage({command:"updatePinout",html:createPinoutHtml(null)});
         panel.title = `Device: WebREPL ${savedIp}`;
         if (typeof onPortUpdate === "function") {
           onPortUpdate(wsPort);
