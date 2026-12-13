@@ -2,6 +2,7 @@
 import json
 import queue
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -85,7 +86,9 @@ class VirtualDebugBaselineTests(unittest.TestCase):
                                     repr(events))
             yield '{"op":"quit"}'
 
-        with patch.object(bridge.serial, "Serial", return_value=port, create=True), \
+        with tempfile.TemporaryDirectory() as lockdir, \
+             patch.object(bridge.tempfile, "gettempdir", return_value=lockdir), \
+             patch.object(bridge.serial, "Serial", return_value=port, create=True), \
              patch.object(bridge, "say", side_effect=capture), \
              patch.object(sys, "argv", ["dbg_bridge.py", "VIRTUAL"]), \
              patch.object(sys, "stdin", commands()), \
@@ -95,7 +98,9 @@ class VirtualDebugBaselineTests(unittest.TestCase):
             b"\xaa\x15\x0b\x04main\x03fxn\x09\x00",
             b"\xaa\x10\x00", b"\xaa\x11\x00", b"\xaa\x12\x00",
             b"\xaa\x1c\x00", b"\xaa\x1d\x00"])
-        self.assertTrue(port.flushed and port.closed)
+        self.assertFalse(port.flushed, 'Shutdown must not use an unbounded flush')
+        self.assertTrue(port.closed)
+        self.assertNotIn(b'\xaa\x10\x00', port.writes[-2:])
         self.assertEqual(events[-1], {"evt": "closed"})
 
     def test_DBG_002_read_loss_is_reported(self):
