@@ -2287,18 +2287,14 @@ except ImportError:
         wifi.radio.connect('${ssid}', '${pwd}')
         print('OK|' + str(wifi.radio.ipv4_address))
     except Exception as e:
-        print('FAIL|' + str(e))
+        print('FAIL|')
 except Exception as e:
-    print('FAIL|' + str(e))
+    print('FAIL|')
 `;
         try {
-          const raw = await runDeviceScript(
-            script,
-            "_wifi_connect.py",
-            workspaceRoot,
-            activePort,
-            outputChannel,
-          );
+          const usbPort=resolveUsbReplPort(activePort,require("./connectionManager"));
+          if(!usbPort)throw new Error("Connect idle USB Shell before entering Wi-Fi credentials.");
+          const raw = await runWebReplSessionCode(script,usbPort);
           const line =
             raw
               .split("\n")
