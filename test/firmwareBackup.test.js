@@ -233,9 +233,171 @@ suite('REG-04C verified backup browser',()=>{
         const command='micropython-ide.browseMcuFilesystemBackups';
         assert.ok(pkg.contributes.commands.some(c=>c.command===command));
         assert.ok(pkg.contributes.menus['view/title'].some(c=>c.command===command&&c.when==='view == micropython-ide-device-files'));
-        assert.ok(recovery.includes("require('./backupBrowser').registerBackupBrowser(context)"));
+        assert.ok(recovery.includes("require('./backupBrowser').registerBackupBrowser(context,"));
         assert.ok(ui.includes('registerTextDocumentContentProvider'));
         assert.ok(ui.includes("'vscode.diff'"));
         assert.ok(!/runCodeSilently|writeFile|flashFirmware|execFile|writeRemote/.test(ui));
+    });
+});
+
+suite('REG-04D verified restore',()=>{
+    const {planRestore,buildMutation,mutate,restoreConnectedMcu,CHUNK}=require('../src/fullMcuRestore');
+    const {PROBE}=require('../src/firmwareRuntime');
+    const guard=()=>{};
+    const token='a'.repeat(24),tag='MPS_RESTORE_'+token+'=';
+    const file=(name,value)=>{
+        const bytes=Buffer.from(value);
+        return {type:'file',path:name,size:bytes.length,sha256:hash(bytes),data:bytes.toString('base64')};
+    };
+    const dir=name=>({type:'directory',path:name});
+    function seal(entries,extra={}){
+        const value={schema:1,board:'esp32c3',deviceId,...extra,entries,snapshotSha256:hash(JSON.stringify(entries))};
+        value.recordSha256=hash(JSON.stringify(value));
+        return value;
+    }
+    test('selective restore includes parent directories and preserves unrelated entries',()=>{
+        const source=seal([dir('/lib'),file('/lib/a.mpy',[0,255]),file('/lib/b.py','b'),file('/boot.py','boot')]);
+        const current=seal([file('/extra.py','keep'),file('/boot.py','current')]);
+        const plan=planRestore(source,current,['/lib/a.mpy']);
+        assert.deepStrictEqual(plan.operations.map(x=>x.entry.path),['/lib','/lib/a.mpy']);
+        assert.deepStrictEqual(plan.expected.map(x=>x.path),['/boot.py','/extra.py','/lib','/lib/a.mpy']);
+        assert.strictEqual(plan.preserved,2);
+        assert.strictEqual(plan.expected[0].sha256,hash(Buffer.from('current')));
+        assert.strictEqual(planRestore(source,current,['/lib']).operations.length,3);
+    });
+    test('full restore skips identical entries and orders boot files after data',()=>{
+        const source=seal([file('/boot.py','boot'),file('/main.py','main'),dir('/lib'),file('/lib/a.py','a'),file('/same','same')]);
+        const current=seal([file('/extra','keep'),file('/same','same')]);
+        const plan=planRestore(source,current);
+        assert.deepStrictEqual(plan.operations.map(x=>x.entry.path),['/lib','/lib/a.py','/boot.py','/main.py']);
+        assert.strictEqual(plan.preserved,1);
+        assert.strictEqual(plan.expected.find(x=>x.path==='/extra').sha256,hash(Buffer.from('keep')));
+        assert.strictEqual(planRestore(source,source).operations.length,0);
+    });
+    test('wrong identity, invalid selection, type conflict, case collision and staging artifacts block restore',()=>{
+        const source=seal([dir('/lib'),file('/lib/a.py','a')]);
+        for(const [current,pattern] of [
+            [seal([],{deviceId:'b'.repeat(64)}),/original physical/],
+            [seal([],{board:'esp32s3'}),/original physical/],
+            [seal([file('/lib','x')]),/File\/directory conflict/],
+            [seal([dir('/LIB')]),/Case-colliding/],
+            [seal([file('/.mps-'+token+'.bak','x')]),/Unresolved MCU staging/]
+        ]) assert.throws(()=>planRestore(source,current),pattern);
+        assert.throws(()=>planRestore(source,seal([]),['/unknown']),/not in/);
+        assert.throws(()=>planRestore(source,seal([]),[]),/Select/);
+        assert.throws(()=>planRestore(source,seal([]),['/lib','/lib']),/distinct/);
+    });
+    test('mutation stages bounded binary data, checks same identity and baseline before replacing',()=>{
+        const entry=file('/lib/a.mpy',[0,255]),prior=file('/lib/a.mpy','old');
+        const stage=buildMutation('stage',entry,prior,token,deviceId,tag);
+        assert.ok(stage.includes('digest(machine.unique_id())'));
+        assert.ok(stage.includes(prior.sha256));
+        assert.ok(stage.includes('with open(stage,"wb")'));
+        assert.ok(!stage.includes('os.rename(p,old)'));
+        const append=buildMutation('append',entry,prior,token,deviceId,tag,0,'00ff');
+        assert.ok(append.includes('binascii.unhexlify("00ff")'));
+        assert.ok(append.includes('with open(stage,"ab")'));
+        const commit=buildMutation('commit',entry,prior,token,deviceId,tag);
+        assert.ok(commit.indexOf('stage digest')<commit.indexOf('os.rename(p,old)'));
+        assert.ok(commit.indexOf('os.rename(stage,p)')<commit.indexOf('final digest'));
+        assert.ok(commit.indexOf('final digest')<commit.indexOf('os.remove(old)'));
+        assert.throws(()=>buildMutation('append',entry,prior,token,deviceId,tag,1,'00ff'),/Invalid/);
+        assert.throws(()=>buildMutation('append',entry,prior,token,deviceId,tag,0,'00'.repeat(CHUNK+1)),/Invalid/);
+        assert.throws(()=>buildMutation('stage',{...entry,path:'/../escape'},null,token,deviceId,tag),/Invalid/);
+    });
+    test('mutation rejects missing acknowledgement, MCU change and cancellation',async()=>{
+        const entry=file('/a','new');
+        const fake={runCodeSilently:async()=>({stdout:'',stderr:''})};
+        await assert.rejects(mutate(fake,'stage',entry,null,token,deviceId,guard),/acknowledgement/);
+        fake.runCodeSilently=async code=>({stdout:code.match(/MPS_RESTORE_[0-9a-f]+=/)[0]+'ffffffff'});
+        await assert.rejects(mutate(fake,'stage',entry,null,token,deviceId,guard),/identity/);
+        let calls=0;
+        fake.runCodeSilently=async()=>{calls++;};
+        await assert.rejects(mutate(fake,'stage',entry,null,token,deviceId,()=>{throw Error('cancelled');}),/cancelled/);
+        assert.strictEqual(calls,0);
+    });
+    // Transport fixture models the MCU filesystem independently of the host
+    // restore plan, while checking the actual generated operation sequence.
+    function fixture(initial,{failAppend=false}={}){
+        const files=new Map(initial.map(e=>[e.path,e.type==='directory'?null:Buffer.from(e.data,'base64')]));
+        const operations=[];
+        const runtime={implementation:'micropython',version:[1,30,0],machine:'ESP32C3 module with ESP32C3',
+            release:'1.30.0',uid,debug_present:false};
+        const connection={runCodeSilently:async code=>{
+            if(code===PROBE)return {stdout:'MPS_FW_ID='+JSON.stringify(runtime)};
+            const snapshotTag=code.match(/MPS_SNAPSHOT_[0-9a-f]+=/);
+            if(snapshotTag){
+                const remote=JSON.parse(code.match(/ p=(.*)\n/)[1]);
+                const offset=Number(code.match(/ offset=(\d+)/)[1]);
+                let value;
+                if(code.includes('names=[]')){
+                    const prefix=remote==='/'?'/':remote+'/';
+                    const items=[...files].filter(([p])=>p.startsWith(prefix)&&!p.slice(prefix.length).includes('/'))
+                        .map(([p,data])=>[p.slice(prefix.length),data===null?'D':'F',data===null?0:data.length])
+                        .sort((a,b)=>a[0].localeCompare(b[0]));
+                    value=[items.length,items.slice(offset,offset+16)];
+                }else{
+                    const data=files.get(remote);
+                    value=[data.length,data.subarray(offset,offset+4096).toString('hex')];
+                }
+                return {stdout:snapshotTag[0]+JSON.stringify([uid,value])};
+            }
+            const restoreTag=code.match(/MPS_RESTORE_[0-9a-f]+=/)[0];
+            if(!code.includes('def _mps_restore():'))return {stdout:restoreTag+deviceId};
+            const remote=JSON.parse(code.match(/ p=(.*)\n/)[1]);
+            const stage=JSON.parse(code.match(/ stage=(.*)\n/)[1]);
+            if(code.includes(' os.mkdir(p)')){operations.push('mkdir');files.set(remote,null);}
+            else if(code.includes('with open(stage,"wb")')){operations.push('stage');files.set(stage,Buffer.alloc(0));}
+            else if(code.includes('with open(stage,"ab")')){
+                operations.push('append');
+                if(failAppend)throw Error('simulated disconnect');
+                const data=Buffer.from(code.match(/data=binascii.unhexlify\("([0-9a-f]+)"\)/)[1],'hex');
+                files.set(stage,Buffer.concat([files.get(stage),data]));
+            }else if(code.includes('os.rename(stage,p)')){
+                operations.push('commit');files.set(remote,files.get(stage));files.delete(stage);
+            }else throw Error('Unexpected mutation');
+            return {stdout:restoreTag+uid};
+        }};
+        return {connection,files,operations};
+    }
+    test('successful restore retains pre-backup, journal and extras; verifies final snapshot',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-restore-'));
+        try{
+            const f=fixture([file('/a','old'),file('/extra','keep')]);
+            const source=seal([file('/a',Buffer.alloc(CHUNK+1,255)),dir('/lib'),file('/lib/empty','')]);
+            const result=await restoreConnectedMcu({connection:f.connection,root,source,guard,
+                confirm:async(plan,backup)=>{
+                    assert.ok(fs.existsSync(backup.file));
+                    assert.strictEqual(plan.operations.length,3);
+                    assert.deepStrictEqual(f.operations,[]);
+                    return true;
+                }});
+            assert.strictEqual(result.status,'verified');
+            assert.strictEqual(result.restored,3);
+            assert.strictEqual(f.files.get('/extra').toString(),'keep');
+            assert.deepStrictEqual(f.files.get('/a'),Buffer.alloc(CHUNK+1,255));
+            assert.strictEqual(f.operations.filter(x=>x==='append').length,2);
+            assert.ok(fs.existsSync(path.join(result.backup.folder,'restore-completed.json')));
+            assert.ok(fs.existsSync(path.join(result.backup.folder,'restore-started.json')));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('declining confirmation produces no device writes; interrupted write retains evidence without retry',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-restore-'));
+        try{
+            const source=seal([file('/a','new')]);
+            const f=fixture([file('/a','old')]);
+            const cancelled=await restoreConnectedMcu({connection:f.connection,root,source,guard,confirm:async()=>false});
+            assert.strictEqual(cancelled.status,'cancelled');
+            assert.deepStrictEqual(f.operations,[]);
+            const interrupted=fixture([file('/a','old')],{failAppend:true});
+            let backupFolder;
+            await assert.rejects(restoreConnectedMcu({connection:interrupted.connection,root,source,guard,
+                confirm:async(_plan,backup)=>{backupFolder=backup.folder;return true;}}),/Restore interrupted or unconfirmed/);
+            assert.deepStrictEqual(interrupted.operations,['stage','append']);
+            assert.strictEqual(interrupted.files.get('/a').toString(),'old');
+            assert.ok(fs.existsSync(path.join(backupFolder,'backup.json')));
+            assert.ok(fs.existsSync(path.join(backupFolder,'restore-uncertain.json')));
+            assert.ok(!fs.existsSync(path.join(backupFolder,'restore-completed.json')));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
 });
