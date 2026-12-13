@@ -191,7 +191,8 @@ def validate_tree_receipt(value):
 
 
 def assert_idle(studio):
-    require(not (studio / ".environment-setup.lock").exists(),
+    lock = studio / ".environment-setup.lock"
+    require(not lock.exists() and not lock.is_symlink(),
             "Close Studio and finish setup before inspection.")
     for name in (".environment-setup-v2", ".environment-use-v1"):
         folder = studio / name
@@ -221,6 +222,19 @@ def inspect(root):
     return python, data
 
 
+def validate_active_environment(studio, venv, installed):
+    assert_idle(studio)
+    python, data = inspect(venv)
+    require(not RETIRED.intersection(data["names"]), "Retired dependencies still installed.")
+    run_python(python, str(installed / "src" / "host_tool_versions.py"))
+    journal_file = studio / ".environment-setup-state.json"
+    require(plain_entry(journal_file).st_size <= 4096, "Unsafe setup journal.")
+    journal = json.loads(journal_file.read_text(encoding="utf-8"))
+    require(journal.get("schema") == 1 and journal.get("state") == "READY" and journal.get("phase") == "COMPLETE",
+            "Setup journal is not ready.")
+    assert_idle(studio)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=["baseline", "verify"])
@@ -243,7 +257,6 @@ def main():
     assert_idle(studio)
     python, data = inspect(venv)
     names = set(data["names"])
-    retired = RETIRED
     if args.stage == "baseline":
         package = package_identity(args.vsix, args.installed_extension, "2.7.1")
         observed = baseline_retired(names)
@@ -264,13 +277,7 @@ def main():
     original_tree = validate_tree_receipt(baseline.get("legacy_tree"))
     package = package_identity(args.vsix, args.installed_extension, "2.8.0")
     assert_clean_candidate(package["commit"])
-    require(not retired.intersection(names), "Retired dependencies still installed.")
-    run_python(python, str(args.installed_extension / "src" / "host_tool_versions.py"))
-    journal_file = studio / ".environment-setup-state.json"
-    require(plain_entry(journal_file).st_size <= 4096, "Unsafe setup journal.")
-    journal = json.loads(journal_file.read_text(encoding="utf-8"))
-    require(journal.get("schema") == 1 and journal.get("state") == "READY" and journal.get("phase") == "COMPLETE",
-            "Setup journal is not ready.")
+    validate_active_environment(studio, venv, args.installed_extension)
     matches = []
     for backup in studio.glob(".venv-backup-*"):
         if not backup.is_dir() or backup.is_symlink():
@@ -288,6 +295,9 @@ def main():
         require(input(scenario + " [type PASS]: ").strip() == "PASS", "Owner scenario acceptance incomplete.")
     assert_idle(studio)
     assert_clean_candidate(package["commit"])
+    require(package_identity(args.vsix, args.installed_extension, "2.8.0") == package,
+            "Installed candidate changed during acceptance.")
+    validate_active_environment(studio, venv, args.installed_extension)
     require(any(tree_digest(backup) == original_tree for backup in matches),
             "Preserved backup changed during acceptance.")
     output(evidence, "rel14-upgrade-acceptance-", {
