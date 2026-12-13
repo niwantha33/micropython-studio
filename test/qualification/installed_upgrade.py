@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import subprocess
 import sys
 import uuid
@@ -127,6 +128,85 @@ def metadata(root, python_version):
     return hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
 
 
+def plain_entry(file, directory=False):
+    """Reject links, junctions and special entries rather than following them."""
+    info = file.lstat()
+    require(not stat.S_ISLNK(info.st_mode)
+            and not (getattr(info, "st_file_attributes", 0) &
+                     getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+            and (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)),
+            "Unsafe evidence path or entry.")
+    return info
+
+
+def tree_digest(root):
+    """Fingerprint every regular file and relative directory, not just metadata.
+
+    Never follow links or junctions. Read only, and refuse a changing tree.
+    The receipt contains only aggregate hashes and counts, never filenames.
+    """
+    plain_entry(root, directory=True)
+    digest = hashlib.sha256()
+    files = folders = total = 0
+
+    def visit(folder):
+        nonlocal files, folders, total
+        initial = plain_entry(folder, directory=True)
+        children = sorted(folder.iterdir(), key=lambda p: p.name)
+        for file in children:
+            info = file.lstat()
+            relative = file.relative_to(root).as_posix()
+            if stat.S_ISDIR(info.st_mode):
+                plain_entry(file, directory=True)
+                folders += 1
+                digest.update(json.dumps(["directory", relative], ensure_ascii=True).encode() + b"\n")
+                visit(file)
+            else:
+                before = plain_entry(file)
+                content = hash_file(file)
+                after = plain_entry(file)
+                require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) ==
+                        (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
+                        "Environment changed while fingerprinting.")
+                files += 1
+                total += before.st_size
+                digest.update(json.dumps(["file", relative, before.st_size, content],
+                                         ensure_ascii=True).encode() + b"\n")
+        end = plain_entry(folder, directory=True)
+        require(initial.st_mtime_ns == end.st_mtime_ns and initial.st_ino == end.st_ino
+                and [p.name for p in children] == sorted(p.name for p in folder.iterdir()),
+                "Environment directory changed while fingerprinting.")
+
+    visit(root)
+    require(files > 0, "Environment tree is empty.")
+    return {"sha256": digest.hexdigest(), "files": files, "directories": folders, "bytes": total}
+
+
+def validate_tree_receipt(value):
+    require(isinstance(value, dict) and set(value) == {"sha256", "files", "directories", "bytes"}
+            and isinstance(value["sha256"], str) and HEX.fullmatch(value["sha256"])
+            and all(type(value[k]) is int and value[k] >= 0 for k in ("files", "directories", "bytes"))
+            and value["files"] > 0, "Missing complete environment baseline; record a new baseline.")
+    return value
+
+
+def assert_idle(studio):
+    require(not (studio / ".environment-setup.lock").exists(),
+            "Close Studio and finish setup before inspection.")
+    for name in (".environment-setup-v2", ".environment-use-v1"):
+        folder = studio / name
+        if folder.exists() or folder.is_symlink():
+            plain_entry(folder, directory=True)
+            require(not any(folder.iterdir()), "Active or interrupted Studio operation; recover before inspection.")
+
+
+def assert_clean_candidate(commit):
+    require(isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+            and git("rev-parse", "HEAD") == commit
+            and not git("status", "--porcelain", "--untracked-files=all"),
+            "Candidate checkout must be clean and match the exact VSIX commit.")
+
+
 def run_python(python, *args):
     return subprocess.check_output([str(python), "-I", *args], stderr=subprocess.DEVNULL,
                                    text=True, timeout=120).strip()
@@ -158,53 +238,65 @@ def main():
     venv = studio / ".venv"
     require(studio.is_dir() and not studio.is_symlink() and venv.is_dir() and not venv.is_symlink(),
             "Studio environment missing or unsafe.")
-    require(not (studio / ".environment-setup.lock").exists(), "Close Studio and finish setup before inspection.")
+    plain_entry(studio, directory=True)
+    plain_entry(venv, directory=True)
+    assert_idle(studio)
     python, data = inspect(venv)
     names = set(data["names"])
     retired = RETIRED
     if args.stage == "baseline":
         package = package_identity(args.vsix, args.installed_extension, "2.7.1")
         observed = baseline_retired(names)
+        original_tree = tree_digest(venv)
+        assert_idle(studio)
         output(evidence, "rel14-baseline-", {
-            "schema": 1, "baseline": package, "legacy_metadata_sha256": metadata(venv, data["version"]),
+            "schema": 2, "legacy_tree": original_tree, "baseline": package, "legacy_metadata_sha256": metadata(venv, data["version"]),
             "python_version": data["version"], "retired_packages": observed, "status": "BASELINE_OBSERVED"})
         return
     require(args.baseline is not None and args.baseline.resolve().parent == evidence
             and not args.baseline.is_symlink() and args.baseline.name.startswith("rel14-baseline-"),
             "Use the matching private baseline receipt.")
     baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-    require(baseline.get("schema") == 1 and baseline.get("status") == "BASELINE_OBSERVED"
+    require(baseline.get("schema") == 2 and baseline.get("status") == "BASELINE_OBSERVED"
             and baseline.get("baseline", {}).get("version") == "2.7.1"
             and HEX.fullmatch(baseline.get("legacy_metadata_sha256", "")), "Invalid baseline receipt.")
     observed = validate_baseline_retired(baseline)
+    original_tree = validate_tree_receipt(baseline.get("legacy_tree"))
     package = package_identity(args.vsix, args.installed_extension, "2.8.0")
-    require(package["commit"] == git("rev-parse", "HEAD"), "Candidate must match exact checkout commit.")
+    assert_clean_candidate(package["commit"])
     require(not retired.intersection(names), "Retired dependencies still installed.")
     run_python(python, str(args.installed_extension / "src" / "host_tool_versions.py"))
-    journal = json.loads((studio / ".environment-setup-state.json").read_text(encoding="utf-8"))
+    journal_file = studio / ".environment-setup-state.json"
+    require(plain_entry(journal_file).st_size <= 4096, "Unsafe setup journal.")
+    journal = json.loads(journal_file.read_text(encoding="utf-8"))
     require(journal.get("schema") == 1 and journal.get("state") == "READY" and journal.get("phase") == "COMPLETE",
             "Setup journal is not ready.")
-    matches = 0
+    matches = []
     for backup in studio.glob(".venv-backup-*"):
         if not backup.is_dir() or backup.is_symlink():
             continue
         try:
             if metadata(backup, baseline["python_version"]) == baseline["legacy_metadata_sha256"]:
-                matches += 1
+                if tree_digest(backup) == original_tree:
+                    matches.append(backup)
         except ValueError:
             continue
-    require(matches >= 1, "Original legacy environment metadata not found in preserved backup.")
-    print("Installed package, pins, pip check, ready journal and preserved baseline metadata verified.")
+    require(len(matches) >= 1, "No preserved backup matches the complete original environment.")
+    print("Installed package, pins, pip check, ready journal and complete preserved baseline tree verified.")
     print("Confirm only scenarios actually performed on the disposable account. Any other answer blocks acceptance.")
     for scenario in SCENARIOS:
         require(input(scenario + " [type PASS]: ").strip() == "PASS", "Owner scenario acceptance incomplete.")
+    assert_idle(studio)
+    assert_clean_candidate(package["commit"])
+    require(any(tree_digest(backup) == original_tree for backup in matches),
+            "Preserved backup changed during acceptance.")
     output(evidence, "rel14-upgrade-acceptance-", {
-        "schema": 1, "status": "PASS", "scope": "WINDOWS_INSTALLED_OWNER_ATTESTED",
+        "schema": 2, "legacy_tree": original_tree, "status": "PASS", "scope": "WINDOWS_INSTALLED_OWNER_ATTESTED",
         "commit": package["commit"], "version": package["version"], "vsix_sha256": package["sha256"],
         "baseline_receipt_sha256": hash_file(args.baseline), "upgrade_from": "2.7.1",
         "baseline_retired_packages": observed,
         "checks": {"installed_files": "PASS", "pins": "PASS", "pip_check": "PASS",
-                   "retired_absent": "PASS", "journal": "PASS", "backup_metadata": "PASS"},
+                   "retired_absent": "PASS", "journal": "PASS", "backup_metadata": "PASS", "backup_complete_tree": "PASS"},
         "owner_scenarios": {name: "PASS" for name in SCENARIOS}
     })
 
