@@ -178,6 +178,47 @@ guarantee. Firmware flash/erase remain disabled. Hardware qualification is
 still required; interrupted operations may leave partial changes and staging
 files. Review the retained backup and journal before retrying.
 
+**Backup and recovery qualification (REG-04F):** Run the host-only test:
+
+```powershell
+npm run qualify:backup
+```
+
+This executes actual production-generated MicroPython snippets against an
+isolated CPython compatibility fixture. The regular qualification suite
+(`npm run qualify`) also runs this host test. It is not a MicroPython VM,
+physical test or proof of USB timing. The standalone runner writes a fresh
+JSON report in `reports/qualification/backup-recovery/`.
+
+For physical USB testing, close Studio Shell, debuggers and all other
+serial tools; use a dedicated idle test board with a small filesystem
+(maximum initial 64 entries and 128 KiB). Create a private local directory
+outside the repository for recovery backups. Use the Python interpreter
+with pyserial installed (the Studio virtual environment is recommended):
+
+```powershell
+$python = "$env:USERPROFILE\.micropython-studio\.venv\Scripts\python.exe"
+$private = Join-Path $env:LOCALAPPDATA "MPS-Private-Qualification"
+New-Item -ItemType Directory -Force $private | Out-Null
+npm run qualify:backup:hardware -- --python "$python" --board esp32c3 --port COM29 --private-dir "$private" --confirm-dedicated-board --confirm-idle-board
+```
+
+Supported profile arguments: RPI_PICO, RPI_PICO_W, RPI_PICO2, RPI_PICO2_W,
+esp32c3, esp32s3. Replace the COM port with the actual enumerated USB REPL
+interface. The physical test uses the production daemon, verifies the
+runtime board, snapshots the existing filesystem, and only creates,
+modifies, selectively restores and deletes its own randomly named fixture.
+It verifies all original entries remain unchanged on success. On failure,
+the fixture and private backups are retained; do not blindly rerun or
+erase the device. The full-restore and injected-fault cases run only in
+the host fixture to avoid modifying unrelated physical files. Package
+installation, live shared-serial debugging, GUI acceptance and firmware
+release approval are outside this qualification. No physical test runs
+in CI. A physical report PASS covers only its executed checks, not the
+entire board feature matrix. Backups include private files and must not
+be committed, shared or uploaded as CI artifacts.
+
+
 
 
 
