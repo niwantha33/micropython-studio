@@ -165,9 +165,13 @@ async function createVerifiedBackup({root,before,board,intent,guard,readSnapshot
     record.recordSha256=hash(JSON.stringify(record));
     try {
         guard();
-        await writeExclusive(file,JSON.stringify(record));
-        const check=await readRecord(file);
+        const pending=path.join(folder,'backup.pending');
+        await writeExclusive(pending,JSON.stringify(record));
+        const check=await readRecord(pending);
         if (check.snapshotSha256!==digest || check.deviceId!==before.deviceId) throw new Error('Backup readback mismatch');
+        guard();
+        // Only expose backup.json after the complete record passes readback.
+        await fs.promises.rename(pending,file);
         guard();
         return {folder,file,record:check};
     } catch (error) {
