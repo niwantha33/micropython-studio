@@ -1010,7 +1010,13 @@ function activate(context) {
         vscode.commands.registerCommand('micropython-ide.stopRun', async () => {
             try {
                 if (gDeviceFirmware === 'CircuitPython') throw new Error('This Stop command requires MicroPython.');
-                await require('./stopExecution').ensureStopped(gRemoteDevicePort);
+                const stopping = vscode.window.setStatusBarMessage('$(sync~spin) Stopping program…');
+                try {
+                    await require('./stopExecution').ensureStopped(gRemoteDevicePort);
+                } finally {
+                    stopping.dispose();
+                }
+                vscode.window.setStatusBarMessage('$(check) Program stopped. Shell is ready.', 3500);
                 outputChannel.appendLine('[REPL] Stop complete. MCU returned to the REPL.');
             } catch (err) {
                 vscode.window.showErrorMessage('Stop failed: ' + err.message);

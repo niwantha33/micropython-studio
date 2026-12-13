@@ -80,8 +80,8 @@ class VirtualSerialBaselineTests(unittest.TestCase):
         self.wait_for(lambda: len(self.output()) >= len(expected))
         self.assertEqual(self.output(), expected)
         self.input(b"\x03")
-        self.wait_for(lambda: self.output().endswith(b">>>"))
-        self.assertEqual(self.output(), expected + b"KeyboardInterrupt\r\n>>>")
+        self.wait_for(lambda: self.output().endswith(b">>> "))
+        self.assertEqual(self.output(), expected + b"KeyboardInterrupt\r\n>>> ")
         self.assertFalse(self.port.running)
         self.assertNotIn(b"\x04", self.port.writes)
 
@@ -90,6 +90,7 @@ class VirtualSerialBaselineTests(unittest.TestCase):
         self.daemon.process_command({"action": "run_in_terminal", "code": source})
         self.wait_for(lambda: self.messages("terminal_run_finished"))
         self.assertTrue(self.messages("terminal_run_finished")[0]["success"])
+        self.assertTrue(self.messages("terminal_run_finished")[0]["prompt_confirmed"])
         self.assertEqual(self.port.executed, [source.encode()])
         self.assertEqual(self.output(), b"ready \xc3\xa9\r\n")
         self.assertEqual(len(self.messages("terminal_run_started")), 1)
@@ -108,11 +109,12 @@ class VirtualSerialBaselineTests(unittest.TestCase):
         self.daemon.interrupt()
         self.wait_for(lambda: self.messages("terminal_run_finished"))
         self.assertTrue(self.messages("terminal_run_finished")[0]["success"])
+        self.assertTrue(self.messages("terminal_run_finished")[0]["prompt_confirmed"])
         self.assertEqual(self.output(), b"tick 1\r\ntick 2\r\nKeyboardInterrupt\r\n")
         self.assertFalse(self.daemon.in_raw_repl)
         self.assertFalse(self.port.running)
         self.input(b"\r")
-        self.wait_for(lambda: self.output().endswith(b">>>"))
+        self.wait_for(lambda: self.output().endswith(b">>> "))
 
     def test_SER_004_suspend_resume_releases_real_lock(self):
         self.assertTrue(self.mod._acquire_lock(self.daemon.port))

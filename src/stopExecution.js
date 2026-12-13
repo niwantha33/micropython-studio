@@ -1,10 +1,27 @@
 'use strict';
 
 const connectionManager = require('./connectionManager');
-const { samePort } = require('./devicePortSelection');
+const { samePort, isSavedUsbPort, normalizeSerialPort } = require('./devicePortSelection');
 const { getDebugExecutionState } = require('./debugExecutionState');
 
+let pendingStop;
+
 async function stopExecution(replPort) {
+    if (!isSavedUsbPort(replPort)) throw new Error('Select the board’s USB port first.');
+    if (pendingStop) {
+        if (samePort(pendingStop.port, replPort)) return pendingStop.task;
+        throw new Error('Wait for Stop to finish on the other board.');
+    }
+    const task = interruptAndConfirm(replPort);
+    pendingStop = { port: replPort, task };
+    try {
+        await task;
+    } finally {
+        pendingStop = undefined;
+    }
+}
+
+async function interruptAndConfirm(replPort) {
     if (!samePort(connectionManager.portName, replPort)) {
         throw new Error('Stop requires the selected REPL connection. Open Shell first.');
     }
@@ -30,12 +47,13 @@ async function stopExecution(replPort) {
 // daemon confirms idle REPL before acknowledging connect; an existing owner
 // is interrupted in place. Never switch a different live port implicitly.
 async function ensureStopped(replPort, options = {}) {
-    if (!replPort || /^wss?:/i.test(replPort)) throw new Error('Select a physical MicroPython REPL port.');
+    replPort = normalizeSerialPort(replPort);
+    if (!isSavedUsbPort(replPort)) throw new Error('Select the board’s USB port first.');
     if (connectionManager.isSuspended || connectionManager.isReconnecting)
-        throw new Error('Selected REPL is busy with a serial transfer or reconnect.');
+        throw new Error('Wait for the transfer or reconnect to finish. Then press Stop again.');
     if (connectionManager.isConnected || connectionManager.daemonProcess) {
         if (!samePort(connectionManager.portName, replPort))
-            throw new Error('Another REPL port is owned by Studio. Disconnect it first.');
+            throw new Error('Another REPL port is open. Disconnect Shell first.');
     }
     if (options.sharedSerial === true && (!connectionManager.isConnected || !connectionManager.sharedSerial))
         throw new Error('Open experimental shared serial session first.');
