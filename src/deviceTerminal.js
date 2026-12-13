@@ -27,6 +27,13 @@ async function openDeviceTerminal(_context, devicePort) {
         return;
     }
 
+    // WebREPL is a network protocol, never a pyserial port. Reuse the
+    // WebREPL panel rather than leaking its credential-bearing address to PTY logs.
+    if (/^wss?:/i.test(devicePort)) {
+        await require('./webreplBridge').openWebReplTerminal(_context, devicePort);
+        return;
+    }
+
     if (activeTerminal && samePort(activePort, devicePort)) {
         activeTerminal.show();
         if (connectionManager.isConnected && samePort(connectionManager.portName, devicePort)) {
