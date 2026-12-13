@@ -32,6 +32,7 @@ const groups = {
         "manageDeviceBackups",
         "backupMcuFilesystem",
         "openMcuFilesystemBackups",
+        "browseMcuFilesystemBackups",
         "uploadFileCopies",
         "downloadDeviceFileCopy"
     ],

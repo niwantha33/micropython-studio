@@ -117,6 +117,21 @@ qualification remains separate. The existing Firmware Manager recovery action
 can export compatible manifests into a new local directory; full device restore
 is not introduced here.
 
+**Browse MCU Backups (REG-04C):** Open the VS Code Command Palette or the
+Device Files toolbar and select **MicroPython: Browse MCU Backups**.
+Choose a verified snapshot by board, date, file count and size; browse its
+files/folders, inspect metadata or open a private read-only text preview.
+Compare two snapshots of the same physical MCU and board to see added,
+removed, changed and unchanged entries; select an entry for VS Code's
+side-by-side read-only diff. Binary and large files show size and SHA-256
+instead of unreliable text conversion. The first selected snapshot is the
+baseline. To compare with the current MCU, create a new verified snapshot
+first. The browser works offline, checks integrity before use, excludes
+invalid/incomplete records and reports its 200-folder scan limit. Export
+creates a separate local directory and never writes to the MCU. Text
+previews are limited to 128 KiB and require explicit privacy consent.
+
+
 ## Native VS Code debugging and memory diagnostics
 
 - **MCU Project and MCU Runtime:** project-scoped board and saved port details, passive connection state and timestamped heap snapshots from the existing analyzer. Refreshing these views does not probe the MCU. Third-party Python views can be hidden manually.

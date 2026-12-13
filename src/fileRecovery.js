@@ -40,6 +40,7 @@ function assertTransferReady(scope, connection, { disposed, trusted, debugActive
 }
 
 function registerFileRecovery(context, { connection, queue, getSelection, refresh, output }) {
+    require('./backupBrowser').registerBackupBrowser(context);
     const store = new BackupStore(path.join(context.globalStorageUri.fsPath, 'mcu-file-backups-v1'));
     const writer = createGuardedWriter(connection, store);
     let generation = 0, disposed = false, busy = false;
@@ -180,7 +181,10 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             const bytes = entries.reduce((sum,e) => sum + (e.type === 'file' ? e.size : 0),0);
             const action = await vscode.window.showInformationMessage(
                 'Verified MCU backup: ' + count + ' files, ' + bytes + ' bytes; backup.json saved on this PC.',
-                'Open Backup Folder');
+                'Browse Backups', 'Open Backup Folder');
+            if (action === 'Browse Backups') {
+                await vscode.commands.executeCommand('micropython-ide.browseMcuFilesystemBackups');
+            }
             if (action === 'Open Backup Folder') {
                 await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(backup.file));
             }
