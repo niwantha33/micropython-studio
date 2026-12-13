@@ -42,6 +42,27 @@ suite('Firmware binary preflight', () => {
         const good = Buffer.concat([block(family, 1, 2, 0x10000100), block(family, 0, 2)]);
         assert.strictEqual(verifyUf2(good, 'RPI_PICO_W').blocks, 2);
     });
+    test('distribution audit accepts only canonical RP2350-E10 preamble, not managed flash', () => {
+        const { validateBinary } = require('./qualification/firmware-distribution.cjs');
+        const preamble = block(0xe48bff57, 0, 2, 0x10ffff00);
+        preamble.writeUInt32LE(0xa000, 8);
+        preamble.fill(0xef, 32, 288);
+        preamble.writeUInt32LE(0x9957e304, 288);
+        const arm = block(0xe48bff59);
+        const image = Buffer.concat([preamble, arm]);
+        for (const board of ['RPI_PICO2', 'RPI_PICO2_W']) {
+            assert.strictEqual(validateBinary(image, board).blocks, 1);
+            assert.throws(() => verifyUf2(image, board));
+            assert.throws(() => validateBinary(preamble, board));
+            assert.throws(() => validateBinary(Buffer.concat([preamble, preamble, arm]), board));
+            assert.throws(() => validateBinary(Buffer.concat([preamble, block(0xe48bff56)]), board));
+            for (const offset of [0,8,12,16,20,24,32,287,288,292,508]) {
+                const changed = Buffer.from(image); changed[offset] ^= 1;
+                assert.throws(() => validateBinary(changed, board));
+            }
+        }
+        assert.throws(() => validateBinary(image, 'RPI_PICO_W'));
+    });
     test('ESP simple profile rejects wrong chip and boot offset', () => {
         for (const [name, id, offset] of [['esp32',0,'0x1000'],['esp32s2',2,'0x1000'],
             ['esp32s3',9,'0x0'],['esp32c3',5,'0x0']]) {
