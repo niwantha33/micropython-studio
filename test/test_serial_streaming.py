@@ -50,7 +50,7 @@ class FakeSerial:
         elif data == b'\x04':
             reply = b'\x04ready \xc3\xa9\r\n\x04\x04>'
         elif data == b'\r\x02':
-            reply = b'>>>'
+            reply = b'>>> '
         if reply:
             with self.daemon._rx_lock:
                 self.daemon._rx_queue.extend(reply)
@@ -66,6 +66,63 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         self.daemon.serial = self.port
         self.events = []
         self.daemon.send_event = lambda name, data: self.events.append((name, data))
+
+    def test_first_connection_interrupts_boot_loop_and_proves_idle(self):
+        class StartupPort:
+            def __init__(self):
+                self.writes = []
+                self.rx = bytearray(b"stale >>> ")
+                self.running = True
+            @property
+            def in_waiting(self):
+                return len(self.rx)
+            def reset_input_buffer(self):
+                self.rx.clear()
+            def write(self, data):
+                self.writes.append(data)
+                if data == b'\x03':
+                    self.running = False
+                elif data == b'\r\x01' and not self.running:
+                    self.rx.extend(b'KeyboardInterrupt\r\nraw REPL; CTRL-B to exit\r\n>')
+                elif data == b'\r\x02':
+                    self.rx.extend(b'\r\n>>> ')
+                return len(data)
+            def read(self, size):
+                # Deliberately fragment both prompts.
+                chunk = bytes(self.rx[:min(size, 3)])
+                del self.rx[:len(chunk)]
+                return chunk
+        port = StartupPort()
+        self.daemon.serial = port
+        self.daemon._initial_idle_repl(timeout=0.2)
+        self.assertFalse(port.running)
+        self.assertEqual(port.writes, [b'\x03', b'\x03', b'\r\x01', b'\r\x02'])
+        self.assertNotIn(b'\x04', port.writes)
+        class Unresponsive(StartupPort):
+            def write(self, data):
+                self.writes.append(data)
+                return len(data)
+        self.daemon.serial = Unresponsive()
+        with self.assertRaises(TimeoutError):
+            self.daemon._initial_idle_repl(timeout=0.02)
+        self.assertNotIn(b'\r\x02', self.daemon.serial.writes)
+
+    def test_explicit_stop_requests_fresh_friendly_prompt_only_when_not_raw(self):
+        self.daemon.interrupt(ensure_prompt=True)
+        self.assertEqual(self.port.writes, [b'\x03', b'\x03', b'\r'])
+        self.port.writes.clear()
+        self.daemon.in_raw_repl = True
+        self.daemon.interrupt(ensure_prompt=True)
+        self.assertEqual(self.port.writes, [b'\x03', b'\x03'])
+
+    def test_foreground_missing_friendly_prompt_is_failure(self):
+        self.daemon.exit_raw_repl = lambda: False
+        self.daemon.process_command({"action": "run_in_terminal", "code": "print(1)"})
+        self.daemon._foreground_thread.join(3)
+        results = [msg for evt, msg in self.events if evt == "terminal_run_finished"]
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]["success"])
+        self.assertFalse(results[0]["prompt_confirmed"])
 
     def test_explicit_stop_uses_two_ctrl_c_bytes_without_reset(self):
         self.daemon.interrupt()
@@ -93,7 +150,7 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
     def test_stdin_ctrl_c_interrupts_a_blocked_raw_query_without_serial_lock(self):
         self.daemon.enter_raw_repl = lambda: None
         self.daemon._do_raw_paste = lambda code: None
-        self.daemon.exit_raw_repl = lambda: None
+        self.daemon.exit_raw_repl = lambda: True
         original = self.port.write
 
         def write(data):
@@ -158,7 +215,7 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         uploaded = []
         self.daemon.enter_raw_repl = lambda: self.daemon.interrupt()
         self.daemon._do_raw_paste = lambda code: uploaded.append(code)
-        self.daemon.exit_raw_repl = lambda: None
+        self.daemon.exit_raw_repl = lambda: True
         self.daemon.process_command({'action': 'run_in_terminal', 'code': 'loop()'})
         self.daemon._foreground_thread.join(1)
         self.assertEqual(uploaded, [])
@@ -217,7 +274,7 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         # Simulate a continuously running device after raw-paste accepted.
         self.daemon.enter_raw_repl = lambda: None
         self.daemon._do_raw_paste = lambda code: None
-        self.daemon.exit_raw_repl = lambda: None
+        self.daemon.exit_raw_repl = lambda: True
         old_write = self.port.write
 
         def write(data):
@@ -261,7 +318,7 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
     def test_busy_foreground_rejects_other_raw_operations_without_deadlock(self):
         self.daemon.enter_raw_repl = lambda: None
         self.daemon._do_raw_paste = lambda code: None
-        self.daemon.exit_raw_repl = lambda: None
+        self.daemon.exit_raw_repl = lambda: True
         stop = __import__("threading").Event()
         self.daemon._stream_raw_execution = lambda: stop.wait(2)
         self.daemon.process_command({"action": "run_in_terminal", "code": "loop()"})

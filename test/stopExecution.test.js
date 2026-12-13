@@ -4,13 +4,14 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-function controller(state, interrupt) {
+function controller(state, interrupt, connection = {}) {
     const actions = [];
     const module = { exports: {} };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/stopExecution.js'), 'utf8'), {
         module, exports: module.exports,
         require(name) {
-            if (name === './connectionManager') return { portName: 'COM7',
+            if (name === './connectionManager') return { portName: 'COM7', isConnected: true,
+                connect: async port => { actions.push('connect:' + port); }, ...connection,
                 observeStop: () => ({ wait: Promise.resolve(), cancel() {} }), interrupt: async () => {
                 actions.push('interrupt');
                 await interrupt?.();
@@ -20,7 +21,7 @@ function controller(state, interrupt) {
             return require('../src/devicePortSelection');
         }
     });
-    return { stop: module.exports.stopExecution, actions };
+    return { stop: module.exports.stopExecution, ensureStopped: module.exports.ensureStopped, actions };
 }
 
 suite('Explicit Stop ordering', () => {
@@ -34,6 +35,16 @@ suite('Explicit Stop ordering', () => {
         assert.ok(stop !== -1 && disconnected > stop,
             'Stop must run independently of the debug CDC bridge');
         assert.ok(handler.includes("executeCommand('micropython-ide.stopRun')"));
+    });
+    test('Stop without an open shell connects once, existing owner is interrupted, other port is rejected', async () => {
+        const initial = controller({status:'detached'}, null, {isConnected:false});
+        await initial.ensureStopped('COM7');
+        assert.deepStrictEqual(initial.actions,['connect:COM7']);
+        const existing = controller({status:'detached'});
+        await existing.ensureStopped('COM7');
+        assert.deepStrictEqual(existing.actions,['interrupt']);
+        await assert.rejects(existing.ensureStopped('COM8'), /Another REPL/);
+        await assert.rejects(existing.ensureStopped('COM7',{sharedSerial:true}), /shared serial/);
     });
     test('only releases a known debug pause after the REPL interrupt is delivered', async () => {
         let release;

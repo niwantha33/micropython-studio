@@ -1010,18 +1010,12 @@ function activate(context) {
     // Hard Reset is a separate, explicit command and remains available.
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.stopRun', async () => {
-            if (connectionManager.isConnected && !connectionManager.isSuspended &&
-                !connectionManager.isReconnecting && samePort(connectionManager.portName, gRemoteDevicePort)) {
-                try {
-                    await require('./stopExecution').stopExecution(gRemoteDevicePort);
-                    outputChannel.appendLine('[REPL] Stop complete. MCU returned to the REPL.');
-                } catch (err) {
-                    vscode.window.showErrorMessage('Stop failed: ' + err.message);
-                }
-            } else {
-                vscode.window.showWarningMessage(
-                    'No active REPL owns the device. Open Shell or wait for the current serial transfer to finish.'
-                );
+            try {
+                if (gDeviceFirmware === 'CircuitPython') throw new Error('This Stop command requires MicroPython.');
+                await require('./stopExecution').ensureStopped(gRemoteDevicePort);
+                outputChannel.appendLine('[REPL] Stop complete. MCU returned to the REPL.');
+            } catch (err) {
+                vscode.window.showErrorMessage('Stop failed: ' + err.message);
             }
         })
     );

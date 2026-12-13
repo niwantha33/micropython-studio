@@ -178,5 +178,12 @@ suite('Native DAP workflow and real target scopes', () => {
         assert.ok(!bridge.includes('verifyUploadedPumpFile('));
         assert.ok(!native.includes('connectionManager.runInTerminal('));
         assert.ok(native.includes('Attach does not automatically execute main.py'));
+        const start = native.indexOf("case 'attach':");
+        const idle = native.indexOf("await require('./stopExecution').ensureStopped",start);
+        const attach = native.indexOf('connectNativeDebugger(this.context',start);
+        assert.ok(start >= 0 && idle > start && attach > idle);
+        const legacy = bridge.indexOf('async function startDebugger');
+        assert.ok(bridge.indexOf("await require('./stopExecution').ensureStopped(replPort)",legacy) <
+            bridge.indexOf('openDebuggerPanel(context, portInput.trim()',legacy));
     });
 });

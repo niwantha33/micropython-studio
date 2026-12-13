@@ -10,8 +10,9 @@ suite('Passive and reliable MicroPython REPL', () => {
     const daemon = fs.readFileSync(path.join(root, 'src', 'mpy_daemon.py'), 'utf8');
     const extension = fs.readFileSync(path.join(root, 'src', 'extension.js'), 'utf8');
 
-    test('opening the terminal does not send unsolicited Ctrl-C or run os.uname', () => {
-        assert.ok(terminal.includes('no reset or interrupt sent'));
+    test('only a first physical connection interrupts startup code; terminal does not run probes', () => {
+        assert.ok(terminal.includes('first connection stops startup code; no reset'));
+        assert.ok(daemon.includes('self._initial_idle_repl()'));
         assert.ok(!terminal.includes('os.uname()'));
         assert.ok(!terminal.includes('connectionManager.write(\'\\r\\x03'));
         assert.ok(!terminal.includes('setTimeout('));
