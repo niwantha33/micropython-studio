@@ -195,13 +195,14 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
                 if (name === 'vscode') return { ViewColumn: { One: 1 }, Uri: { file: p => p },
                     window: { createWebviewPanel() { created++; return panel; } } };
                 if (name === './webreplClient') return { WebReplClient: class { disconnect() { disconnected++; } } };
+                if (name === './wirelessCredentials') return {lookupEndpoint:()=>({ip:'192.0.2.10',password:'fixture'}),onRevoked:()=>()=>{}};
                 if (name === './commonFxn' || name === './deviceSecrets' || name === './pathSafety') return {};
                 return require(name);
             }
         });
         const { openWebReplTerminal, hasWebReplConsole } = module.exports;
         const context = { extensionPath: '/fixture' };
-        const port = 'ws:192.0.2.10,fixture';
+        const port = 'ws:192.0.2.10';
         await openWebReplTerminal(context, port);
         await openWebReplTerminal(context, port);
         assert.strictEqual(created, 1);
@@ -298,14 +299,15 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
                     createWebviewPanel(){created++;return panel;},showWarningMessage(){warnings++;}
                 }};
                 if(name==='./webreplClient')return {WebReplClient:class{disconnect(){}}};
+                if(name==='./wirelessCredentials')return {lookupEndpoint:()=>({ip:'board.local',password:'fixture'}),onRevoked:()=>()=>{}};
                 if(['./commonFxn','./deviceSecrets','./pathSafety'].includes(name))return {};
                 return require(name);
             }
         });
-        const api=module.exports,port='ws:board.local,fixture',context={extensionPath:'/fixture'};
+        const api=module.exports,port='ws:board.local',context={extensionPath:'/fixture'};
         const release=api.reserveNetworkOperation(port);
         try{
-            assert.throws(()=>api.reserveNetworkOperation('ws:BOARD.local,other'),/Close the WebREPL/);
+            assert.throws(()=>api.reserveNetworkOperation('ws:BOARD.local'),/Close the WebREPL/);
             await api.openWebReplTerminal(context,port);
             assert.strictEqual(created,0);
             assert.strictEqual(warnings,1);
@@ -326,14 +328,14 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
                 if(name==='./connectionManager')return manager;
                 if(name==='./environmentUse')return {beginUse:()=>()=>{}};
                 if(name==='./webreplBridge')return {reserveNetworkOperation(port){
-                    assert.strictEqual(port,'ws:board.local,fixture');
+                    assert.strictEqual(port,'ws:board.local');
                     assert.strictEqual(owned,false);owned=true;claims++;
                     return ()=>{owned=false;releases++;};
                 }};
                 return require(name);
             }
         });
-        const queue=module.exports,port='ws:board.local,fixture';
+        const queue=module.exports,port='ws:board.local';
         await assert.rejects(queue.run(async()=>{assert.ok(owned);throw Error('fixture failure');},'probe',true,port),/fixture failure/);
         assert.strictEqual(await queue.run(async()=>{assert.ok(owned);return 42;},'probe',true,port),42);
         assert.strictEqual(claims,2);assert.strictEqual(releases,2);assert.strictEqual(owned,false);
