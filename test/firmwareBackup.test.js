@@ -62,3 +62,99 @@ suite('Firmware backup and recovery',()=>{
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
 });
+
+suite('REG-04A/B connected full MCU backup',()=>{
+    const { readSnapshot, request, backupConnectedMcu, CHUNK, PAGE } = require('../src/fullMcuBackup');
+    const { readRecord, createVerifiedBackup } = require('../src/firmwareBackup');
+    const { PROBE } = require('../src/firmwareRuntime');
+    const guard=()=>{};
+    const bytes=Buffer.alloc(CHUNK+23,0x80);
+    const dirs={'/':[['boot.py','F',0],['lib','D',0]],'/lib':[['binary.mpy','F',bytes.length]]};
+    function fixture(op,remote,offset){
+        if(op==='list') return [dirs[remote].length,dirs[remote].slice(offset,offset+PAGE)];
+        const data=remote==='/boot.py'?Buffer.alloc(0):bytes;
+        return [data.length,data.subarray(offset,offset+CHUNK).toString('hex')];
+    }
+    test('standalone commands are contributed and registered through the recovery session',()=>{
+        const pkg=require('../package.json');
+        const ui=fs.readFileSync(path.join(__dirname,'../src/fileRecovery.js'),'utf8');
+        for(const id of ['backupMcuFilesystem','openMcuFilesystemBackups']){
+            assert.ok(pkg.contributes.commands.some(c=>c.command==='micropython-ide.'+id));
+            assert.ok(ui.includes("registerCommand('micropython-ide."+id+"'"));
+        }
+        assert.ok(ui.includes("run(session, 'Full MCU filesystem backup'"));
+        assert.ok(ui.includes('token.isCancellationRequested'));
+    });
+    test('bounded reads retain nested binary data, directories and zero-byte files',async()=>{
+        const calls=[];
+        const entries=await readSnapshot(async (...args)=>{calls.push(args);return fixture(...args);},guard);
+        assert.strictEqual(entries.length,3);
+        assert.strictEqual(entries[0].size,0);
+        assert.strictEqual(entries[1].type,'directory');
+        assert.deepStrictEqual(Buffer.from(entries[2].data,'base64'),bytes);
+        assert.ok(calls.some(c=>c[0]==='read'&&c[2]===CHUNK));
+        assert.strictEqual(entries[2].sha256,hash(bytes));
+    });
+    test('directory pagination does not omit entries',async()=>{
+        const names=Array.from({length:PAGE+1},(_,i)=>['f'+i.toString().padStart(2,'0'),'F',0]);
+        const entries=await readSnapshot(async (op,_remote,offset)=>
+            op==='list'?[names.length,names.slice(offset,offset+PAGE)]:[0,''],guard);
+        assert.strictEqual(entries.length,PAGE+1);
+    });
+    test('unsafe names, changed sizes, incomplete chunks and limit violations fail closed',async()=>{
+        await assert.rejects(readSnapshot(async()=>[1,[['../x','F',0]]],guard),/Invalid MCU entry|Unsupported/);
+        await assert.rejects(readSnapshot(async()=>[1,[['x','F',4194305]]],guard),/4 MiB/);
+        await assert.rejects(readSnapshot(async(op)=>op==='list'?[1,[['x','F',2]]]:[2,'01'],guard),/incomplete/);
+        await assert.rejects(readSnapshot(async(op)=>op==='list'?[1,[['x','F',0]]]:[1,''],guard),/changed/);
+        await assert.rejects(readSnapshot(async(op,_p,offset)=>op==='list'?
+            [offset?PAGE+2:PAGE+1,Array.from({length:PAGE},(_,i)=>['f'+i,'F',0])]:[0,''],guard),/Directory changed/);
+    });
+    test('request validates same MCU and never uses a write operation',async()=>{
+        const fake={runCodeSilently:async code=>{
+            assert.ok(code.includes('with open(p,"rb")'));
+            assert.ok(!/os\.(remove|rename|mkdir)|machine\.reset|open\(p,"wb"\)/.test(code));
+            const tag=code.match(/MPS_SNAPSHOT_[0-9a-f]+=/)[0];
+            return {stdout:tag+JSON.stringify(['ffffffff',[0,'']])};
+        }};
+        await assert.rejects(request(fake,'read','/a',0,deviceId,guard),/Different physical MCU/);
+    });
+    test('same-board two-pass readback creates private checksum manifest with no raw UID',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-full-backup-'));
+        let passes=0;
+        const runtime={implementation:'micropython',version:[1,30,0],machine:'ESP32C3 module with ESP32C3',release:'1.30.0',uid,debug_present:false};
+        const connection={runCodeSilently:async code=>{
+            if(code===PROBE)return {stdout:'MPS_FW_ID='+JSON.stringify(runtime)};
+            const tag=code.match(/MPS_SNAPSHOT_[0-9a-f]+=/)[0];
+            const remote=JSON.parse(code.match(/ p=(.*)\n/)[1]);
+            const offset=Number(code.match(/ offset=(\d+)/)[1]);
+            const op=code.includes('names=[]')?'list':'read';
+            if(op==='list'&&remote==='/'&&offset===0)passes++;
+            return {stdout:tag+JSON.stringify([uid,fixture(op,remote,offset)])};
+        }};
+        try{
+            const backup=await backupConnectedMcu({connection,root,guard});
+            assert.strictEqual(passes,2);
+            const saved=await readRecord(backup.file);
+            assert.strictEqual(saved.board,'esp32c3');
+            assert.strictEqual(saved.deviceId,deviceId);
+            assert.strictEqual(saved.intent.kind,'manual-filesystem-backup');
+            assert.ok(!fs.readFileSync(backup.file,'utf8').includes(uid));
+            assert.strictEqual(saved.entries[2].sha256,hash(bytes));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('changing snapshot and cancellation never produce a completed backup',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-full-backup-'));
+        try{
+            let reads=0;
+            const before={deviceId};
+            await assert.rejects(createVerifiedBackup({root,before,board:'esp32c3',intent:{kind:'manual'},guard,
+                readSnapshot:async()=>++reads===1?example():[]}),/changed during backup/);
+            assert.deepStrictEqual(fs.readdirSync(root),[]);
+            let cancelled=false;
+            await assert.rejects(createVerifiedBackup({root,before,board:'esp32c3',intent:{kind:'manual'},
+                guard:()=>{if(cancelled)throw Error('Backup cancelled');},
+                readSnapshot:async()=>{cancelled=true;return example();}}),/cancelled/);
+            assert.deepStrictEqual(fs.readdirSync(root),[]);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+});

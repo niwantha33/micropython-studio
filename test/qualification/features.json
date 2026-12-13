@@ -212,7 +212,7 @@
         "src/firmwareArtifact.js",
         "src/firmwareBinary.js",
         "src/firmwareRuntime.js",
-        "src/firmwareBackup.js",
+        "src/firmwareBackup.js", "src/fullMcuBackup.js", "src/fileRecovery.js",
         "src/firmwareOperation.js",
         "src/debug_firmware.json",
         "src/fast_port_scan.py",

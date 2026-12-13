@@ -148,7 +148,60 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             if (!disposed) void vscode.window.showErrorMessage('MCU backup: ' + error.message);
         } finally { busy = false; }
     }
-    context.subscriptions.push(vscode.commands.registerCommand('micropython-ide.manageDeviceBackups', manage),
+    async function backupFilesystem() {
+        if (busy) return;
+        busy = true;
+        try {
+            const session = capture();
+            if (session.scope.deviceRoot !== '/') throw new Error('Full backup requires the root MicroPython filesystem.');
+            const consent = await vscode.window.showWarningMessage(
+                'Create a full MCU filesystem backup on this PC? Confirm the selected USB board is idle. ' +
+                'Do not use Shell, reset or disconnect during the backup. Raw REPL may interrupt running code. ' +
+                'Two read-only passes are required (up to 4 MiB and 512 entries). ' +
+                'The backup includes private device files, potentially including Wi-Fi credentials. Keep it private. ' +
+                'This does not back up the firmware or raw flash.',
+                { modal: true }, 'Create Backup');
+            if (consent !== 'Create Backup') return;
+            assertSession(session);
+            const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+            const backup = await vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification, title: 'Verifying MCU filesystem backup',
+                cancellable: true
+            }, async (_progress, token) => {
+                const guard = () => {
+                    if (token.isCancellationRequested) throw new Error('Backup cancelled');
+                    assertSession(session);
+                };
+                return run(session, 'Full MCU filesystem backup', () =>
+                    require('./fullMcuBackup').backupConnectedMcu({connection,root,guard}));
+            });
+            const entries = backup.record.entries;
+            const count = entries.filter(e => e.type === 'file').length;
+            const bytes = entries.reduce((sum,e) => sum + (e.type === 'file' ? e.size : 0),0);
+            const action = await vscode.window.showInformationMessage(
+                'Verified MCU backup: ' + count + ' files, ' + bytes + ' bytes; backup.json saved on this PC.',
+                'Open Backup Folder');
+            if (action === 'Open Backup Folder') {
+                await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(backup.file));
+            }
+        } catch (error) {
+            if (!disposed) void vscode.window.showErrorMessage('MCU filesystem backup: ' + error.message);
+        } finally { busy = false; }
+    }
+    async function openFilesystemBackups() {
+        try {
+            if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before opening device backups.');
+            const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+            await fs.promises.mkdir(root,{recursive:true,mode:0o700});
+            await vscode.commands.executeCommand('revealFileInOS',vscode.Uri.file(root));
+        } catch (error) {
+            if (!disposed) void vscode.window.showErrorMessage('MCU filesystem backup: ' + error.message);
+        }
+    }
+    context.subscriptions.push(
+        vscode.commands.registerCommand('micropython-ide.backupMcuFilesystem', backupFilesystem),
+        vscode.commands.registerCommand('micropython-ide.openMcuFilesystemBackups', openFilesystemBackups),
+        vscode.commands.registerCommand('micropython-ide.manageDeviceBackups', manage),
         vscode.debug.onDidStartDebugSession(invalidate),
         vscode.workspace.onDidChangeWorkspaceFolders(invalidate),
         new vscode.Disposable(() => {
