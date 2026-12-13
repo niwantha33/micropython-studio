@@ -84,4 +84,4 @@ async function probeRuntime(port, expectedUsb, guard = () => {}) {
     await check();
     return parseRuntime(stdout);
 }
-module.exports = { parseRuntime, runtimeMatchesBoard, verifyRuntime, probeRuntime };
+module.exports = { parseRuntime, runtimeMatchesBoard, verifyRuntime, probeRuntime, PROBE };
