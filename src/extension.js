@@ -119,10 +119,15 @@ async function updateDebugAdapterStatusBar() {
         saved = await getConfigValue(configPath, 'debug', 'adapter_port') ||
             await getConfigValue(configPath, 'debug', 'port') || '';
     } catch (_) { /* No active project yet. */ }
+    if (connectionManager.sharedSerial && connectionManager.isConnected) {
+        debugAdapterStatusBarItem.text = '$(debug-alt) Shared: ' + connectionManager.portName;
+        debugAdapterStatusBarItem.tooltip = 'Active shared serial debugger; no dedicated adapter is used.';
+        return;
+    }
     debugAdapterStatusBarItem.text = saved
         ? '$(debug-alt) Debug: ' + saved : '$(debug-alt) Adapter';
     debugAdapterStatusBarItem.tooltip = saved
-        ? 'Debugger CDC: ' + saved + ' (separate from REPL). Click to configure.'
+        ? 'Saved debugger CDC: ' + saved + ' (not verified by this status). Click to configure.'
         : 'Configure dedicated debugger CDC port in device.cfg.';
 }
 
@@ -1007,7 +1012,7 @@ function activate(context) {
             }
             // Do not log raw backend arguments: wireless ports contain WebREPL passwords.
 
-            await wsQueue.run(() => _spawnAsync(venvPython, runArgs), `Run ${currentTarget} Script`);
+            await wsQueue.run(() => _spawnAsync(venvPython, runArgs, { queueOwnsHandoff: true }), `Run ${currentTarget} Script`, false, runPort);
         })
     );
 
@@ -1498,6 +1503,15 @@ function activate(context) {
                 { placeHolder: 'Select exact board and firmware channel — no automatic flashing' });
             if (!pick) return;
             const board = pick.board;
+            if (pick.kind === 'unavailable') {
+                const action = await vscode.window.showWarningMessage(
+                    board.label + ': No published board-specific debugger firmware is available. Do not substitute another board image. Experimental local builds require separate verification.',
+                    { modal: true }, 'View firmware availability');
+                if (action === 'View firmware availability') {
+                    await vscode.env.openExternal(vscode.Uri.parse(pick.page));
+                }
+                return;
+            }
             const approved = pick.kind === 'approved';
             const message = approved
                 ? `${board.label}: Hardware-tested, version-pinned firmware release. Studio verifies SHA-256 before saving to host storage. Verify the physical board and back up device files before manual flashing. Studio never flashes debugger firmware automatically.`
@@ -1607,6 +1621,7 @@ function activate(context) {
             if (!connectionManager.sharedSerial) return;
             try {
                 await connectionManager.disconnect();
+                await updateDebugAdapterStatusBar();
                 vscode.window.showInformationMessage('Shared serial disconnected. Reset the board before reconnecting.');
             } catch (error) { vscode.window.showErrorMessage(error.message); }
         }),
