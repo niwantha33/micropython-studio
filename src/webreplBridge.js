@@ -130,6 +130,9 @@ async function openWebReplTerminal(context, devicePort) {
 
     // Connect WebREPL in extension host
     const client = new WebReplClient(ip, password);
+    let disposed=false;
+    const credentialCurrent=()=>!disposed&&vscode.workspace?.isTrusted!==false&&
+        require('./wirelessCredentials').lookupEndpoint('ws:'+ip)?.password===password;
     const unsubscribe = require('./wirelessCredentials').onRevoked(host=>{
         if(host===ip.toLowerCase())panel.dispose();
     });
@@ -316,10 +319,15 @@ async function openWebReplTerminal(context, devicePort) {
     // otherwise fast TCP errors/auth status arrive before UI is ready.
     let uiReady = false;
     panel.webview.onDidReceiveMessage((msg) => {
+        if (disposed) return;
         if (msg.type === 'ready') {
             if (uiReady) return;
             uiReady = true;
             panel.webview.postMessage({type:'status', state:'connecting', ip});
+            if (!credentialCurrent()) {
+                panel.webview.postMessage({type:'status',state:'disconnected',reason:'Wireless credential changed. Reopen WebREPL.'});
+                return;
+            }
             client.connect();
             return;
         }
@@ -328,6 +336,10 @@ async function openWebReplTerminal(context, devicePort) {
             binaryState = 0;
             incomingBuf = Buffer.alloc(0);
             panel.webview.postMessage({type:'status', state:'connecting', ip});
+            if (!credentialCurrent()) {
+                panel.webview.postMessage({type:'status',state:'disconnected',reason:'Wireless credential changed. Reopen WebREPL.'});
+                return;
+            }
             client.connect();
             return;
         }
@@ -364,6 +376,7 @@ async function openWebReplTerminal(context, devicePort) {
 
     activePanels.set(ip.toLowerCase(), panel);
     panel.onDidDispose(() => {
+        disposed=true;
         if (activePanels.get(ip.toLowerCase()) === panel) activePanels.delete(ip.toLowerCase());
         unsubscribe();
         client.disconnect();
