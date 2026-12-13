@@ -109,9 +109,9 @@ function withBackendReservation(args) {
     if (!isBackend(args[1])) return args;
     const result = [...args];
     const options = result[2];
-    const configured = backendLaunchOptions(result[1],
+    const configured = require('./wirelessCredentials').backendCredentialOptions(result[1],backendLaunchOptions(result[1],
         typeof options === 'object' && options !== null ? options : {},
-        require('./connectionManager'));
+        require('./connectionManager')));
     if (typeof options === 'function') result.splice(2, 0, configured);
     else result[2] = configured;
     return result;
