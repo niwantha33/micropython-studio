@@ -181,13 +181,13 @@ async function _buildRunPortOptions() {
     const ip = await getConfigValue(cfgPath, 'remote', 'webrepl_ip');
     const password = await getDeviceSecret(cfgPath, 'webrepl_password');
 
-    if (enabled !== 'true' || !ip) return null;
+    if (enabled !== 'true' || !ip || !password) return null;
 
     const items = [];
     if (isSavedUsbPort(savedCom)) {
         items.push({ label: `[OK] USB — ${savedCom}`, port: savedCom });
     }
-    items.push({ label: `[OK] Wi-Fi — ${ip}`, port: `ws:${ip},${password || ''}` });
+    items.push({ label: `[OK] Wi-Fi — ${ip}`, port: require('./wirelessCredentials').bindEndpoint(cfgPath,ip,password) });
     return items;
 }
 
