@@ -93,6 +93,21 @@ function validateRelease(meta,p){
 }
 function validateBinary(bytes,board){
     if(board==='ESP32_GENERIC_S3')return verifyEspBin(bytes,'esp32s3','0x0');
+    // Audit-only support for the exact SDK RP2350-E10 absolute preamble.
+    // The full artifact hash is checked before this function; the ordinary
+    // managed-flash verifier remains unchanged and rejects this format.
+    if (board==='RPI_PICO2'||board==='RPI_PICO2_W') {
+        if (Buffer.isBuffer(bytes)&&bytes.length>=512&&bytes.readUInt32LE(28)===0xe48bff57) {
+            const first=bytes.subarray(0,512);
+            const canonical=Buffer.alloc(512);
+            for (const [offset,value] of [[0,0x0a324655],[4,0x9e5d5157],[8,0xa000],
+                [12,0x10ffff00],[16,256],[20,0],[24,2],[28,0xe48bff57],
+                [288,0x9957e304],[508,0x0ab16f30]]) canonical.writeUInt32LE(value,offset);
+            canonical.fill(0xef,32,288);
+            assert.ok(first.equals(canonical),'Unsupported RP2350-E10 preamble');
+            return verifyUf2(bytes.subarray(512),board);
+        }
+    }
     return verifyUf2(bytes,board);
 }
 async function auditRelease(p){
@@ -206,4 +221,4 @@ async function main(){
     process.exitCode=failed?1:0;
 }
 if(require.main===module)main().catch(()=>{console.error('Firmware audit setup failed');process.exitCode=1;});
-module.exports={profiles,weekly,validateVersion,validateRelease,validateWeekly,versionFields};
+module.exports={profiles,weekly,validateVersion,validateRelease,validateWeekly,versionFields,validateBinary};
