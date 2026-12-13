@@ -230,13 +230,86 @@ be committed, shared or uploaded as CI artifacts.
 - **Memory & Garbage Collection Analyzer:** open `MicroPython: Memory & Garbage Collection Analyzer` or the **Memory & GC** status-bar item. **Sample heap** reads `gc.mem_alloc()` and `gc.mem_free()` without forcing garbage collection. **Collect GC + compare** explicitly runs `gc.collect()`, reports reclaimed bytes and measured collection duration when supported. Export snapshots to CSV, compare observed peaks and growth.
 - **Safe measurements:** the Memory Analyzer uses an already-connected, idle USB REPL or a selected WebREPL endpoint. It refuses competing console connections. Do not sample a busy application; evaluating code via REPL may interrupt user code. Sampling during a native debug session requires explicitly stopping the session first. Heap totals reflect the GC-managed heap, not every RAM allocation or physical memory bank. Rising samples alone do not establish a memory leak.
 
-### Start native debugging
 
-1. Check the [board-specific debugger firmware matrix](https://niwantha33.github.io/micropython-studio/board-support.html) and ensure compatible firmware is already installed on the exact board.
-2. Connect the board's **REPL/upload COM port** normally. Select **Start Debug Session**, or use F5 and choose **MicroPython Studio — Native Debugger**.
-3. When prompted, select the **separate debugger CDC/COM port**. The native debugger only attaches to the frozen debugger; it never uploads Python helper files, overwrites `boot.py`, or flashes firmware.
-4. Set a source breakpoint in a `.py` function. When the firmware confirms its slot, the native Breakpoints pane marks it verified. Use VS Code stepping and inspect Variables/Call Stack. Unmapped source locations remain labelled as such instead of being guessed.
-5. To use the classic debugger/RTA panel by itself, run `MicroPython: Open Legacy Debug & RTA Panel`. Close any existing debug connection before switching modes.
+### Debugging in three steps
+
+```text
+  1. Prepare board             2. Connect                 3. Debug
+  +-------------------+        +-----------------+        +--------------------+
+  | Exact firmware    | -----> | Select USB port | -----> | Set breakpoint     |
+  | Back up MCU files |        | Upload test.py  |        | Start Debug        |
+  +-------------------+        +-----------------+        | Run / Step / Watch |
+                                                         +--------------------+
+```
+
+**Pico family / ESP32-S3 — separate REPL and debug interfaces** (compatible firmware only):
+
+```text
+  VS Code / MicroPython Studio               MCU
+  +--------------------------+              +------------------+
+  | Shell / upload           | <-- USB ---> | REPL interface   |
+  | F5 / DAP / RTA           | <-- USB ---> | Debug interface  |
+  +--------------------------+              | Frozen debugger  |
+                                            +------------------+
+  Pico: one cable, two CDC ports. S3: two physical interfaces.
+```
+
+Select the real REPL port, connect Shell, and upload a small test script.
+Select **MicroPython: Configure Debug Adapter (CDC)** and confirm the
+distinct debug port. Set a breakpoint in a function, start **MicroPython:
+Start Debug Session** (or F5 with the Studio configuration), wait for the
+breakpoint to be verified, then execute the function on the MCU. Use Step
+and Continue and inspect Variables / Call Stack. Attaching does not
+automatically execute the uploaded script.
+
+**ESP32-C3 — experimental shared serial** (matching credit-revision-2 firmware):
+
+```text
+  VS Code / Studio                             ESP32-C3
+  +------------+    +------------------+      +------------------+
+  | Shell      |<-->| Shared serial    | USB  | Shared mux +     |
+  | DAP / RTA  |<-->| daemon / one COM |<---->| frozen debugger  |
+  +------------+    +------------------+      +------------------+
+```
+
+Upload the test script using the normal USB Shell first, leaving an idle
+friendly REPL. Use **MicroPython: Disconnect Device Shell** (closing its
+panel is not enough). Select the physical C3 port and run **MicroPython:
+Connect Shared Serial Debugger (Experimental)**. Confirm only if the exact
+candidate firmware and idle REPL requirements are met. The command starts
+the shared debug session; do not select a second COM or open external
+serial tools. Set a breakpoint, execute the test function from the shared
+Shell and use the debugger controls. After stopping, use **MicroPython:
+Disconnect Shared Serial**, physically reset the MCU and follow the reset
+confirmation instructions before reconnecting.
+
+C3 is experimental and its published debugger preview is not yet available;
+this workflow is for existing qualified-for-test candidate installations,
+not an instruction to flash an arbitrary binary.
+
+**Minimal test file** (`test_debug.py`):
+
+```python
+def calculate(value):
+    result = value * 2  # Set a breakpoint here
+    return result + 1
+
+def run():
+    print(calculate(21))
+```
+
+From the connected Shell, after the breakpoint is verified:
+
+```python
+import test_debug
+test_debug.run()
+```
+
+Expected output after continuing: `43`. The breakpoint must map to the
+uploaded source and be supported by the firmware. If it remains unverified,
+check the matching firmware, source file and selected adapter. Never retry
+an uncertain debug command automatically. For shared serial, use only the
+Studio-owned Shell.
 
 - **Wireless memory and diagnostics (REG-05):** select the MicroPython WebREPL connection, close USB Shell and other WebREPL consoles, stop debugging and running scripts, and use a trusted workspace and isolated network. In Memory & GC select **Sample heap**, **Collect GC + compare** or **WebREPL diagnostics**. Each request requires explicit idle-board consent; the diagnostic verifies authentication, raw REPL entry, runtime identity and return to the friendly prompt, with bounded deadlines and elapsed time. Wireless history separates physical MCU identities even if an IP is reused. Credentials remain in the extension host, not CLI arguments or reports. No background polling, reset, automatic GC or file writes. This is stock unencrypted WebREPL, not WSS/TLS. Other apps, Studio windows and hostname/IP aliases cannot be reserved globally. Hardware qualification is still required.
 
@@ -293,12 +366,13 @@ For best results, start with a simple script first, confirm upload/run works, th
 
 ### Debugger USB connections
 
-The debugger uses a **separate connection from the REPL**. For compatible debugger-enabled **test firmware**, the connection layout is:
+For compatible debugger-enabled **test firmware**, the connection layout is board-specific:
 
 | Board | Project REPL and file upload | Debugger + RTA | USB cables |
 | --- | --- | --- | --- |
 | Pico / Pico W / Pico 2 / Pico 2 W (frozen UF2 candidate) | CDC0 COM | CDC1 COM | One |
 | ESP32-S3 test candidate | Physical Serial/JTAG COM | Physical native-USB debugger COM | Two |
+| ESP32-C3 experimental shared serial | Same physical COM | Same physical COM via shared mux | One |
 
 Firmware must match the exact board. See [board support and firmware status](https://niwantha33.github.io/micropython-studio/board-support.html) for stable versus experimental builds and connection guidance.
 

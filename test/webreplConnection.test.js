@@ -215,6 +215,36 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
         assert.strictEqual(created, 2);
         disposed();
     });
+    test('revoked console cannot reconnect using a captured credential',async()=>{
+        const vm=require('vm'),module={exports:{}};
+        let callback,dispose,revoked,connects=0,disconnects=0,secret='fixture';
+        const panel={webview:{asWebviewUri:()=>'',onDidReceiveMessage(fn){callback=fn;},postMessage(){}},
+            reveal(){},onDidDispose(fn){dispose=fn;},dispose(){dispose();}};
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/webreplBridge.js'),'utf8'),{
+            module,exports:module.exports,Buffer,setTimeout,require(name){
+                if(name==='vscode')return {workspace:{isTrusted:true},ViewColumn:{One:1},Uri:{file:p=>p},window:{createWebviewPanel:()=>panel}};
+                if(name==='./webreplClient')return {WebReplClient:class{connect(){connects++;}disconnect(){disconnects++;}}};
+                if(name==='./wirelessCredentials')return {
+                    lookupEndpoint:()=>secret?{ip:'board.local',password:secret}:null,
+                    onRevoked(fn){revoked=fn;return ()=>{};}
+                };
+                if(['./commonFxn','./deviceSecrets','./pathSafety'].includes(name))return {};
+                return require(name);
+            }
+        });
+        await module.exports.openWebReplTerminal({extensionPath:'/fixture'},'ws:board.local');
+        await callback({type:'ready'});
+        assert.strictEqual(connects,1);
+        secret='rotated';
+        await callback({type:'reconnect'});
+        assert.strictEqual(connects,1);
+        revoked('board.local');
+        await callback({type:'reconnect'});
+        assert.strictEqual(connects,1);
+        assert.strictEqual(disconnects,1);
+        assert.strictEqual(module.exports.hasWebReplConsole('ws:board.local'),false);
+    });
+
     test('wireless memory probes authenticate, require raw reply and restore friendly REPL', async () => {
         const {wirelessMemoryProbe}=require('../src/wirelessMemoryProbe');
         for(const collect of [false,true]){
