@@ -19,7 +19,8 @@ function reserveNetworkOperation(port) {
     if(activePanels.has(key)||networkOperations.has(key))
         throw new Error('Close the WebREPL console before this network operation; the board accepts one WebREPL client at a time.');
     networkOperations.add(key);
-    return ()=>networkOperations.delete(key);
+    let released=false;
+    return ()=>{if(!released){released=true;networkOperations.delete(key);}};
 }
 
 function isSafeHost(host) {
