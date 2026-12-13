@@ -85,11 +85,11 @@
     {
       "id": "esp32-c3",
       "label": "ESP32-C3",
-      "status": "Debugger firmware not available / not hardware validated",
+      "status": "ESP32-C3 shared-serial candidate built; preview publication pending",
       "download_page": "https://github.com/niwantha33/micropython_live_dbg_firmware",
       "artifact_name": null,
       "ready_for_release": false,
-      "notes": "No validated standalone debugger image. Do not flash an image for another board.",
+      "notes": "TEST ONLY candidate built in CI; no published standalone binary or weekly candidate verified. Read distribution documentation; never substitute another board image.",
       "download_url": null
     }
   ],

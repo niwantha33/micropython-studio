@@ -37,8 +37,30 @@ suite('USB identity and pinned firmware integrity', () => {
             'f60599ccbb1e5ede74a87349b21e10a013d80e7b869aa1ee3072b7cdfa072630');
         for (const b of catalog.boards.filter(b => b.id !== 'picow')) assert.throws(() => approvedArtifact(b));
         for (const changed of [{ ...picoW, sha256: '' }, { ...picoW, board_id: 'RPI_PICO2_W' },
-            { ...picoW, channel: 'preview' }, { ...picoW, download_url: 'https://evil.example/file.uf2' }]) {
+            { ...picoW, channel: 'preview' }, { ...picoW, sha256: 'a'.repeat(64) },
+            { ...picoW, source_commit: 'b'.repeat(40) }, { ...picoW, download_url: 'https://evil.example/file.uf2' }]) {
             assert.throws(() => approvedArtifact(changed));
+        }
+    });
+    test('online audit validates published asset metadata and rejects wrong tags, boards and incomplete manifests',()=>{
+        const {profiles,validateRelease,validateVersion,versionFields}=require('./qualification/firmware-distribution.cjs');
+        for(const p of profiles){
+            const names=[p.binary,p.version,p.sums,...(p.guide?[p.guide]:[])];
+            const meta={tag_name:p.tag,draft:false,prerelease:p.preview,
+                assets:names.map(name=>({name,state:'uploaded',size:100,browser_download_url:
+                    'https://github.com/niwantha33/micropython_live_dbg_firmware/releases/download/'+p.tag+'/'+name}))};
+            validateRelease(meta,p);
+            assert.throws(()=>validateRelease({...meta,draft:true},p));
+            assert.throws(()=>validateRelease({...meta,prerelease:!p.preview},p));
+            assert.throws(()=>validateRelease({...meta,assets:meta.assets.slice(1)},p));
+            assert.throws(()=>validateRelease({...meta,assets:[...meta.assets,meta.assets[0]]},p));
+            assert.throws(()=>validateRelease({...meta,assets:meta.assets.map((a,i)=>i?a:{...a,browser_download_url:'https://example.invalid/wrong'})},p));
+            const version=Buffer.from(['board: '+p.board,'source_commit: '+p.source,
+                'micropython_commit: '+'a129b2fba1a3348088c94d0462eef16d20874dea',
+                'sha256: '+p.digest,'transport: '+p.transport].join('\n'));
+            validateVersion(version,p);
+            assert.throws(()=>validateVersion(version,{...p,board:'ESP32_GENERIC_C3'}));
+            assert.throws(()=>versionFields(Buffer.concat([version,Buffer.from('\nboard: duplicate')])));
         }
     });
     test('digest mismatch, missing digest, empty and oversized buffers fail closed', () => {

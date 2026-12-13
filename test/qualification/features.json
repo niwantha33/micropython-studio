@@ -252,7 +252,9 @@
         "src/firmwareRoutes.js",
         "requirements.txt",
         ".github/workflows/ci.yml",
-        "src/firmwareReleasePolicy.js"
+        "src/firmwareReleasePolicy.js",
+        "test/qualification/firmware-distribution.cjs",
+        ".github/workflows/firmware-distribution-audit.yml"
       ],
       "critical": true
     },

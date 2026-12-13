@@ -1,0 +1,159 @@
+'use strict';
+// Read-only online verification. Requires gh authenticated for repository
+// metadata. Release downloads use the production HTTPS downloader without
+// passing GH_TOKEN. No serial, flashing, mutation or publication.
+const assert=require('assert');
+const {execFileSync}=require('child_process');
+const crypto=require('crypto');
+const {firmwareRoutes}=require('../../src/firmwareRoutes');
+const {downloadBytes,verifyBytes,approvedArtifact}=require('../../src/firmwareArtifact');
+const {verifyUf2,verifyEspBin}=require('../../src/firmwareBinary');
+const catalog=require('../../src/debug_firmware.json');
+const REPO='niwantha33/micropython_live_dbg_firmware';
+const ROOT='https://github.com/'+REPO;
+const MAX=16*1024*1024;
+const UPSTREAM='a129b2fba1a3348088c94d0462eef16d20874dea';
+const profiles=[
+    {id:'picow',tag:'v2.6.0',commit:'c705d7f75c2a81aa819e47e81e9438bed7be146d',
+        source:'fa76d1d54fa6dfcfd390c43e363d1a343d5e6825',
+        board:'RPI_PICO_W',binary:'micropython-studio-picow-debugger-v2.6.0.uf2',
+        version:'PicoW-v2.6.0-VERSION.txt',sums:'SHA256SUMS.txt',
+        digest:'f60599ccbb1e5ede74a87349b21e10a013d80e7b869aa1ee3072b7cdfa072630',
+        transport:'PICO_CDC0=REPL_UPLOAD,PICO_CDC1=DEBUGGER',preview:false},
+    {id:'esp32-s3',tag:'v2.6.0-esp32s3-preview',commit:'93ccd4c21eecbf506212d16eb1075aa86b5137d1',
+        source:'bafa3c5aac7fa9a83bafdfa9f7c53f997292c0f4',
+        board:'ESP32_GENERIC_S3',binary:'micropython-studio-esp32s3-debugger-v2.6.0-preview.bin',
+        version:'ESP32S3-v2.6.0-preview-VERSION.txt',sums:'ESP32S3-SHA256SUMS.txt',
+        guide:'ESP32S3-READ-ME-FIRST.txt',
+        digest:'2dcf6b4a9d063a479e5a833b9831ea689d4ce81ac960395eaba2f741ca251da2',
+        transport:'serial-jtag-repl-plus-native-usb-debugger',preview:true}
+];
+const weekly={
+    pico:['Pico/firmware_pico.uf2','RPI_PICO'],
+    picow:['Picow/firmware_pico_w.uf2','RPI_PICO_W'],
+    pico2:['Pico2/firmware_pico2.uf2','RPI_PICO2'],
+    pico2w:['Pico2w/firmware_pico2_w.uf2','RPI_PICO2_W'],
+    'esp32-s3':['ESP32S3/firmware_esp32s3.bin','ESP32_GENERIC_S3']
+};
+const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+function gh(endpoint,raw=false){
+    return execFileSync('gh',['api','--method','GET','-H',
+        raw?'Accept: application/vnd.github.raw+json':'Accept: application/vnd.github+json',endpoint],
+        {timeout:60000,maxBuffer:MAX,windowsHide:true,stdio:['ignore','pipe','pipe']});
+}
+function api(endpoint){return JSON.parse(gh('repos/'+REPO+'/'+endpoint).toString('utf8'));}
+function raw(path,commit){assert.match(commit,/^[a-f0-9]{40}$/);return gh('repos/'+REPO+'/contents/'+path+'?ref='+commit,true);}
+function versionFields(bytes){
+    assert.ok(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=65536);
+    const out=Object.create(null);
+    for(const line of bytes.toString('utf8').trim().split(/\r?\n/)){
+        const i=line.indexOf(': ');
+        assert.ok(i>0,'Invalid VERSION field');
+        const field=line.slice(0,i);
+        assert.ok(!Object.hasOwn(out,field),'Duplicate VERSION field');
+        out[field]=line.slice(i+2);
+    }
+    return out;
+}
+function validateVersion(bytes,{board,source,digest,transport}){
+    const fields=versionFields(bytes);
+    assert.strictEqual(fields.board,board);
+    assert.strictEqual(fields.source_commit,source);
+    assert.strictEqual(fields.micropython_commit,UPSTREAM);
+    assert.strictEqual(fields.sha256,digest);
+    assert.strictEqual(fields.transport,transport);
+}
+function validateRelease(meta,p){
+    assert.strictEqual(meta.tag_name,p.tag);
+    assert.strictEqual(meta.draft,false);
+    assert.strictEqual(meta.prerelease,p.preview);
+    const names=[p.binary,p.version,p.sums,...(p.guide?[p.guide]:[])];
+    assert.ok(Array.isArray(meta.assets)&&meta.assets.length===names.length);
+    for(const name of names){
+        const matches=meta.assets.filter(a=>a.name===name);
+        assert.strictEqual(matches.length,1);
+        const asset=matches[0];
+        assert.strictEqual(asset.state,'uploaded');
+        assert.ok(Number.isSafeInteger(asset.size)&&asset.size>0&&asset.size<=MAX);
+        assert.strictEqual(asset.browser_download_url,ROOT+'/releases/download/'+p.tag+'/'+name);
+    }
+}
+function validateBinary(bytes,board){
+    if(board==='ESP32_GENERIC_S3')return verifyEspBin(bytes,'esp32s3','0x0');
+    return verifyUf2(bytes,board);
+}
+async function auditRelease(p){
+    const meta=api('releases/tags/'+p.tag);
+    validateRelease(meta,p);
+    const tag=api('commits/'+p.tag);
+    assert.strictEqual(tag.sha,p.commit);
+    const downloaded={};
+    for(const asset of meta.assets){
+        const data=await downloadBytes(asset.browser_download_url);
+        assert.strictEqual(data.length,asset.size);
+        if(asset.digest)assert.strictEqual(asset.digest,'sha256:'+sha(data));
+        downloaded[asset.name]=data;
+    }
+    const bytes=verifyBytes(downloaded[p.binary],p.digest);
+    validateBinary(bytes,p.board);
+    validateVersion(downloaded[p.version],p);
+    assert.strictEqual(downloaded[p.sums].toString('utf8').trim(),p.digest+'  '+p.binary);
+    if(p.guide)assert.ok(downloaded[p.guide].length>0);
+    return {id:p.id,channel:p.preview?'PREVIEW':'APPROVED',tag:p.tag,commit:p.commit,
+        sha256:p.digest,bytes:bytes.length,status:'PASS'};
+}
+function validateWeekly(row,id,profile,version,binary){
+    const [relative,board]=profile;
+    assert.strictEqual(row.path,'TestBuilds/'+relative);
+    assert.strictEqual(row.hardware_validated,false);
+    assert.match(row.source_commit,/^[a-f0-9]{40}$/);
+    const transport=board==='ESP32_GENERIC_S3'?'serial-jtag-repl-plus-native-usb-debugger':'PICO_CDC0=REPL_UPLOAD,PICO_CDC1=DEBUGGER';
+    validateVersion(version,{board,source:row.source_commit,digest:row.sha256,transport});
+    assert.strictEqual(versionFields(version).built_at,row.built_at);
+    verifyBytes(binary,row.sha256);
+    validateBinary(binary,board);
+    return {id,channel:'TEST_ONLY',status:'PASS',sha256:row.sha256,bytes:binary.length};
+}
+async function main(){
+    const routes=firmwareRoutes(catalog.boards);
+    assert.strictEqual(routes.filter(x=>x.kind==='approved').length,1);
+    approvedArtifact(catalog.boards.find(b=>b.id==='picow'));
+    const report={schema:1,scope:'PUBLIC_FIRMWARE_BYTES_AND_ROUTES',status:'FAIL',
+        physicalHardware:'NOT RUN',flashing:'DISABLED',rows:[]};
+    async function check(id,fn){
+        try{report.rows.push(await fn());console.log(id+' PASS');}
+        catch(_){report.rows.push({id,status:'FAIL'});console.log(id+' FAIL');}
+    }
+    for(const p of profiles)await check(p.id+' release',()=>auditRelease(p));
+    try{
+        const commit=api('commits/main').sha;
+        assert.match(commit,/^[a-f0-9]{40}$/);
+        report.distributionCommit=commit;
+        const manifest=JSON.parse(raw('TestBuilds/LATEST.json',commit).toString('utf8'));
+        assert.strictEqual(manifest.channel,'TEST_ONLY');
+        for(const [id,profile] of Object.entries(weekly)){
+            await check(id+' weekly',()=>{
+                const row=manifest.boards[id],relative=profile[0];
+                assert.ok(row);
+                const folder=relative.slice(0,relative.lastIndexOf('/'));
+                return validateWeekly(row,id,profile,raw('TestBuilds/'+folder+'/VERSION.txt',commit),
+                    raw('TestBuilds/'+relative,commit));
+            });
+        }
+        // Detect newly published C3 evidence, never silently promote its route.
+        const releases=api('releases?per_page=100');
+        const c3=manifest.boards['esp32-c3'];
+        const preview=releases.some(x=>x.tag_name==='v2.8.0-esp32c3-preview'&&!x.draft);
+        report.rows.push({id:'esp32-c3',status:c3||preview?'REVIEW_REQUIRED':'UNAVAILABLE',
+            weeklyPublished:!!c3,previewPublished:preview});
+        report.rows.push({id:'esp32-s2',status:'UNAVAILABLE'});
+    }catch(_){report.rows.push({id:'distribution-manifest',status:'FAIL'});}
+    const failed=report.rows.some(row=>row.status==='FAIL'||row.status==='REVIEW_REQUIRED');
+    report.status=failed?'FAIL':'AVAILABLE_ROUTES_PASS';
+    report.c3ReleaseIntegration='BLOCKED_PENDING_REVIEW';
+    // Public evidence contains only fixed IDs, public commits/digests and counts.
+    console.log(JSON.stringify(report,null,2));
+    process.exitCode=failed?1:0;
+}
+if(require.main===module)main().catch(()=>{console.error('Firmware audit setup failed');process.exitCode=1;});
+module.exports={profiles,weekly,validateVersion,validateRelease,validateWeekly,versionFields};
