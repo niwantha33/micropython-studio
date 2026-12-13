@@ -1524,27 +1524,27 @@ async function startDebugger(context, gRemoteDevicePort, venvPython, choosePort)
         return;
     }
     if (!replPort) {
-        vscode.window.showWarningMessage('Connect the MicroPython REPL/upload port first (Refresh Device Files).');
+        vscode.window.showWarningMessage('Select the board USB port first (Refresh Device Files).');
         return;
     }
 
     const portInput = typeof choosePort === 'function'
         ? await choosePort(replPort)
         : await vscode.window.showInputBox({
-        prompt: 'Debugger COM port (not REPL port)',
+        prompt: 'Enter the other USB port for debugging.',
         placeHolder: 'e.g. COM13',
         validateInput: value => {
             const candidate = String(value || '').trim();
-            if (!candidate) return 'Enter the dedicated debugger COM port.';
+            if (!candidate) return 'Enter the debug port.';
             if (candidate.toUpperCase() === replPort.toUpperCase()) {
-                return 'This is the project REPL/upload port. The debugger requires the OTHER COM port.';
+                return 'This is the Shell port. Use the other USB port.';
             }
             return null;
         }
     });
     if (!portInput) return;
     if (portInput.trim().toUpperCase() === replPort.toUpperCase()) {
-        vscode.window.showErrorMessage('Debugger CDC must be different from the REPL/upload port.');
+        vscode.window.showErrorMessage('Use a different USB port for debugging.');
         return;
     }
     await require('./stopExecution').ensureStopped(replPort);
