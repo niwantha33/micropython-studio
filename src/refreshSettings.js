@@ -79,6 +79,7 @@ async function getValidDevicePort(resource) {
     let startDir = null;
     if (resource && resource.fsPath) {
         startDir = resource.fsPath;
+        if ((await fs.stat(startDir).catch(() => null))?.isFile()) startDir = path.dirname(startDir);
     } else {
         // Fallback to workspace root
         const workspaceFolders = vscode.workspace.workspaceFolders;
@@ -175,7 +176,7 @@ async function getValidDevicePort(resource) {
     }
 
     const configuredCodeDir = await getConfigValue(configPath, 'filePath', 'deviceCodeDir');
-    const deviceFirmware = await getConfigValue(configPath, 'device', 'device_firmware');
+    const deviceFirmware = normalizeFirmware(await getConfigValue(configPath, 'device', 'device_firmware'));
     // CircuitPython uses a real USB drive path. Never reinterpret E:\\ as
     // a MicroPython project main/ folder during source-path recovery.
     if (deviceFirmware === 'CircuitPython') {
@@ -195,4 +196,10 @@ async function getValidDevicePort(resource) {
     return [gRemoteDevicePort, deviceCodeDir, deviceFirmware || 'MicroPython', configPath];
 }
 
-module.exports = { getValidDevicePort, findProjectRoot };
+function normalizeFirmware(value) {
+    const text = String(value || '').trim();
+    if (!text || text.toLowerCase() === 'micropython') return 'MicroPython';
+    if (text.toLowerCase() === 'circuitpython') return 'CircuitPython';
+    return text;
+}
+module.exports = { getValidDevicePort, findProjectRoot, normalizeFirmware };
