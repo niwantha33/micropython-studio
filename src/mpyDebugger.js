@@ -383,6 +383,15 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
     let supportsListBp = false;
     let rtaSupported = null;
     let startupTimer = null;
+    let openTimer = setTimeout(() => {
+        if (bridgeExpectedShutdown || activeBridge !== child) return;
+        bridgeTransportFailureReported = true;
+        const message = 'Debugger adapter open timed out. Check USB connection and COM ownership; no port substitution.';
+        logDebug(message);
+        if (panel) panel.webview.postMessage({evt:'transport_lost',msg:message});
+        emitNative({evt:'transport_lost',msg:message});
+        try { child.kill(); } catch (_) {}
+    }, 12000);
     let probeTimer = null;
     let legacyProbePending = false;
     let targetBreakpointList = [];
@@ -705,7 +714,9 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
                 if (msg.evt === 'transport_lost') {
                     bridgeTransportFailureReported = true;
                     sessionReady = false;
+                    if (openTimer) { clearTimeout(openTimer); openTimer = null; }
                     if (startupTimer) { clearTimeout(startupTimer); startupTimer = null; }
+                    if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
                     if (panel) {
                         panel.webview.postMessage({
                             evt: 'transport_lost',
@@ -718,6 +729,7 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
                 }
 
                 if (msg.evt === 'open' && !sessionReady) {
+                    if (openTimer) { clearTimeout(openTimer); openTimer = null; }
                     // Start with a command supported by both legacy v4 and v5.
                     // v5 appends capability metadata to this same reply; legacy
                     // pumps simply return the old "cleared all bp slots [...]".
@@ -1197,14 +1209,20 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
     const onBridgeError = error => {
         if (bridgeExpectedShutdown || activeBridge !== child) return;
         bridgeTransportFailureReported = true;
+        if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+        if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
+        if (startupTimer) { clearTimeout(startupTimer); startupTimer = null; }
+        sessionReady = false;
         const message = 'MicroPython debugger transport error: ' + error.message;
         logDebug(message);
         if (panel) panel.webview.postMessage({ evt: 'error', msg: message });
         emitNative({ evt: 'transport_lost', msg: message });
+        try { child.kill(); } catch (_) {}
     };
     bridge.on('error', onBridgeError);
     bridge.stdin.on('error', onBridgeError);
     bridge.on('close', (code, signal) => {
+        if (openTimer) { clearTimeout(openTimer); openTimer = null; }
         if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = null; }
         if (startupTimer) { clearTimeout(startupTimer); startupTimer = null; }
         if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
@@ -1453,6 +1471,7 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
 
     panel.onDidDispose(() => {
         bridgeExpectedShutdown = true;
+        if (openTimer) { clearTimeout(openTimer); openTimer = null; }
         if (activePanel === panel) activePanel = null;
         if (activeBridge === child) activeBridge = null;
         if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
