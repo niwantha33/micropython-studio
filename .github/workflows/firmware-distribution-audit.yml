@@ -1,0 +1,30 @@
+name: Firmware distribution byte audit
+on:
+  pull_request:
+    paths:
+      - 'src/debug_firmware.json'
+      - 'src/firmwareRoutes.js'
+      - 'src/firmwareArtifact.js'
+      - 'src/firmwareBinary.js'
+      - 'test/qualification/firmware-distribution.cjs'
+      - '.github/workflows/firmware-distribution-audit.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-public-downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify actual download bytes and distribution provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node test/qualification/firmware-distribution.cjs
