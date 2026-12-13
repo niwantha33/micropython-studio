@@ -77,7 +77,12 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             const { records, invalid } = store.list();
             if (invalid) void vscode.window.showWarningMessage(invalid + ' backup record(s) are invalid; inspect the local backup directory before removing them.');
             if (!records.length) {
-                void vscode.window.showInformationMessage('No verified host backup records yet.');
+                const choice = await vscode.window.showInformationMessage(
+                    'No verified host backup records yet. A guarded MCU file write creates a backup only when the file changes. Records are stored on this PC, not in the project.',
+                    'Open Backup Folder');
+                if (choice === 'Open Backup Folder') {
+                    await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(store.directory));
+                }
                 return;
             }
             const selected = await vscode.window.showQuickPick(records.map(record => ({
@@ -90,6 +95,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             const choices = [
                 { label: 'Export intended version locally', action: 'export', bytes: record.intended },
                 { label: 'Restore intended version to same MCU', action: 'restore', bytes: record.intended },
+                { label: 'Open backup folder', action: 'folder' },
                 { label: 'Delete this backup record', action: 'delete' }
             ];
             if (record.before !== null) choices.unshift(
@@ -97,6 +103,10 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
                 { label: 'Restore previous version to same MCU', action: 'restore', bytes: record.before });
             const choice = await vscode.window.showQuickPick(choices, { placeHolder: 'Choose backup action' });
             if (!choice) return;
+            if (choice.action === 'folder') {
+                await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(store.directory));
+                return;
+            }
             if (choice.action === 'delete') {
                 const confirm = await vscode.window.showWarningMessage('Permanently delete host backup ' + record.id + '?',
                     { modal: true }, 'Delete Backup');
