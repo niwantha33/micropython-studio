@@ -62,7 +62,7 @@ function firmwareRoutes(boards, request) {
         const expectedPage = archived ? archivePage(board.id) : candidate;
         if (archived && (board.distribution_commit !== ARCHIVE_COMMIT ||
             board.source_commit !== archived.source || board.sha256 !== archived.sha256)) {
-            throw new Error('Invalid pinned board archive for ' + board.id);
+            throw new Error(board.id === 'picow' ? 'Invalid approved Pico W release' : 'Invalid pinned board archive for ' + board.id);
         }
         if (board.board_id !== boardId || board.experimental_page !== candidate || board.download_page !== expectedPage) {
             throw new Error('Wrong firmware destination for ' + board.id);
