@@ -75,6 +75,16 @@ suite('REG-04A/B connected full MCU backup',()=>{
         const data=remote==='/boot.py'?Buffer.alloc(0):bytes;
         return [data.length,data.subarray(offset,offset+CHUNK).toString('hex')];
     }
+    test('standalone commands are contributed and registered through the recovery session',()=>{
+        const pkg=require('../package.json');
+        const ui=fs.readFileSync(path.join(__dirname,'../src/fileRecovery.js'),'utf8');
+        for(const id of ['backupMcuFilesystem','openMcuFilesystemBackups']){
+            assert.ok(pkg.contributes.commands.some(c=>c.command==='micropython-ide.'+id));
+            assert.ok(ui.includes("registerCommand('micropython-ide."+id+"'"));
+        }
+        assert.ok(ui.includes("run(session, 'Full MCU filesystem backup'"));
+        assert.ok(ui.includes('token.isCancellationRequested'));
+    });
     test('bounded reads retain nested binary data, directories and zero-byte files',async()=>{
         const calls=[];
         const entries=await readSnapshot(async (...args)=>{calls.push(args);return fixture(...args);},guard);
