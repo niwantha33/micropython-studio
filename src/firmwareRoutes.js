@@ -20,6 +20,10 @@ function firmwareRoutes(boards, request) {
         seen.add(board.id);
         if (!Object.prototype.hasOwnProperty.call(profiles,board.id)) {
             if (board.ready_for_release || board.download_url) throw new Error('Unsupported board has a binary link');
+            if (['esp32-c3','esp32-s2'].includes(board.id) && channel !== 'debug') {
+                routes.push({board,kind:'unavailable',label:board.label+' — debugger firmware unavailable',
+                    description:'No published board-specific image — documentation only',page:ROOT+'/blob/main/README.md'});
+            }
             continue;
         }
         const [boardId, directory] = profiles[board.id];

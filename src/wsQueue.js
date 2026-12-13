@@ -144,7 +144,11 @@ class DeviceOperationQueue {
       // clicked. Wait for that handshake before deciding who must release COM.
       if (connectionManager._connectPromise) await connectionManager._connectPromise;
       const port = normalizeSerialPort(targetPort || connectionManager.portName);
-      const sharedPort = samePort(port, connectionManager.portName);
+      const wireless = /^wss?:/i.test(port);
+      if (wireless && require('./webreplBridge').hasWebReplConsole(port)) {
+        throw new Error('Close the WebREPL console before this network operation; the board accepts one WebREPL client at a time.');
+      }
+      const sharedPort = !wireless && samePort(port, connectionManager.portName);
       const daemonPid = sharedPort && connectionManager.isConnected && connectionManager.daemonProcess
         ? connectionManager.daemonOwnerPid : null;
 
@@ -154,7 +158,7 @@ class DeviceOperationQueue {
         !connectionManager.isSuspended && !connectionManager.isReconnecting;
 
       // If the port is locked by another process (e.g. terminal run session), wait for it to release
-      if (!useDirect && port) {
+      if (!useDirect && port && !wireless) {
         let lockChecked = false;
         const waitStart = Date.now();
         while (isPortLocked(port, daemonPid, sharedPort && connectionManager.isSuspended ? connectionManager.suspendedReservation : null)) {
@@ -193,7 +197,7 @@ class DeviceOperationQueue {
       try {
         // An acknowledgement alone does not authorize opening COM if a
         // different owner acquired the lock during the handoff.
-        if (!useDirect && port && isPortLocked(port, null, sharedPort && connectionManager.isSuspended ? connectionManager.suspendedReservation : null)) {
+        if (!useDirect && port && !wireless && isPortLocked(port, null, sharedPort && connectionManager.isSuspended ? connectionManager.suspendedReservation : null)) {
           throw new Error(`Serial port ${port} is still owned after handoff. No operation was started.`);
         }
         logMsg(`[wsQueue] Executing: ${label}`);

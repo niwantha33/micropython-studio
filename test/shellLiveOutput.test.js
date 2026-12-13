@@ -7,6 +7,22 @@ const path = require('path');
 const vm = require('vm');
 
 suite('Interactive Shell output through the real terminal controller', () => {
+    test('wireless Shell routes to WebREPL without a serial daemon or PTY', async () => {
+        const module = { exports: {} };
+        const calls = [];
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/deviceTerminal.js'), 'utf8'), {
+            module, exports: module.exports, Buffer,
+            require(name) {
+                if (name === 'vscode') return { window: { createTerminal() { throw Error('serial PTY'); } } };
+                if (name === './connectionManager') return { connect() { throw Error('serial daemon'); } };
+                if (name === './webreplBridge') return { async openWebReplTerminal(_ctx, port) { calls.push(port); } };
+                if (name === './debugExecutionState' || name === './stopExecution') return {};
+                return require(name.startsWith('./') ? '../src/' + name.slice(2) : name);
+            }
+        });
+        await module.exports.openDeviceTerminal({}, 'ws:192.0.2.10,fixture');
+        assert.deepStrictEqual(calls, ['ws:192.0.2.10,fixture']);
+    });
     test('saved com7 reuses COM7 and forwards main.fxn output and Ctrl+C', async () => {
         const manager = new EventEmitter();
         Object.assign(manager, {

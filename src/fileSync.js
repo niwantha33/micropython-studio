@@ -46,14 +46,19 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
 
     function assertSession(session) {
         const current = getSelection();
-        if (disposed || !vscode.workspace.isTrusted || current.firmware !== 'MicroPython' ||
-            !current.configPath || !current.codeDir || !current.port ||
-            /^(ws:|wss:|tcp:)/i.test(current.port) ||
-            !connection.isConnected || !connection.daemonProcess ||
-            connection.isSuspended || connection.isReconnecting || connection.isScriptRunning ||
-            connection._foregroundPending || vscode.debug.activeDebugSession ||
-            !samePort(connection.portName, current.port)) {
-            throw new Error('Use a trusted MicroPython project and idle USB Shell. Stop running code or debugging.');
+        if (disposed) throw new Error('File sync is closed. Reload the project.');
+        if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before MCU file sync.');
+        if (current.firmware !== 'MicroPython' || !current.configPath || !current.codeDir) {
+            throw new Error('Open a configured MicroPython project before MCU file sync.');
+        }
+        if (!current.port || /^(ws:|wss:|tcp:)/i.test(current.port)) {
+            throw new Error('MCU file sync requires USB. Choose Run Transport → USB, then open Device Shell. For Wi-Fi transfers use the WebREPL console.');
+        }
+        if (vscode.debug.activeDebugSession) throw new Error('Stop debugging (Shift+F5) before MCU file sync.');
+        if (connection.isScriptRunning || connection._foregroundPending) throw new Error('Stop running MCU code before file sync.');
+        if (connection.isSuspended || connection.isReconnecting) throw new Error('Serial connection is busy or reconnecting. Retry after the operation finishes.');
+        if (!connection.isConnected || !connection.daemonProcess || !samePort(connection.portName, current.port)) {
+            throw new Error('Open Device Shell for the selected USB port and confirm the idle >>> prompt before file sync.');
         }
         if (session && (session.generation !== generation || session.daemon !== connection.daemonProcess ||
             !sameScope(session.scope, current))) throw new Error('Selected project or device session changed.');

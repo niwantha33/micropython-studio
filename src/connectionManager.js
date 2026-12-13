@@ -91,6 +91,9 @@ class ConnectionManager extends EventEmitter {
 
     async connect(portName, baudRate = 115200, options = {}) {
         assertAvailable();
+        if (/^wss?:/i.test(String(portName || '').trim())) {
+            throw new Error('WebREPL is not a serial port. Open the WebREPL console instead.');
+        }
         if (options.sharedSerial === true && options.confirmIdle !== true) throw new Error('Confirm idle friendly REPL before shared serial activation.');
         if (this.sharedSerial && this.isConnected && require('./devicePortSelection').samePort(this.portName, portName)) return;
         if (this.sharedSerial && this.isConnected) throw new Error('Disconnect shared serial before changing ports.');

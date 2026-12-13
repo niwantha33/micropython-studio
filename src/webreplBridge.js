@@ -6,6 +6,8 @@ const { getDeviceSecret } = require('./deviceSecrets');
 const { isSafeDeviceEntryName } = require('./pathSafety');
 
 const MAX_WEBREPL_FILE_BYTES = 16 * 1024 * 1024;
+// One console per endpoint: the firmware rejects concurrent WebREPL clients.
+const activePanels = new Map();
 function isSafeHost(host) {
     return typeof host === 'string' && host.length > 0 && host.length <= 253 &&
         /^[a-zA-Z0-9.-]+$/.test(host) && !host.startsWith('.') &&
@@ -64,6 +66,11 @@ async function openWebReplTerminal(context, devicePort) {
         return;
     }
 
+    const existing = activePanels.get(ip.toLowerCase());
+    if (existing) {
+        existing.reveal();
+        return;
+    }
     const panel = vscode.window.createWebviewPanel(
         'webReplTerminal',
         `WebREPL — ${ip}`,
@@ -324,7 +331,11 @@ async function openWebReplTerminal(context, devicePort) {
         }
     });
 
-    panel.onDidDispose(() => client.disconnect());
+    activePanels.set(ip.toLowerCase(), panel);
+    panel.onDidDispose(() => {
+        if (activePanels.get(ip.toLowerCase()) === panel) activePanels.delete(ip.toLowerCase());
+        client.disconnect();
+    });
 
 }
 
@@ -510,4 +521,9 @@ function getFile() {
 </html>`;
 }
 
-module.exports = { openWebReplTerminal };
+function hasWebReplConsole(port) {
+    const match = typeof port === 'string' && /^wss?:([^,]+)(?:,|$)/i.exec(port);
+    return Boolean(match && activePanels.has(match[1].toLowerCase()));
+}
+
+module.exports = { openWebReplTerminal, hasWebReplConsole };
