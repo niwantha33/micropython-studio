@@ -723,8 +723,14 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
                             msg: msg.msg || 'Debug CDC transport lost'
                         });
                     }
+                    // Let Python close the serial handle and release its
+                    // reservation. Never resend an uncertain debug command.
+                    try { child.stdin.write(JSON.stringify({op:'quit'})+'\n'); } catch (_) {}
+                    if (!shutdownTimer) {
+                        shutdownTimer=setTimeout(()=>{try{child.kill();}catch(_){}},2000);
+                        shutdownTimer.unref();
+                    }
                     emitNative({ evt: 'transport_lost', msg: msg.msg || 'Debug CDC transport lost' });
-                    try { bridge.kill(); } catch (e) {}
                     continue;
                 }
 
@@ -1491,7 +1497,7 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
             try { bridge.stdin.write(JSON.stringify({ op: 'quit' }) + '\n'); } catch (e) {}
             // Give Python time to stop tracing and clear breakpoint slots.
             // Capture this child: a new session may start before it exits.
-            shutdownTimer = setTimeout(() => {
+            if (!shutdownTimer) shutdownTimer = setTimeout(() => {
                 try { child.kill(); } catch (_) {}
             }, 2000);
             shutdownTimer.unref();
