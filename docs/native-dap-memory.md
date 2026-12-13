@@ -1,6 +1,6 @@
 # Native VS Code debugging and Memory & GC analysis
 
-**Status: experimental feature branch — do not publish until hardware-qualified.** No debugger firmware is installed, flashed or changed by this host-only feature.
+**Status: release candidate — physical acceptance is board- and firmware-specific.** No debugger firmware is installed, flashed or changed by this host-only feature.
 
 ## Native debugger: VS Code Debug Adapter Protocol
 
@@ -23,7 +23,7 @@ Use the Studio command **Start Debug** (or F5), or add this to `.vscode/launch.j
 }
 ```
 
-Choose the actual REPL and dedicated debugger COM ports for your board. The ports **must differ**. The board requires matching, debugger-enabled firmware with the frozen trace pump; CI-built test firmware must not be mistaken for an approved release.
+Choose the actual REPL and dedicated debugger COM ports for your board. For a dedicated adapter the ports **must differ**. For the experimental shared-serial C3 workflow, use the explicit shared-serial command instead of this launch configuration. The board requires matching, debugger-enabled firmware with the frozen trace pump; CI-built test firmware must not be mistaken for an approved release.
 
 ### Select and remember the debug adapter
 
@@ -47,6 +47,87 @@ Serial-port detection does **not** prove that compatible frozen debugger firmwar
 VS Code supports source breakpoints, stepping and read-only variable lookup. Breakpoints begin unverified and are confirmed by actual firmware slot replies. The existing debugger panel remains visible for specialised runtime tracing and detailed diagnostics. Firmware that does not provide source mapping may produce an address-only stack frame. Variable editing, arbitrary expression evaluation, restart and asynchronous VM halt are intentionally **not** claimed/supported.
 
 When switching to the separate classic debugger view, close the native session first.
+
+
+### Debugging in three steps
+
+```text
+  1. Prepare board             2. Connect                 3. Debug
+  +-------------------+        +-----------------+        +--------------------+
+  | Exact firmware    | -----> | Select USB port | -----> | Set breakpoint     |
+  | Back up MCU files |        | Upload test.py  |        | Start Debug        |
+  +-------------------+        +-----------------+        | Run / Step / Watch |
+                                                         +--------------------+
+```
+
+**Pico family / ESP32-S3 — separate REPL and debug interfaces** (compatible firmware only):
+
+```text
+  VS Code / MicroPython Studio               MCU
+  +--------------------------+              +------------------+
+  | Shell / upload           | <-- USB ---> | REPL interface   |
+  | F5 / DAP / RTA           | <-- USB ---> | Debug interface  |
+  +--------------------------+              | Frozen debugger  |
+                                            +------------------+
+  Pico: one cable, two CDC ports. S3: two physical interfaces.
+```
+
+Select the real REPL port, connect Shell, and upload a small test script.
+Select **MicroPython: Configure Debug Adapter (CDC)** and confirm the
+distinct debug port. Set a breakpoint in a function, start **MicroPython:
+Start Debug Session** (or F5 with the Studio configuration), wait for the
+breakpoint to be verified, then execute the function on the MCU. Use Step
+and Continue and inspect Variables / Call Stack. Attaching does not
+automatically execute the uploaded script.
+
+**ESP32-C3 — experimental shared serial** (matching credit-revision-2 firmware):
+
+```text
+  VS Code / Studio                             ESP32-C3
+  +------------+    +------------------+      +------------------+
+  | Shell      |<-->| Shared serial    | USB  | Shared mux +     |
+  | DAP / RTA  |<-->| daemon / one COM |<---->| frozen debugger  |
+  +------------+    +------------------+      +------------------+
+```
+
+Upload the test script using the normal USB Shell first, leaving an idle
+friendly REPL. Use **MicroPython: Disconnect Device Shell** (closing its
+panel is not enough). Select the physical C3 port and run **MicroPython:
+Connect Shared Serial Debugger (Experimental)**. Confirm only if the exact
+candidate firmware and idle REPL requirements are met. The command starts
+the shared debug session; do not select a second COM or open external
+serial tools. Set a breakpoint, execute the test function from the shared
+Shell and use the debugger controls. After stopping, use **MicroPython:
+Disconnect Shared Serial**, physically reset the MCU and follow the reset
+confirmation instructions before reconnecting.
+
+C3 is experimental and its published debugger preview is not yet available;
+this workflow is for existing qualified-for-test candidate installations,
+not an instruction to flash an arbitrary binary.
+
+**Minimal test file** (`test_debug.py`):
+
+```python
+def calculate(value):
+    result = value * 2  # Set a breakpoint here
+    return result + 1
+
+def run():
+    print(calculate(21))
+```
+
+From the connected Shell, after the breakpoint is verified:
+
+```python
+import test_debug
+test_debug.run()
+```
+
+Expected output after continuing: `43`. The breakpoint must map to the
+uploaded source and be supported by the firmware. If it remains unverified,
+check the matching firmware, source file and selected adapter. Never retry
+an uncertain debug command automatically. For shared serial, use only the
+Studio-owned Shell.
 
 ## Memory & Garbage Collection Analyzer
 
