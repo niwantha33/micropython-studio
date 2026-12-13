@@ -552,6 +552,12 @@
         "icon": "$(save-all)"
       },
       {
+        "command": "micropython-ide.browseMcuFilesystemBackups",
+        "title": "MicroPython: Browse MCU Backups",
+        "category": "MicroPython Studio",
+        "icon": "$(archive)"
+      },
+      {
         "command": "micropython-ide.openMcuFilesystemBackups",
         "title": "MicroPython: Open MCU Filesystem Backups",
         "category": "MicroPython Studio",
@@ -810,6 +816,11 @@
           "command": "micropython-ide.backupMcuFilesystem",
           "when": "view == micropython-ide-device-files",
           "group": "navigation@94"
+        },
+        {
+          "command": "micropython-ide.browseMcuFilesystemBackups",
+          "when": "view == micropython-ide-device-files",
+          "group": "navigation@93"
         },
         {
           "command": "micropython-ide.manageDeviceBackups",
