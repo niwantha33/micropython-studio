@@ -912,7 +912,7 @@ function activate(context) {
             const isCpDrive = gDeviceCodeDir && /^[A-Za-z]:[/\\]?$/.test(gDeviceCodeDir.replace(/[/\\]+$/, '') + '\\');
             const isCircuitPython = gDeviceFirmware === 'CircuitPython' || isCpDrive;
 
-            if (currentTarget !== 'Host' && !isCircuitPython) {
+            if (currentTarget !== 'Host' && !isCircuitPython && !/^wss?:/i.test(runPort)) {
                 // Run on MCU (MicroPython) uses the daemon.
                 if ((!connectionManager.isConnected || connectionManager.portName !== gRemoteDevicePort) &&
                     gRemoteDevicePort) {
@@ -970,7 +970,7 @@ function activate(context) {
 
             const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
             const isMpy = filePath.endsWith('.mpy');
-            const isWireless = runPort.startsWith('ws:');
+            const isWireless = /^wss?:/i.test(runPort);
             let runArgs;
 
             const isSimulator = runPort.startsWith('tcp:');
