@@ -69,6 +69,8 @@ def log_to_file(msg: str):
     pass
 
 def _get_lock_path(port: str) -> str:
+    if port.lower().startswith(('ws:', 'wss:')):
+        port = port.split(',', 1)[0].lower()
     normalized_port = port.replace('/', '_').replace('\\\\', '_').replace('\\', '_').replace(':', '_')
     lock_name = f"mps_lock_{normalized_port}.lock"
     return os.path.join(tempfile.gettempdir(), lock_name)
@@ -1825,14 +1827,34 @@ def _download_digi_repo_folder(package_url: str, target_dir: Path):
         raise Exception(f"Failed to download Digi library from GitHub: {e}")
 
 
+_webrepl_credential = None
+
+
+def _take_webrepl_credential(port):
+    """Consume the child-only credential before any downstream subprocess."""
+    global _webrepl_credential
+    host = os.environ.pop("MPS_WEBREPL_HOST", None)
+    secret = os.environ.pop("MPS_WEBREPL_SECRET", None)
+    _webrepl_credential = None
+    if host is None and secret is None:
+        return
+    if not host or not secret or port != "ws:" + host:
+        raise ValueError("WebREPL credential endpoint mismatch")
+    _webrepl_credential = (host, secret)
+
+
 def _parse_ws_port(port):
-    """Parse 'ws:IP,password' or 'ws:IP' into (host, password)."""
-    raw = port[3:]  # strip 'ws:'
+    """Studio uses a credential-free endpoint; legacy external CLI is retained."""
+    raw = port[3:]
+    if _webrepl_credential is not None:
+        host, password = _webrepl_credential
+        if port != "ws:" + host:
+            raise ValueError("WebREPL credential endpoint mismatch")
+        return host, password
     if ',' in raw:
         host, password = raw.split(',', 1)
-    else:
-        host, password = raw, ''
-    return host.strip(), password.strip()
+        return host.strip(), password
+    raise ValueError("WebREPL credential unavailable; configure the selected device")
 
 
 def _is_ws_port(port):
@@ -3330,6 +3352,11 @@ def main():
     mip_p.add_argument('--expected-device-id', help='SHA-256 of the backed-up MCU identity')
 
     args = parser.parse_args()
+    try:
+        _take_webrepl_credential(getattr(args, "port", None))
+    except ValueError:
+        print("WebREPL credential endpoint mismatch", file=sys.stderr)
+        sys.exit(1)
 
     global g_verbose
     g_verbose = getattr(args, 'verbose', False)
@@ -3337,7 +3364,7 @@ def main():
     # Cooperate with the extension's serial ownership. Never terminate another
     # process or overwrite a live lock file (particularly the VS Code host).
     if hasattr(args, 'port') and args.port:
-        port = args.port
+        port = args.port.split(',', 1)[0] if _is_ws_port(args.port) else args.port
         lock_path = _get_lock_path(port)
         owned_by_parent = False
         claimed_lock = False
