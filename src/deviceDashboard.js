@@ -326,7 +326,7 @@ except:
       fs.rmSync(metricsTempDir, { recursive: true, force: true });
     }
     return metrics;
-  }, "Gather Metrics", true);
+  }, "Gather Metrics", true, devicePort);
 }
 
 /**
@@ -1769,6 +1769,8 @@ function getWebviewContent(metrics) {
             }
             if (statusEl) statusEl.innerHTML = '<span style="color:#94a3b8">Saving…</span>';
             vscode.postMessage({ command: 'saveWebWorkflow', ssid, wifiPassword: wifiPass, apiPassword: apiPass, apiPort });
+            document.getElementById('cpWifiPass').value='';
+            document.getElementById('cpApiPass').value='';
         }
 
         // ── Message receiver ────────────────────────────────────────────────
