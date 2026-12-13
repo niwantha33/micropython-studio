@@ -33,6 +33,7 @@ function localFile(local,remote){
 }
 
 function collectUploads(sources){
+    if(!Array.isArray(sources)||!sources.length)throw Error('No local upload sources');
     const entries=new Map();
     let bytes=0;
     function add(entry){
@@ -78,7 +79,7 @@ function planMutation(record,action){
     }else if(action.kind==='rename'){
         const src=assertPath(action.from),dst=assertPath(action.to),entry=current.get(src);
         if(src===dst)return {operations:[],expected:record.entries};
-        if(!entry||dst.startsWith(src+'/')||current.has(dst)||
+        if(!entry||dst.startsWith(src+'/')||[...current.keys()].some(p=>p.toLowerCase()===dst.toLowerCase())||
             (parent(dst)&&current.get(parent(dst))?.type!=='directory'))throw Error('MCU rename destination conflicts or source is missing');
         for(const old of record.entries.filter(e=>e.path===src||e.path.startsWith(src+'/'))){
             expected.delete(old.path);
@@ -88,6 +89,13 @@ function planMutation(record,action){
     }else throw Error('Unsupported protected file operation');
     const entries=ordered(expected.values());
     validateEntries(entries);
+    if(entries.some(e=>e.path.split('/').length-1-(e.type==='file'?1:0)>12))
+        throw Error('Result exceeds backup directory depth limit');
+    if(action.kind==='upload'){
+        const rank=e=>e.type==='directory'?0:/^\/(?:boot|main)\.py$/.test(e.path)?2:1;
+        operations.sort((a,b)=>rank(a.entry)-rank(b.entry)||
+            a.entry.path.split('/').length-b.entry.path.split('/').length||a.entry.path.localeCompare(b.entry.path));
+    }
     return {operations,expected:entries};
 }
 
@@ -146,6 +154,8 @@ async function applyOperation(connection,op,deviceId,guard){
 async function protectMutation({connection,root,action,guard,backupFn=backupConnectedMcu,
     apply=applyOperation,snapshotFn,external}){
     guard();
+    if(!action||!['upload','delete','rename','package'].includes(action.kind)||
+        (action.kind==='package')!==(typeof external==='function'))throw Error('Invalid protected mutation');
     const backup=await backupFn({connection,root,guard,intentKind:'automatic-pre-'+action.kind});
     guard();
     const sealed=await readRecord(backup.file);
@@ -165,6 +175,13 @@ async function protectMutation({connection,root,action,guard,backupFn=backupConn
         guard();
         const final=await snapshot();
         if(plan&&!diffEntries(plan.expected,final).unchanged)throw Error('Filesystem verification failed');
+        const report=await fs.promises.open(path.join(backup.folder,'filesystem-after.json'),'wx',0o600);
+        try{
+            await report.writeFile(JSON.stringify({at:new Date().toISOString(),kind:action.kind,
+                expectedVerified:!external,finalSnapshotSha256:hash(JSON.stringify(final)),
+                ...diffEntries(sealed.entries,final)}));
+            await report.sync();
+        }finally{await report.close();}
         await journal(backup,'write-observed');
         return {status:external?'observed':'verified',backup};
     }catch(_){
