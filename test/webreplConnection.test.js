@@ -316,6 +316,37 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
         disposed();
         api.reserveNetworkOperation(port)();
     });
+    test('wireless queue releases reservation after success or failure without USB handoff',async()=>{
+        const vm=require('vm'),module={exports:{}};
+        let owned=false,claims=0,releases=0;
+        const manager={portName:'COM29',isConnected:true,suspend(){throw Error('Unexpected USB suspension');}};
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/wsQueue.js'),'utf8'),{
+            module,exports:module.exports,console:{log(){}},process,setTimeout,
+            require(name){
+                if(name==='./connectionManager')return manager;
+                if(name==='./environmentUse')return {beginUse:()=>()=>{}};
+                if(name==='./webreplBridge')return {reserveNetworkOperation(port){
+                    assert.strictEqual(port,'ws:board.local,fixture');
+                    assert.strictEqual(owned,false);owned=true;claims++;
+                    return ()=>{owned=false;releases++;};
+                }};
+                return require(name);
+            }
+        });
+        const queue=module.exports,port='ws:board.local,fixture';
+        await assert.rejects(queue.run(async()=>{assert.ok(owned);throw Error('fixture failure');},'probe',true,port),/fixture failure/);
+        assert.strictEqual(await queue.run(async()=>{assert.ok(owned);return 42;},'probe',true,port),42);
+        assert.strictEqual(claims,2);assert.strictEqual(releases,2);assert.strictEqual(owned,false);
+    });
+    test('wireless probe selection guard blocks connection before sending credentials',async()=>{
+        const {runRawProbe}=require('../src/wirelessMemoryProbe');
+        let connects=0,disconnects=0;
+        const client={connect(){connects++;},disconnect(){disconnects++;}};
+        await assert.rejects(runRawProbe({host:'board.local',password:'fixture',source:'print(1)',
+            guard:()=>{throw Error('selection changed');},clientFactory:()=>client}),
+            error=>error.code==='SELECTION_CHANGED');
+        assert.strictEqual(connects,0);assert.strictEqual(disconnects,1);
+    });
     test('UI waits for ready and supports real reconnect instead of webview reload', () => {
         const text=fs.readFileSync(path.join(__dirname,'..','src','webreplBridge.js'),'utf8');
         assert.ok(text.includes("if (msg.type === 'ready')"));
