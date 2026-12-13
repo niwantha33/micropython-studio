@@ -364,34 +364,6 @@ async function _spawnAsync(exe, args, { queueOwnsHandoff = false } = {}) {
 }
 
 /**
- * Upload via the ws: queue. Handles the conflict (exit-code 3) dialog just
- * like runUpload, but each spawn is serialised through wsQueue so the device's
- * single WebSocket connection is never double-booked.
- * @param {string} exe
- * @param {string[]} baseArgs
- * @param {()=>void} [onDone]
- */
-async function _runUploadQueued(exe, baseArgs, onDone) {
-    let code = await wsQueue.run(() => _spawnAsync(exe, baseArgs));
-    if (code === 3) {
-        const answer = await vscode.window.showWarningMessage(
-            'Some files already exist on the device. Overwrite them?',
-            { modal: true },
-            'Overwrite',
-            'Cancel'
-        );
-        if (answer !== 'Overwrite') return false;
-        code = await wsQueue.run(() => _spawnAsync(exe, [...baseArgs, '--overwrite']));
-    }
-    if (code !== 0) {
-        throw new Error('Backend upload failed (exit code ' +
-            (code === null ? 'unknown' : code) + '). Check Output → MicroPython IDE.');
-    }
-    if (onDone) onDone();
-    return true;
-}
-
-/**
  * Download via the ws: queue. Mirrors runDownload's conflict-resolution logic
  * but every spawn goes through wsQueue.
  * @param {string} exe
@@ -1173,30 +1145,24 @@ function activate(context) {
         })
     );
 
-    async function uploadFolderDirect(localFolderPath, remoteDestPath) {
-        const fsSync = require('fs');
-        const files = [];
+    async function uploadFolderProtected(localFolderPath, remoteDestPath, port) {
+        const sources = [];
         const walk = (dir) => {
-            if (!fsSync.existsSync(dir)) return;
-            for (const e of fsSync.readdirSync(dir, { withFileTypes: true })) {
+            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
                 const full = path.join(dir, e.name);
+                if (e.isSymbolicLink()) throw new Error('Linked upload entries are not supported.');
                 if (e.isDirectory()) walk(full);
-                else files.push(full);
+                else sources.push({local:full,remote:require('./deviceUploadPaths').remoteJoin(
+                    remoteDestPath,path.relative(localFolderPath,full))});
+                if (sources.length > 512) throw new Error('Upload exceeds backup entry limits.');
             }
         };
-        if (!fsSync.existsSync(localFolderPath) || !fsSync.statSync(localFolderPath).isDirectory()) {
-            throw new Error('Local upload folder does not exist: ' + localFolderPath);
-        }
+        const stat=fs.lstatSync(localFolderPath);
+        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Choose a regular local upload folder.');
         walk(localFolderPath);
-        if (!files.length) throw new Error('Local upload folder is empty: ' + localFolderPath);
-
-        for (const file of files) {
-            const rel = path.relative(localFolderPath, file).replace(/\\/g, '/');
-            const destPath = remoteDestPath === '/' ? `/${rel}` : `${remoteDestPath}/${rel}`;
-            outputChannel.appendLine('[UPLOAD] ' + file + ' → ' + destPath);
-            const buffer = fsSync.readFileSync(file);
-            await wsQueue.run(() => connectionManager.writeFile(destPath, buffer), 'Upload File', true);
-        }
+        if (!sources.length) throw new Error('Local upload folder is empty.');
+        const entries=require('./protectedFileMutation').collectUploads(sources);
+        return fileRecovery.protect(port,{kind:'upload',entries});
     }
 
     // Upload the selected local file to its mirrored device path.
@@ -1235,31 +1201,14 @@ function activate(context) {
                 }
                 const deviceRoot = isXBeeDevice() ? '/flash' : '/';
                 const destPath = fileRemotePath(filePath, gDeviceCodeDir, deviceRoot);
-                const destDir = path.posix.dirname(destPath);
                 operation.progress(filePath + ' → ' + destPath +
                     ' (' + redactDevicePort(gRemoteDevicePort) + ')');
 
-                if (connectionManager.isConnected &&
-                    samePort(connectionManager.portName, gRemoteDevicePort)) {
-                    if (connectionManager.isSuspended || connectionManager.isReconnecting) {
-                        throw new Error('REPL is temporarily owned by another operation. Retry when it resumes.');
-                    }
-                    await wsQueue.run(
-                        () => connectionManager.writeFile(destPath, fs.readFileSync(filePath)),
-                        'Upload File', true
-                    );
-                    if (deviceFileExplorer) deviceFileExplorer.refresh();
-                } else {
-                    const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
-                    const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
-                    const completed = await _runUploadQueued(venvPython,
-                        [scriptPath, '--python', venvPython, 'upload',
-                            '--port', gRemoteDevicePort, '--source', filePath, '--dest', destDir],
-                        () => { if (deviceFileExplorer) deviceFileExplorer.refresh(); });
-                    if (!completed) {
-                        operation.cancel('Overwrite not confirmed; existing device files unchanged.');
-                        return;
-                    }
+                const entries=require('./protectedFileMutation').collectUploads([{local:filePath,remote:destPath}]);
+                const result=await fileRecovery.protect(gRemoteDevicePort,{kind:'upload',entries});
+                if (result.status==='cancelled') {
+                    operation.cancel('Backup or upload not confirmed; existing device files unchanged.');
+                    return;
                 }
                 operation.success(filePath + ' → ' + destPath);
             } catch (error) {
@@ -1308,24 +1257,10 @@ function activate(context) {
                 const deviceRoot = isXBeeDevice() ? '/flash' : '/';
                 const dest = folderRemotePath(folderPath, gDeviceCodeDir, deviceRoot);
                 operation.progress(folderPath + ' → ' + dest);
-                if (connectionManager.isConnected &&
-                    samePort(connectionManager.portName, gRemoteDevicePort)) {
-                    if (connectionManager.isSuspended || connectionManager.isReconnecting) {
-                        throw new Error('REPL is temporarily owned by another operation. Retry when it resumes.');
-                    }
-                    await uploadFolderDirect(folderPath, dest);
-                    if (deviceFileExplorer) deviceFileExplorer.refresh();
-                } else {
-                    const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
-                    const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
-                    const completed = await _runUploadQueued(venvPython,
-                        [scriptPath, '--python', venvPython, 'upload',
-                            '--port', gRemoteDevicePort, '--source', folderPath, '--dest', dest],
-                        () => { if (deviceFileExplorer) deviceFileExplorer.refresh(); });
-                    if (!completed) {
-                        operation.cancel('Overwrite not confirmed; existing device files unchanged.');
-                        return;
-                    }
+                const result=await uploadFolderProtected(folderPath,dest,gRemoteDevicePort);
+                if (result.status==='cancelled') {
+                    operation.cancel('Backup or upload not confirmed; existing device files unchanged.');
+                    return;
                 }
                 operation.success(fileCount + ' file(s): ' + folderPath + ' → ' + dest);
             } catch (error) {
@@ -1381,24 +1316,10 @@ function activate(context) {
                 if (!fileCount) throw new Error('Project code directory is empty: ' + gDeviceCodeDir);
                 const dest = isXBeeDevice() ? '/flash' : '/';
                 operation.progress(gDeviceCodeDir + ' → ' + dest);
-                if (connectionManager.isConnected &&
-                    samePort(connectionManager.portName, gRemoteDevicePort)) {
-                    if (connectionManager.isSuspended || connectionManager.isReconnecting) {
-                        throw new Error('REPL is temporarily owned by another operation. Retry when it resumes.');
-                    }
-                    await uploadFolderDirect(gDeviceCodeDir, dest);
-                    if (deviceFileExplorer) deviceFileExplorer.refresh();
-                } else {
-                    const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
-                    const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
-                    const completed = await _runUploadQueued(venvPython,
-                        [scriptPath, '--python', venvPython, 'upload',
-                            '--port', gRemoteDevicePort, '--source', gDeviceCodeDir, '--dest', dest],
-                        () => { if (deviceFileExplorer) deviceFileExplorer.refresh(); });
-                    if (!completed) {
-                        operation.cancel('Overwrite not confirmed; existing device files unchanged.');
-                        return;
-                    }
+                const result=await uploadFolderProtected(gDeviceCodeDir,dest,gRemoteDevicePort);
+                if (result.status==='cancelled') {
+                    operation.cancel('Backup or upload not confirmed; existing device files unchanged.');
+                    return;
                 }
                 operation.success(fileCount + ' file(s): ' + gDeviceCodeDir + ' → ' + dest);
             } catch (error) {
@@ -1986,7 +1907,8 @@ function activate(context) {
                         );
                         return;
                     }
-                    await openPackageManager(context, gRemoteDevicePort, runPythonProcess, isXBeeDevice(), outputChannel);
+                    await openPackageManager(context, gRemoteDevicePort, runPythonProcess, isXBeeDevice(), outputChannel,
+                        (port, action, external) => fileRecovery.protect(port, action, external));
                 }
                 // Package-manager callbacks refresh only after a verified successful install.
             } catch (error) {
@@ -2209,6 +2131,7 @@ function activate(context) {
         refresh: () => deviceFileExplorer.refresh(),
         output: outputChannel
     });
+    deviceFileExplorer.protectMutation = (port, action) => fileRecovery.protect(port, action);
     const fileTransfers = require('./fileTransfers').registerFileTransfers(context, {
         recovery: fileRecovery, legacy: deviceFileExplorer,
         refresh: () => deviceFileExplorer.refresh()

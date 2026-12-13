@@ -30,6 +30,11 @@ function canUseSharedSerial(manager, targetPort) {
 
 
 // All backend operations must be bounded and must never invoke a shell.
+function protectedAction(provider,port,action) {
+    if (typeof provider.protectMutation !== 'function') throw new Error('Verified backup gate unavailable; operation blocked.');
+    return provider.protectMutation(port,action);
+}
+
 function backendExec(python, args, options, callback) {
     if (typeof options === 'function') {
         callback = options;
@@ -404,13 +409,15 @@ class DeviceFileExplorerProvider {
                     const localDest = resolveDeviceDrivePath(this._deviceCodeDir, destPath);
                     fs.renameSync(localSrc, localDest);
                 } else {
-                    await this._moveFileOnDevice(srcPath, destPath);
+                    if (!await this._moveFileOnDevice(srcPath, destPath)) break;
                 }
                 moved++;
             } catch (err) {
                 vscode.window.showErrorMessage(
                     `Failed to move ${srcPath} → ${destPath}: ${err.message}`
                 );
+                // An uncertain write must not trigger further moves in this batch.
+                break;
             }
         }
 
@@ -419,33 +426,10 @@ class DeviceFileExplorerProvider {
         }
     }
 
-    /**
-     * Move a single file on the device using os.rename().
-     * Routes WS ports through mps_backend.py mv to avoid mpremote WS limitation.
-     * Routes all ports through mps_backend.py mv to avoid mpremote WS limitation and DTR resets.
-     */
-    _moveFileOnDevice(srcPath, destPath) {
-        return new Promise((resolve, reject) => {
-            const connectionManager = require('./connectionManager');
-            if (canUseSharedSerial(connectionManager, this._port)) {
-                wsQueue.run(() => connectionManager.renameFile(srcPath, destPath), 'Rename/Move', true).then(resolve, reject);
-                return;
-            }
-            const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
-            const scriptPath = pathMod.join(__dirname, 'mps_backend.py');
-            const args = [scriptPath, "--python", venvPython, "mv", "--port", this._port, "--src", srcPath, "--dest", destPath];
-
-            const moveOp = () => new Promise((res, rej) => {
-                backendExec(venvPython, args, { timeout: 15000 }, (error, _stdout, stderr) => {
-                    if (error || (stderr && stderr.includes('Traceback'))) {
-                        rej(new Error(stderr || error?.message || 'Unknown error'));
-                    } else {
-                        res();
-                    }
-                });
-            });
-            wsQueue.run(moveOp).then(resolve, reject);
-        });
+    /** Move on the original USB MCU only, after a verified backup. */
+    async _moveFileOnDevice(srcPath, destPath) {
+        const result=await protectedAction(this,this._port,{kind:'rename',from:srcPath,to:destPath});
+        return result.status!=='cancelled';
     }
 }
 
@@ -528,37 +512,14 @@ async function deleteDeviceFile(port, deviceFilePath, provider) {
         return;
     }
 
-    const connectionManager = require('./connectionManager');
-    if (canUseSharedSerial(connectionManager, port)) {
-        try {
-            await wsQueue.run(() => connectionManager.deleteFile(deviceFilePath, false), 'Delete File', true);
-            vscode.window.showInformationMessage(`Deleted ${deviceFilePath} from device.`);
-            provider.refresh();
-        } catch (error) {
-            vscode.window.showErrorMessage(`Failed to delete ${deviceFilePath}: ${error.message}`);
-        }
-        return;
+    try {
+        const result=await protectedAction(provider,port,{kind:'delete',path:deviceFilePath,recursive:false});
+        if (result.status==='cancelled') return;
+        vscode.window.showInformationMessage('Deleted and verified: '+deviceFilePath);
+        provider.refresh();
+    } catch (error) {
+        vscode.window.showErrorMessage('Delete blocked or failed: '+error.message);
     }
-
-    const venvFolder = getVenvPythonPathFolder();
-    const venvPython = getVenvPythonPath(venvFolder);
-    const scriptPath = pathMod.join(__dirname, 'mps_backend.py');
-
-    const args = [scriptPath, "--python", venvPython, "rm", "--port", port, "--path", deviceFilePath];
-
-    const rmOp = () => new Promise((resolve) => {
-        backendExec(venvPython, args, { timeout: 15000 }, (error) => {
-            if (error) {
-                vscode.window.showErrorMessage(`Failed to delete ${deviceFilePath}: ${error.message}`);
-            } else {
-                vscode.window.showInformationMessage(`Deleted ${deviceFilePath} from device.`);
-                provider.refresh();
-            }
-            resolve();
-        });
-    });
-
-    wsQueue.run(rmOp);
 }
 
 /**
@@ -593,38 +554,14 @@ async function deleteDeviceFolder(port, deviceFolderPath, provider) {
         return;
     }
 
-    const connectionManager = require('./connectionManager');
-    if (canUseSharedSerial(connectionManager, port)) {
-        try {
-            await wsQueue.run(() => connectionManager.deleteFile(deviceFolderPath, true), 'Delete Folder', true);
-            vscode.window.showInformationMessage(`Deleted folder ${deviceFolderPath} from device.`);
-            provider.refresh();
-        } catch (error) {
-            vscode.window.showErrorMessage(`Failed to delete ${deviceFolderPath}: ${error.message}`);
-        }
-        return;
+    try {
+        const result=await protectedAction(provider,port,{kind:'delete',path:deviceFolderPath,recursive:true});
+        if (result.status==='cancelled') return;
+        vscode.window.showInformationMessage('Deleted and verified folder: '+deviceFolderPath);
+        provider.refresh();
+    } catch (error) {
+        vscode.window.showErrorMessage('Delete blocked or failed: '+error.message);
     }
-
-    const venvFolder = getVenvPythonPathFolder();
-    const venvPython = getVenvPythonPath(venvFolder);
-    const scriptPath = pathMod.join(__dirname, 'mps_backend.py');
-
-    const args = [scriptPath, "--python", venvPython, "rm", "--port", port, "--path", deviceFolderPath, "--recursive"];
-
-    const rmTreeOp = () => new Promise((resolve) => {
-        backendExec(venvPython, args, { timeout: 30000 }, (error, _stdout, stderr) => {
-            if (error || (stderr && stderr.includes('Traceback'))) {
-                const msg = stderr || error?.message || 'Unknown error';
-                vscode.window.showErrorMessage(`Failed to delete ${deviceFolderPath}: ${msg}`);
-            } else {
-                vscode.window.showInformationMessage(`Deleted folder ${deviceFolderPath} from device.`);
-                provider.refresh();
-            }
-            resolve();
-        });
-    });
-
-    return wsQueue.run(rmTreeOp);
 }
 
 /**
@@ -647,31 +584,12 @@ async function renameDeviceFile(port, oldPath, provider) {
     const parent = oldPath.split('/').slice(0, -1).join('/') || '/';
     const newPath = parent === '/' ? `/${newName}` : `${parent}/${newName}`;
 
-    const connectionManager = require('./connectionManager');
-    if (canUseSharedSerial(connectionManager, port)) {
-        try {
-            await wsQueue.run(() => connectionManager.renameFile(oldPath, newPath), 'Rename/Move', true);
-            provider.refresh();
-        } catch (error) {
-            vscode.window.showErrorMessage(`Rename failed: ${error.message}`);
-        }
-        return;
+    try {
+        const result=await protectedAction(provider,port,{kind:'rename',from:oldPath,to:newPath});
+        if (result.status!=='cancelled') provider.refresh();
+    } catch (error) {
+        vscode.window.showErrorMessage('Rename blocked or failed: '+error.message);
     }
-
-    const venvPython = getVenvPythonPath(getVenvPythonPathFolder());
-    const scriptPath = pathMod.join(__dirname, 'mps_backend.py');
-    const args = [scriptPath, "--python", venvPython, "rename", "--port", port, "--src", oldPath, "--dest", newPath];
-
-    await wsQueue.run(() => new Promise((resolve) => {
-        backendExec(venvPython, args, (error) => {
-            if (error) {
-                vscode.window.showErrorMessage(`Rename failed: ${error.message}`);
-            } else {
-                provider.refresh();
-            }
-            resolve();
-        });
-    }));
 }
 
 /**
@@ -691,56 +609,23 @@ async function uploadToDeviceFolder(port, targetFolder, provider, outputChannel)
         return;
     }
 
-    const connectionManager = require('./connectionManager');
-    // If Studio owns this COM interface, use the shared daemon only.
-    // A suspended daemon still owns a transfer; competing backend opens fail.
-    if (connectionManager.isConnected && samePort(connectionManager.portName, port) &&
-        (connectionManager.isSuspended || connectionManager.isReconnecting)) {
-        operation.fail('REPL is busy with another device operation.');
-        vscode.window.showErrorMessage('Upload failed: REPL is busy with another device operation.');
-        return;
-    }
-
-    const shared = canUseSharedSerial(connectionManager, port);
-    const venvPython = shared ? null : getVenvPythonPath(getVenvPythonPathFolder());
-    const scriptPath = shared ? null : pathMod.join(__dirname, 'mps_backend.py');
-    const remoteFolder = targetFolder || '/';
-    let completed = 0;
-    for (const file of files) {
-        try {
-            const localFile = file.fsPath;
-            if (!fs.existsSync(localFile) || !fs.statSync(localFile).isFile()) {
-                throw new Error('Source file does not exist: ' + localFile);
-            }
-            const filename = pathMod.basename(localFile);
-            if (!isSafeDeviceEntryName(filename)) {
-                throw new Error('Unsafe device filename: ' + filename);
-            }
-            const destination = remoteJoin(remoteFolder, filename);
-            if (shared) {
-                await wsQueue.run(() => connectionManager.writeFile(destination, fs.readFileSync(localFile)),
-                    'Upload File', true);
-            } else {
-                const args = [scriptPath, '--python', venvPython, 'upload',
-                    '--port', port, '--source', localFile, '--dest', remoteFolder, '--overwrite'];
-                await wsQueue.run(() => new Promise((resolve, reject) => {
-                    backendExec(venvPython, args, (error, _stdout, stderr) => {
-                        if (error) reject(new Error(stderr?.trim() || error.message));
-                        else resolve();
-                    });
-                }), 'Upload File', true);
-            }
-            completed++;
-            operation.progress(localFile + ' → ' + destination);
-        } catch (error) {
-            if (completed) provider.refresh();
-            operation.fail(error.message + ' (' + completed + '/' + files.length + ' file(s) transferred)');
-            vscode.window.showErrorMessage('Upload failed: ' + error.message);
+    const remoteFolder=targetFolder||'/';
+    try {
+        const entries=require('./protectedFileMutation').collectUploads(files.map(file=>({
+            local:file.fsPath,remote:remoteJoin(remoteFolder,pathMod.basename(file.fsPath))
+        })));
+        const result=await protectedAction(provider,port,{kind:'upload',entries});
+        if (result.status==='cancelled') {
+            operation.cancel('Backup or upload not confirmed; existing device files unchanged.');
             return;
         }
+        const completed=files.length;
+        provider.refresh();
+        operation.success(completed + '/' + files.length + ' file(s) verified in ' + remoteFolder);
+    } catch (error) {
+        operation.fail(error);
+        vscode.window.showErrorMessage('Upload blocked or failed: '+error.message);
     }
-    if (completed) provider.refresh();
-    operation.success(completed + '/' + files.length + ' file(s) uploaded to ' + remoteFolder);
 }
 
 /**

@@ -105,7 +105,7 @@ suite('Upload and package completion integrity', () => {
         assert.ok(ext.includes("operation.success(fileCount + ' file(s): ' + folderPath"));
         assert.ok(ext.includes("operation.success(fileCount + ' file(s): ' + gDeviceCodeDir"));
         assert.ok(ext.includes("operation.fail(error);"));
-        assert.ok(ext.includes("operation.cancel('Overwrite not confirmed"));
+        assert.ok(ext.includes("operation.cancel('Backup or upload not confirmed"));
         assert.ok(ext.includes("operation.success(completed + '/' + count"));
         assert.ok(pkg.includes("assertSuccessfulExit(code, 'Package ' + selected.pkgName)"));
         assert.ok(pkg.includes("if (typeof onAfterInstall === 'function')"));

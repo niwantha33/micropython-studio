@@ -128,7 +128,7 @@ async function readSnapshot(read, guard) {
     return entries;
 }
 
-async function backupConnectedMcu({connection,root,guard}) {
+async function backupConnectedMcu({connection,root,guard,intentKind='manual-filesystem-backup'}) {
     guard();
     let identity;
     try {
@@ -140,7 +140,7 @@ async function backupConnectedMcu({connection,root,guard}) {
     const board = BOARDS.find(id => runtimeMatchesBoard(identity,id));
     if (!board) throw new Error('Full snapshot currently supports Pico family, ESP32-C3 and ESP32-S3 MicroPython runtimes');
     return createVerifiedBackup({root,before:identity,board,
-        intent:{kind:'manual-filesystem-backup',scope:'visible-root-filesystem',transport:'existing-usb-daemon'},
+        intent:{kind:intentKind,scope:'visible-root-filesystem',transport:'existing-usb-daemon'},
         guard,readSnapshot:()=>readSnapshot((op,remote,offset)=>
             request(connection,op,remote,offset,identity.deviceId,guard),guard)});
 }

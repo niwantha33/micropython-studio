@@ -1502,6 +1502,102 @@ def _mip_device_success(output):
                                          "Package not found:", "File not found:")) for line in lines))
 
 
+def _package_identity_code(expected_device_id):
+    """Device-side check in the same raw execution as any package mutation."""
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_device_id or ""):
+        raise ValueError("Invalid protected package target")
+    return (
+        "import machine, hashlib, binascii\n"
+        "if binascii.hexlify(hashlib.sha256(machine.unique_id()).digest()).decode() != "
+        + repr(expected_device_id) + ": raise ValueError('MPS_PACKAGE_IDENTITY_MISMATCH')\n"
+        "print('<<MPS_PACKAGE_IDENTITY_OK>>')\n"
+    )
+
+
+def _push_protected_package(port, source, dest, expected_device_id):
+    """Keep the PC download fallback, but bind every staged write to the backed-up MCU."""
+    import hashlib
+    import secrets
+    prefix = _package_identity_code(expected_device_id)
+    files = sorted(f for f in source.rglob('*') if f.is_file())
+    if not files or len(files) > 512 or sum(f.stat().st_size for f in files) > 4 * 1024 * 1024:
+        raise RuntimeError("Protected package exceeds backup limits")
+    targets = []
+    seen = set()
+    for f in files:
+        remote = dest.rstrip('/') + '/' + f.relative_to(source).as_posix()
+        parts = remote[1:].split('/')
+        if not remote.startswith('/') or len(remote) > 240 or len(parts) > 13 or any(
+                not re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", part) or part in ('.', '..') or
+                part.endswith(('.', ' ')) or re.match(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", part, re.I)
+                for part in parts) or remote.lower() in seen:
+            raise RuntimeError("Unsafe protected package path")
+        seen.add(remote.lower())
+        targets.append((f, remote))
+    conn = SerialConnection(port)
+    def execute(code):
+        rc, stdout, stderr = conn._exec_raw_no_exit(prefix + code + "\nprint('<<MPS_PACKAGE_WRITE_OK>>')",
+                                                   timeout=45, stream_stdout=False)
+        if rc or stderr or stdout.splitlines().count(b'<<MPS_PACKAGE_IDENTITY_OK>>') != 1 or \
+                stdout.splitlines().count(b'<<MPS_PACKAGE_WRITE_OK>>') != 1:
+            raise RuntimeError("Protected package write unconfirmed; inspect pre-install backup")
+    try:
+        conn.connect()
+        if not conn.enter_raw_repl(soft_reset=False):
+            raise RuntimeError("Protected package raw REPL unavailable; no reset attempted")
+        try:
+            for f, remote in targets:
+                data = f.read_bytes()
+                if len(data) > 4 * 1024 * 1024:
+                    raise RuntimeError("Protected package file exceeds backup limits")
+                digest = hashlib.sha256(data).hexdigest()
+                folder = remote.rsplit('/', 1)[0] or '/'
+                stage = folder.rstrip('/') + '/.mps-' + secrets.token_hex(12) + '.tmp'
+                execute(_mkdir_p_code(folder) + "\n"
+                        "import os\n"
+                        "try: os.stat(" + repr(stage) + ")\n"
+                        "except OSError as e:\n"
+                        "    if not e.args or e.args[0] != 2: raise\n"
+                        "else: raise ValueError('stage exists')\n"
+                        "with open(" + repr(stage) + ", 'wb'): pass")
+                for pos in range(0, len(data), 512):
+                    chunk = data[pos:pos+512]
+                    execute("import os, binascii\n"
+                            "if os.stat(" + repr(stage) + ")[6] != " + str(pos) + ": raise ValueError('stage length')\n"
+                            "with open(" + repr(stage) + ", 'ab') as f:\n"
+                            "    if f.write(binascii.unhexlify(" + repr(chunk.hex()) + ")) != " + str(len(chunk)) +
+                            ": raise OSError('short write')")
+                old = stage[:-4] + '.bak'
+                execute("import os, hashlib, binascii\n"
+                        "def matches(p):\n"
+                        "    h=hashlib.sha256()\n"
+                        "    with open(p,'rb') as f:\n"
+                        "        while True:\n"
+                        "            b=f.read(512)\n"
+                        "            if not b: break\n"
+                        "            h.update(b)\n"
+                        "    return binascii.hexlify(h.digest()).decode()==" + repr(digest) + "\n"
+                        "if not matches(" + repr(stage) + "): raise ValueError('stage checksum')\n"
+                        "try: os.stat(" + repr(old) + ")\n"
+                        "except OSError as e:\n"
+                        "    if not e.args or e.args[0]!=2: raise\n"
+                        "else: raise ValueError('recovery exists')\n"
+                        "try: st=os.stat(" + repr(remote) + ")\n"
+                        "except OSError as e:\n"
+                        "    if not e.args or e.args[0]!=2: raise\n"
+                        "    st=None\n"
+                        "if st is not None:\n"
+                        "    if st[0]&0xf000!=0x8000: raise ValueError('destination type')\n"
+                        "    os.rename(" + repr(remote) + "," + repr(old) + ")\n"
+                        "os.rename(" + repr(stage) + "," + repr(remote) + ")\n"
+                        "if not matches(" + repr(remote) + "): raise ValueError('final checksum')\n"
+                        "if st is not None: os.remove(" + repr(old) + ")")
+        finally:
+            conn._exit_raw_repl()
+    finally:
+        conn.close()
+
+
 def _push_staged_package(python_exe, port, source, dest):
     """Push only downloaded files through one reserved, reset-free mpremote session."""
     children = sorted(source.iterdir())
@@ -1522,8 +1618,11 @@ def _push_staged_package(python_exe, port, source, dest):
         raise RuntimeError("Staged package upload failed or was not verified")
 
 
-def cmd_mip(python_exe: str, port: str, package: str, index: str = None, dest: str = '/lib'):
+def cmd_mip(python_exe: str, port: str, package: str, index: str = None, dest: str = '/lib', expected_device_id=None):
     """Install a package on-device, falling back to PC-side download if needed."""
+    if expected_device_id is not None:
+        if _is_ws_port(port) or _is_tcp_port(port) or not re.fullmatch(r"[0-9a-f]{64}", expected_device_id):
+            raise RuntimeError("Protected package installation requires a verified USB MCU")
     sys.stderr.write(f"   Starting mip installation for '{package}' on {_safe_package_port_label(port)}\n")
     sys.stderr.write(f"Installing '{package}' on device via mip...\n")
     # Robust port acquisition — clears stale locks, retries on busy
@@ -1552,6 +1651,9 @@ if _mip is not None:
 print("<<MIP_DONE>>")
 """
 
+    if expected_device_id is not None:
+        mip_code = _package_identity_code(expected_device_id) + mip_code
+
     def _run_on_device():
         if _is_ws_port(port):
             host, password = _parse_ws_port(port)
@@ -1572,6 +1674,10 @@ print("<<MIP_DONE>>")
                 rc, stdout, stderr = conn.exec_code(mip_code, timeout=60, soft_reset=False, allow_soft_reset=False)
                 
                 output = stdout.decode('utf-8', errors='replace')
+                if expected_device_id is not None and (rc != 0 or
+                        output.splitlines().count('<<MPS_PACKAGE_IDENTITY_OK>>') != 1 or
+                        '<<MIP_DONE>>' not in output.splitlines()):
+                    raise RuntimeError("Protected on-device installation outcome unconfirmed")
                 if MPS_DEBUG: sys.stderr.write(f"DEBUG: Device output: {output.strip()}\n")
                 return rc, "NETWORK_ERROR" in output, "ERROR: device has no mip/upip" in output, _mip_device_success(output)
             finally:
@@ -1590,6 +1696,9 @@ print("<<MIP_DONE>>")
             rc, is_network_error, is_no_mip, is_success = _run_on_device()
         except Exception as error:
             print("On-device install transport failed: " + type(error).__name__, file=sys.stderr)
+            if expected_device_id is not None:
+                print("Protected install stopped; inspect the pre-install backup before retrying.", file=sys.stderr)
+                sys.exit(1)
             rc, is_network_error, is_no_mip, is_success = 1, False, False, False
         if rc == 0 and is_success and not is_network_error and not is_no_mip:
             sys.exit(0)
@@ -1648,7 +1757,9 @@ print("<<MIP_DONE>>")
             sys.exit(1)
         print("   Uploading staged package to device...", file=sys.stderr)
         try:
-            if _is_ws_port(port):
+            if expected_device_id is not None:
+                _push_protected_package(port, actual_source, dest, expected_device_id)
+            elif _is_ws_port(port):
                 # Existing WebREPL upload workflow owns its connection and exit status.
                 cmd_upload(python_exe, port, str(actual_source), dest, overwrite=True)
             elif not _is_tcp_port(port) and "digidotcom" not in package.lower():
@@ -3216,6 +3327,7 @@ def main():
     mip_p.add_argument('--package', required=True, help='Package name')
     mip_p.add_argument('--index', help='Optional index URL')
     mip_p.add_argument('--dest', default='/lib', help='Target directory on device')
+    mip_p.add_argument('--expected-device-id', help='SHA-256 of the backed-up MCU identity')
 
     args = parser.parse_args()
 
@@ -3310,7 +3422,11 @@ def main():
     elif args.command == 'hard_reset':
         cmd_hard_reset(args.python, args.port)
     elif args.command == 'mip':
-        cmd_mip(args.python, args.port, args.package, args.index, args.dest)
+        try:
+            cmd_mip(args.python, args.port, args.package, args.index, args.dest, args.expected_device_id)
+        except KeyboardInterrupt:
+            print("Package installation interrupted; inspect device files before retrying.", file=sys.stderr)
+            sys.exit(1)
     elif args.command == 'mkdir':
         cmd_mkdir(args.python, args.port, args.path)
     elif args.command == 'rename':

@@ -59,7 +59,7 @@ async function fetchXBeePackageIndex() {
  * @param {function} runProcess Function to run a python process (usually runPythonProcess)
  * @param {boolean} isXBee Whether the connected device is an XBee
  */
-async function openPackageManager(context, currentDevicePort, runProcess, isXBee = false, outputChannel) {
+async function openPackageManager(context, currentDevicePort, runProcess, isXBee = false, outputChannel, protect) {
     if (!currentDevicePort) {
         vscode.window.showWarningMessage('No device connected. Please connect a device and run "Refresh Device Files" first.');
         return;
@@ -118,7 +118,7 @@ async function openPackageManager(context, currentDevicePort, runProcess, isXBee
             const venvPython = getVenvPythonPath(venvFolder);
 
             const answer = await vscode.window.showWarningMessage(
-                `Ready to install "${selected.pkgName}" on device. This operation is queued and will run securely.`,
+                `Ready to install "${selected.pkgName}" on device? A verified pre-install backup is required.`,
                 { modal: true },
                 'Install Now',
                 'Cancel'
@@ -139,11 +139,15 @@ async function openPackageManager(context, currentDevicePort, runProcess, isXBee
             const operation = createDeviceOperation(outputChannel,
                 'Package install', selected.pkgName + ' → ' + destPath);
             try {
-                const code = await wsQueue.run(
-                    () => waitForProcess(runProcess, venvPython, mipArgs),
-                    'Install MicroPython Package', false, currentDevicePort
-                );
-                assertSuccessfulExit(code, 'Package ' + selected.pkgName);
+                if (typeof protect !== 'function') throw new Error('Verified backup gate unavailable; package installation blocked.');
+                const result=await protect(currentDevicePort,{kind:'package'},async deviceId=>{
+                    const code=await waitForProcess(runProcess,venvPython,[...mipArgs,'--expected-device-id',deviceId]);
+                    assertSuccessfulExit(code, 'Package ' + selected.pkgName);
+                });
+                if (result.status==='cancelled') {
+                    operation.cancel('Backup or package installation not confirmed.');
+                    return;
+                }
                 operation.success('Installed ' + selected.pkgName + ' on ' + redactDevicePort(currentDevicePort));
             } catch (error) {
                 operation.fail(error);

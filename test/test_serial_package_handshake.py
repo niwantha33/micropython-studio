@@ -106,6 +106,55 @@ class SerialPackageHandshakeTests(unittest.TestCase):
         self.assertFalse(conn.exec_code.call_args.kwargs["soft_reset"])
         conn.close.assert_called_once()
 
+    def test_protected_package_requires_identity_and_complete_device_reply(self):
+        expected = "a" * 64
+        conn = Mock()
+        for response, exit_code in (
+            ((0, b"<<MPS_PACKAGE_IDENTITY_OK>>\nDone\n<<MIP_RETURNED>>\n<<MIP_DONE>>\n", b""), 0),
+            ((0, b"Done\n<<MIP_RETURNED>>\n<<MIP_DONE>>\n", b""), 1),
+            ((1, b"", b"identity mismatch"), 1),
+        ):
+            with self.subTest(response=response):
+                conn.exec_code.return_value = response
+                with patch.object(self.backend, "_acquire_port_friendly", return_value=True), \
+                        patch.object(self.backend, "SerialConnection", return_value=conn), \
+                        patch.object(self.backend, "_push_protected_package") as fallback:
+                    with self.assertRaises(SystemExit) as result:
+                        self.backend.cmd_mip("python", "COM29", "base64", expected_device_id=expected)
+                self.assertEqual(result.exception.code, exit_code)
+                code = conn.exec_code.call_args.args[0]
+                compile(code, "<protected-mip>", "exec")
+                self.assertLess(code.index(expected), code.index("_mip.install("))
+                fallback.assert_not_called()
+
+    def test_protected_pc_fallback_binds_every_raw_write_to_mcu_and_stops_on_failure(self):
+        expected = "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)
+            (source / "a.py").write_bytes(b"x" * 513)
+            conn = Mock()
+            conn.enter_raw_repl.return_value = True
+            code_list = []
+            def execute(code, **kwargs):
+                compile(code, "<protected-stage>", "exec")
+                code_list.append(code)
+                self.assertIn(expected, code)
+                return 0, b"<<MPS_PACKAGE_IDENTITY_OK>>\n<<MPS_PACKAGE_WRITE_OK>>\n", b""
+            conn._exec_raw_no_exit.side_effect = execute
+            with patch.object(self.backend, "SerialConnection", return_value=conn):
+                self.backend._push_protected_package("COM29", source, "/lib", expected)
+            self.assertEqual(len(code_list), 4)
+            self.assertIn("stage checksum", code_list[-1])
+            self.assertIn("final checksum", code_list[-1])
+            conn.enter_raw_repl.assert_called_once_with(soft_reset=False)
+            conn = Mock()
+            conn.enter_raw_repl.return_value = True
+            conn._exec_raw_no_exit.return_value = (1, b"", b"identity mismatch")
+            with patch.object(self.backend, "SerialConnection", return_value=conn):
+                with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+                    self.backend._push_protected_package("COM29", source, "/lib", expected)
+            conn._exec_raw_no_exit.assert_called_once()
+
     def test_device_completion_requires_real_mip_success(self):
         good = "Done\n<<MIP_RETURNED>>\n<<MIP_DONE>>\n"
         self.assertTrue(self.backend._mip_device_success(good))

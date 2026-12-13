@@ -153,6 +153,32 @@ Shell or start debugging while restoring. No flash/erase, automatic
 rollback, raw flash restore, cross-board migration or automatic reset.
 Physical restore qualification is still required.
 
+**Automatic backup before managed mutations (REG-04E):** Studio's supported
+MicroPython USB file/folder/project uploads, Device Files uploads,
+delete, rename and intra-device move require a verified whole-filesystem
+pre-operation backup. Standard USB package installation also requires the
+backup; its device-side and PC fallback writes are bound to the same MCU
+identity. The selected connected idle Shell is required. Auto-sync is stopped
+and the same device operation queue is held through backup, mutation and
+post-check. A failed backup blocks all mutation. Existing live text editing,
+guarded copy/sync and selective restore keep their own verified recovery
+mechanisms. The backup remains in global storage with operation intent and
+write-started/write-observed/write-unknown journals; planned file operations
+verify the expected filesystem, while package installs record the observed
+filesystem after the installer completes (not an exact dependency lock).
+
+No automated cleanup or retention deletion is performed. Full backup limits
+remain 4 MiB, 512 entries, 12 directory levels and supported portable paths.
+These managed mutation routes block unsupported WebREPL/XBee/simulator or
+disconnected targets rather than fall back to unprotected writes; package
+installation needs normal USB Shell, not an active shared-serial debugger.
+Direct Shell/user scripts, external CLI, CircuitPython drive/Web Workflow and
+independent WebREPL console transfers are outside this automatic-backup
+guarantee. Firmware flash/erase remain disabled. Hardware qualification is
+still required; interrupted operations may leave partial changes and staging
+files. Review the retained backup and journal before retrying.
+
+
 
 
 ## Native VS Code debugging and memory diagnostics

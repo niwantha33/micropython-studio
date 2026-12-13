@@ -278,6 +278,38 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             }
         } finally { busy = false; }
     }
+    async function protect(port, action, external) {
+        if (busy) throw new Error('Another backup or recovery operation is active');
+        busy = true;
+        try {
+            const session = capture();
+            const { assertProtectedTarget, protectMutation } = require('./protectedFileMutation');
+            assertProtectedTarget(session.scope, port);
+            if (external && connection.sharedSerial) throw new Error('Package installation requires the normal USB Shell; disconnect shared debugger first.');
+            const answer = await vscode.window.showWarningMessage(
+                'Before ' + action.kind + ', Studio must save a verified full MCU filesystem backup on this PC. ' +
+                'Confirm the selected USB MCU is idle. Auto file sync will stop. Do not use Shell, reset or disconnect. ' +
+                'Backups may contain credentials and are not encrypted. If backup fails, the operation is blocked.',
+                { modal: true }, 'Back Up and Continue');
+            if (answer !== 'Back Up and Continue') return {status:'cancelled'};
+            assertSession(session);
+            await vscode.commands.executeCommand('micropython-ide.stopAllFileAutoSync');
+            assertSession(session);
+            const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+            const result = await vscode.window.withProgress({
+                location:vscode.ProgressLocation.Notification, title:'Verified backup before MCU '+action.kind, cancellable:!external
+            }, (_progress, token) => run(session, 'Backup and '+action.kind, () => protectMutation({
+                connection,root,action,external,
+                guard:()=>{
+                    if(token.isCancellationRequested)throw new Error('Backup or mutation cancelled');
+                    assertSession(session);
+                }
+            })));
+            refresh();
+            output.appendLine('[Recovery] Pre-operation backup retained: '+path.basename(result.backup.folder));
+            return result;
+        } finally {busy=false;}
+    }
     async function openFilesystemBackups() {
         try {
             if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before opening device backups.');
@@ -298,7 +330,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             disposed = true;
             for (const event of ['connected', 'disconnected', 'run-started']) connection.removeListener(event, invalidate);
         }));
-    return { writer, capture, assertSession, run, connection, selectionChanged };
+    return { writer, capture, assertSession, run, connection, selectionChanged, protect };
 }
 
 module.exports = { registerFileRecovery, writeNewLocal, assertTransferReady };
