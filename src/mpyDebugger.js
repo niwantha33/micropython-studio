@@ -1547,6 +1547,7 @@ async function startDebugger(context, gRemoteDevicePort, venvPython, choosePort)
         vscode.window.showErrorMessage('Debugger CDC must be different from the REPL/upload port.');
         return;
     }
+    await require('./stopExecution').ensureStopped(replPort);
     openDebuggerPanel(context, portInput.trim(), venvPython);
 }
 

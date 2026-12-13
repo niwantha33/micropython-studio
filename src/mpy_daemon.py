@@ -286,6 +286,33 @@ class MpyDaemon:
                 if g_verbose:
                     sys.stderr.write(f"[DAEMON] Failed to configure legacy modem lines: {error}\n")
 
+    def _initial_idle_repl(self, timeout=2.0):
+        """First open only: interrupt startup code, prove raw then friendly REPL.
+        No RX worker exists yet; this is the sole serial reader. No reset/EOT.
+        """
+        def await_marker(marker):
+            deadline = time.monotonic() + timeout
+            received = b""
+            while time.monotonic() < deadline:
+                chunk = self.serial.read(min(4096, max(1, self.serial.in_waiting)))
+                if chunk:
+                    received = (received + chunk)[-4096:]
+                    if received.endswith(marker):
+                        return
+                else:
+                    time.sleep(0.005)
+            raise TimeoutError("MCU did not return to idle REPL; check running code or debugger pause")
+
+        self.serial.reset_input_buffer()
+        self.serial.write(b'\x03')
+        time.sleep(0.05)
+        self.serial.write(b'\x03')
+        time.sleep(0.05)
+        self.serial.write(b'\r\x01')
+        await_marker(b'raw REPL; CTRL-B to exit\r\n>')
+        self.serial.write(b'\r\x02')
+        await_marker(b'>>> ')
+
     def connect(self):
         self._read_buf = b""
         self._rx_queue = bytearray()
@@ -302,6 +329,7 @@ class MpyDaemon:
             self.serial.exclusive = True
             
             self._open_passive_serial()
+            self._initial_idle_repl()
 
             if self.shared_serial:
                 from serial_mux_manager import SharedSerial
@@ -316,18 +344,30 @@ class MpyDaemon:
             self.running = True
             self.send_event("connected", {"port": self.port, "daemon_pid": os.getpid(), **({"shared_serial": True} if self.shared_serial else {})})
             
+            # Expose the already observed prompt after the connection event.
+            import base64
+            self.send_event("terminal_data", {"data": base64.b64encode(b"\r\n>>> ").decode("ascii")})
             # Start background RX thread and read loop
             threading.Thread(target=self._rx_loop, daemon=True).start()
             threading.Thread(target=self._read_loop, daemon=True).start()
         except serial.SerialException as e:
+            self._close_failed_initial_connection()
             if "PermissionError" in str(e) or "Access is denied" in str(e):
                 self.send_event("error", {"message": f"Port {self.port} is BUSY! Please close any other terminal, VS Code shell, or program (like Thonny/Putty) using it, then try again."})
             else:
                 self.send_event("error", {"message": f"Serial error: {e}"})
             sys.exit(1)
         except Exception as e:
-            self.send_event("error", {"message": f"Unknown error: {e}"})
+            self._close_failed_initial_connection()
+            self.send_event("error", {"message": f"Connection not ready: {e}"})
             sys.exit(1)
+
+    def _close_failed_initial_connection(self):
+        try:
+            if self.serial:
+                self.serial.close()
+        finally:
+            _release_lock(self.port)
 
     def _mux_fault(self, message):
         with self._state_lock:
@@ -468,11 +508,13 @@ class MpyDaemon:
     def exit_raw_repl(self):
         self.serial.write(b'\r\x02')
         try:
-            self._read_until(b'>>> ' if self.shared_serial else b'>>>', timeout=2.0 if self.shared_serial else 1.0)
+            self._read_until(b'>>> ', timeout=2.0)
+            return True
         except Exception as error:
             if self.shared_serial:
                 self.mux._fault("Cannot recover friendly REPL: " + str(error))
                 raise
+            return False
         # The RX worker remains the only reader. Leave subsequent output
         # available for the terminal instead of discarding physical bytes.
 
@@ -644,6 +686,7 @@ class MpyDaemon:
             generation = self._stop_generation
         failure = None
         started = False
+        prompt_confirmed = False
         try:
             with self._lock:
                 # This is an explicit Run action, not an implicit effect of
@@ -672,11 +715,13 @@ class MpyDaemon:
             # friendly REPL for the existing terminal and file explorer.
             try:
                 if self.serial and self.serial.is_open:
-                    self.exit_raw_repl()
-                elif self.shared_serial and failure is None:
-                    failure = "Shared serial session lost before REPL recovery"
+                    prompt_confirmed = self.exit_raw_repl() is True
+                    if not prompt_confirmed and failure is None:
+                        failure = "MCU friendly REPL prompt not confirmed"
+                elif failure is None:
+                    failure = "Serial session lost before REPL recovery"
             except Exception as error:
-                if self.shared_serial and failure is None:
+                if failure is None:
                     failure = str(error)
             with self._state_lock:
                 self._foreground_executing = False
@@ -687,6 +732,7 @@ class MpyDaemon:
             self._flush_terminal_input()
             self.send_event("terminal_run_finished", {
                 "success": started and failure is None,
+                "prompt_confirmed": prompt_confirmed,
                 "error": failure or ""
             })
 
@@ -863,7 +909,7 @@ class MpyDaemon:
                 self.send_event("resumed", {})
                 self._flush_terminal_input()
 
-    def interrupt(self):
+    def interrupt(self, ensure_prompt=False):
         """An explicit user stop bypasses queued raw operations and serial locks."""
         if self.suspended or not self.serial or not self.serial.is_open:
             raise OSError('REPL port is not available for interruption')
@@ -885,6 +931,10 @@ class MpyDaemon:
         self.serial.write(b'\x03')
         time.sleep(0.05)
         self.serial.write(b'\x03')
+        if ensure_prompt and not self.in_raw_repl and not self._foreground_active:
+            # An idle friendly REPL must produce a fresh prompt even if the
+            # first Ctrl+C was handled before the host attached its observer.
+            self.serial.write(b'\r')
 
 
 def read_commands(daemon, commands, stream):
@@ -904,7 +954,10 @@ def read_commands(daemon, commands, stream):
                         daemon.send_event("debug_event", {"event": {"evt": "error", "msg": str(error)}})
                 elif cmd.get('action') == 'interrupt' or b'\x03' in data:
                     try:
-                        daemon.interrupt()
+                        if cmd.get('action') == 'interrupt':
+                            daemon.interrupt(ensure_prompt=cmd.get('ensure_prompt') is True)
+                        else:
+                            daemon.interrupt()
                         if cmd.get('id') is not None:
                             daemon.send_event('run_result', {'id': cmd['id'], 'success': True, 'stdout': '', 'stderr': ''})
                     except Exception as error:

@@ -300,7 +300,7 @@ class ConnectionManager extends EventEmitter {
                     this._rejectForegroundStart(new Error(msg.error || 'MCU execution failed.'));
                 }
                 this.emit('run-finished', {
-                    success: Boolean(msg.success), error: msg.error || ''
+                    success: Boolean(msg.success), error: msg.error || '', promptConfirmed: msg.prompt_confirmed === true
                 });
                 if (!msg.success && msg.error && this.listenerCount('error')) {
                     this.emit('error', new Error(msg.error));
@@ -787,7 +787,7 @@ except Exception as e:
                 this._runCodeRequests.delete(id);
                 reject(error);
             };
-            try { this.daemonProcess.stdin.write(JSON.stringify({ action: 'interrupt', id }) + '\n', fail); }
+            try { this.daemonProcess.stdin.write(JSON.stringify({ action: 'interrupt', id, ensure_prompt: true }) + '\n', fail); }
             catch (error) { fail(error); }
         });
     }
@@ -802,8 +802,8 @@ except Exception as e:
             text = (text + data.toString('utf8')).slice(-256);
             if (!this.isScriptRunning && /(?:^|[\r\n])>>> $/.test(text)) finish();
         };
-        const onFinished = result => finish(result.success ? null :
-            new Error(result.error || 'MCU execution failed while stopping.'));
+        const onFinished = result => finish(result.promptConfirmed === true ? null :
+            new Error(result.error || 'MCU execution ended without confirming the REPL prompt.'));
         const onDisconnected = () => finish(new Error('REPL disconnected before Stop completed.'));
         const wait = new Promise((resolve, reject) => {
             finish = error => {

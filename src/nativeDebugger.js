@@ -72,7 +72,7 @@ class NativeMicroPythonAdapter {
                 output: 'MicroPython Studio ' + (build.version || 'development') +
                     ' (commit ' + (build.commitShort || 'unknown') + ')\n' +
                     (this.config.sharedSerial ? 'Attached to shared serial ' : 'Attached to MicroPython debug CDC ') + this.config.debugPort +
-                    '. Breakpoints are armed; run your program on the REPL port ' +
+                    '. Target is idle; breakpoints are armed. Run your program explicitly on the REPL port ' +
                     (this.config.replPort || '(not selected)') +
                     '. Attach does not automatically execute main.py or functions.\n'
             });
@@ -222,6 +222,8 @@ class NativeMicroPythonAdapter {
                             throw new Error('Open experimental shared serial session first.');
                         }
                     }
+                    await require('./stopExecution').ensureStopped(this.config.replPort,
+                        { sharedSerial: this.config.sharedSerial === true });
                     connectNativeDebugger(this.context, this.config.debugPort, this.venvPython, evt => this._onBridgeEvent(evt));
                     this.connected = true;
                     this.respond(request);

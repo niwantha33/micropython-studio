@@ -26,4 +26,24 @@ async function stopExecution(replPort) {
     }
 }
 
-module.exports = { stopExecution };
+// Explicit Stop and debugger attach use the same idle barrier. A new
+// daemon confirms idle REPL before acknowledging connect; an existing owner
+// is interrupted in place. Never switch a different live port implicitly.
+async function ensureStopped(replPort, options = {}) {
+    if (!replPort || /^wss?:/i.test(replPort)) throw new Error('Select a physical MicroPython REPL port.');
+    if (connectionManager.isSuspended || connectionManager.isReconnecting)
+        throw new Error('Selected REPL is busy with a serial transfer or reconnect.');
+    if (connectionManager.isConnected || connectionManager.daemonProcess) {
+        if (!samePort(connectionManager.portName, replPort))
+            throw new Error('Another REPL port is owned by Studio. Disconnect it first.');
+    }
+    if (options.sharedSerial === true && (!connectionManager.isConnected || !connectionManager.sharedSerial))
+        throw new Error('Open experimental shared serial session first.');
+    if (!connectionManager.isConnected) {
+        await connectionManager.connect(replPort);
+        return;
+    }
+    await stopExecution(replPort);
+}
+
+module.exports = { stopExecution, ensureStopped };

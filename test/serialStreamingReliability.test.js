@@ -11,8 +11,9 @@ suite('Known-good 2.6.1 serial transport compatibility', () => {
     const terminalSource = fs.readFileSync(path.join(root, 'src', 'deviceTerminal.js'), 'utf8');
     const extensionSource = fs.readFileSync(path.join(root, 'src', 'extension.js'), 'utf8');
 
-    test('retain 2.6.1 passive shell and existing daemon protocol', () => {
-        assert.ok(terminalSource.includes('no reset or interrupt sent'));
+    test('retain existing daemon protocol with first-connect idle barrier', () => {
+        assert.ok(terminalSource.includes('first connection stops startup code; no reset'));
+        assert.ok(daemonSource.includes('self._initial_idle_repl()'));
         assert.ok(terminalSource.includes('Press Enter to see the REPL prompt'));
         assert.ok(!terminalSource.includes("connectionManager.disconnect()"));
         assert.ok(daemonSource.includes('if action == "terminal_input":'));

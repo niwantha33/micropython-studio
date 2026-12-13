@@ -15,8 +15,8 @@ function terminalNotice(message) {
 }
 
 /**
- * Open a passive, interactive REPL: opening/closing the VS Code panel
- * must never send Ctrl-C, Ctrl-D, run code or reset the MCU.
+ * A first physical REPL connection interrupts startup code and confirms idle.
+ * Revealing an existing terminal or closing it never interrupts or resets MCU.
  *
  * The connection manager is shared with the file browser/other features,
  * so closing the terminal only unsubscribes this terminal's listeners.
@@ -110,7 +110,7 @@ async function openDeviceTerminal(_context, devicePort) {
     const pty = {
         onDidWrite: emitter.event,
         open: async () => {
-            emit(terminalNotice(`Opening REPL on ${devicePort} (no reset or interrupt sent).`));
+            emit(terminalNotice(`Opening REPL on ${devicePort} (first connection stops startup code; no reset).`));
             onDebugState(getDebugExecutionState());
             try {
                 if (connectionManager.isConnected && samePort(connectionManager.portName, devicePort)) {
