@@ -4,7 +4,8 @@
 // Never infer that one is the other from VID:PID, COM ordering, or serial number.
 const path = require('path');
 const vscode = require('vscode');
-const { getConnectedDevices } = require('./runCommand');
+const crypto = require('crypto');
+const { scanUsb } = require('./firmwareIdentity');
 const { getConfigValue, updateCfgComponent } = require('./commonFxn');
 const { findProjectRoot } = require('./refreshSettings');
 const { isSavedUsbPort, samePort, normalizeSerialPort } = require('./devicePortSelection');
@@ -68,118 +69,102 @@ async function findDebugConfigPath(folder) {
     return root ? path.join(root, 'device.cfg') : null;
 }
 
-/**
- * Resolve a user-approved debugger CDC, recording it only in [debug] adapter_port.
- * A saved port is reused when present (or when enumeration is unavailable).
- * A missing saved port prompts the user; another COM port is never auto-selected.
- * options.devices/showQuickPick/showInputBox allow deterministic regression tests.
- */
+// Only passive inventory: no port is opened during discovery. USB identity
+// is not proof that an interface speaks the MicroPython debug protocol.
+function classifyAdapter(device) {
+    if(!device)return 'missing';
+    const info=[device.desc,device.hwid,device.interface].join(' ');
+    if(/\bbluetooth\b|BTHENUM|BTHMODEM|\bcom0com\b|\bvirtual serial\b|\bvirtual com port pair\b/i.test(info))return 'excluded';
+    const vidpid=String(device.vidpid||'').toUpperCase();
+    if(!/^[0-9A-F]{4}:[0-9A-F]{4}$/.test(vidpid)||vidpid.startsWith('0000:')||vidpid.endsWith(':0000'))return 'unverified';
+    return 'usb';
+}
+function adapterFingerprint(device) {
+    if(classifyAdapter(device)!=='usb')return '';
+    const serial=String(device.serial_number||device.serial||'').trim();
+    if(!serial||/^none$|^0+$/i.test(serial))return '';
+    return crypto.createHash('sha256').update(JSON.stringify([
+        normalizeSerialPort(device.port),String(device.vidpid).toUpperCase(),serial,
+        device.location||'',device.interface||''
+    ])).digest('hex');
+}
+async function discoverDebugAdapters() {
+    try {return {available:true,devices:await scanUsb()};}
+    catch (_) {return {available:false,devices:[]};}
+}
 async function chooseDebugAdapter(configPath, replPort, options = {}) {
     if (!configPath) throw new Error('Open a MicroPython project containing device.cfg first.');
-    const replError = validateDebugPort(replPort, '');
-    if (replError) throw new Error('Select a USB REPL/upload port before configuring debugging.');
-
+    if (validateDebugPort(replPort, '')) throw new Error('Select a USB REPL/upload port before configuring debugging.');
     if (!await confirmDedicatedTransport(configPath, replPort, options)) return null;
-
     const primarySaved = (await getConfigValue(configPath, DEBUG_SECTION, DEBUG_PORT_KEY) || '').trim();
-    // Older native attach sessions wrote [debug] port. Read it until the
-    // confirmed selection has been migrated to [debug] adapter_port.
-    const legacySaved = primarySaved ? '' : (await getConfigValue(configPath, DEBUG_SECTION, 'port') || '').trim();
-    const saved = primarySaved || legacySaved;
+    const saved = primarySaved || (await getConfigValue(configPath, DEBUG_SECTION, 'port') || '').trim();
+    const pinned = (await getConfigValue(configPath, DEBUG_SECTION, 'adapter_fingerprint') || '').trim();
     const requested = normalizeSerialPort(options.requestedPort || '');
-
-    // Explicit launch.json configuration is an intentional choice. Persist it
-    // so the Run button, legacy debugger, and next VS Code session agree.
-    if (requested) {
-        const error = validateDebugPort(requested, replPort);
-        if (error) throw new Error(error);
-        if (requested !== primarySaved) {
-            await updateCfgComponent(configPath, DEBUG_SECTION, DEBUG_PORT_KEY, requested);
-        }
-        return requested;
-    }
-
-    const devices = Array.isArray(options.devices)
-        ? options.devices
-        : await getConnectedDevices().catch(() => []);
+    const inventory = Array.isArray(options.devices)?
+        {available:options.inventoryAvailable!==false,devices:options.devices}:await discoverDebugAdapters();
     const seen = new Set();
-    const enumerated = Array.isArray(devices) ? devices : [];
-    const detected = enumerated.filter(device => {
-        const port = device && device.port;
-        if (validateDebugPort(port, replPort)) return false;
-        const key = port.trim().toLowerCase();
-        if (seen.has(key)) return false;
+    const detected = inventory.devices.filter(d=>{
+        if(!d||validateDebugPort(d.port,replPort))return false;
+        const key=normalizeSerialPort(d.port).toLowerCase();
+        if(seen.has(key))return false;
         seen.add(key);
         return true;
     });
-
-    const savedValid = saved && !validateDebugPort(saved, replPort);
-    const currentDevice = detected.find(device => samePort(device.port, saved));
-    // A nonempty enumeration containing only REPL means the debugger is
-    // absent, not that serial discovery failed. Ask instead of trusting it.
-    if (savedValid && !options.force &&
-        (enumerated.length === 0 || currentDevice)) {
-        // A successful match may canonicalize 'com5' to 'COM5'. Never change
-        // the actual port identity or replace an unavailable saved selection.
-        const selected = normalizeSerialPort(currentDevice ? currentDevice.port.trim() : saved);
-        if (selected !== primarySaved) {
-            await updateCfgComponent(configPath, DEBUG_SECTION, DEBUG_PORT_KEY, selected);
+    const lookup=port=>detected.find(d=>samePort(d.port,port));
+    const savedDevice=lookup(saved);
+    const savedValid=!!saved&&!validateDebugPort(saved,replPort);
+    const showWarning=options.showWarningMessage||vscode.window.showWarningMessage;
+    async function accept(port,explicit=false) {
+        port=normalizeSerialPort(port);
+        const error=validateDebugPort(port,replPort);
+        if(error)throw new Error(error);
+        const device=lookup(port),kind=classifyAdapter(device),fingerprint=adapterFingerprint(device);
+        if(kind==='excluded')throw new Error('Bluetooth/virtual serial port is not a supported dedicated debugger adapter.');
+        if(inventory.available&&!device)throw new Error('Debug adapter is not currently detected. Connect it and refresh the adapter picker.');
+        if(kind!=='usb'||!fingerprint){
+            const answer=await showWarning('Physical USB identity for '+port+' is unverified. Continue only with a known separate wired debugger adapter. No automatic port substitution will occur.',
+                {modal:true},'Use Unverified Adapter');
+            if(answer!=='Use Unverified Adapter')return null;
+        }else if(explicit||!samePort(port,saved)||pinned!==fingerprint){
+            const answer=await showWarning('Confirm '+port+' is the dedicated debugger interface, separate from REPL '+replPort+'. '+(pinned&&samePort(port,saved)&&pinned!==fingerprint?'The saved USB identity has changed. ':'')+
+                'USB detection does not prove debugger firmware compatibility.',{modal:true},'Confirm Debug Adapter');
+            if(answer!=='Confirm Debug Adapter')return null;
         }
-        return selected;
+        // Write fingerprint before port: an interrupted config update cannot
+        // silently bless the previous COM with a different fingerprint.
+        if(pinned!==fingerprint)await updateCfgComponent(configPath,DEBUG_SECTION,'adapter_fingerprint',fingerprint);
+        if(port!==primarySaved)await updateCfgComponent(configPath,DEBUG_SECTION,DEBUG_PORT_KEY,port);
+        return port;
     }
-
-    const items = detected.map(device => ({
-        label: '$(debug-alt) ' + device.port.trim(),
-        description: savedValid && samePort(device.port, saved)
-            ? 'Saved debugger port' : 'Detected serial port — confirm debugger CDC',
-        detail: 'Separate from REPL ' + replPort + (device.vidpid ? '  |  USB ' + device.vidpid : ''),
-        port: device.port.trim()
+    if(requested)return accept(requested,true);
+    if(savedValid&&!options.force&&savedDevice&&adapterFingerprint(savedDevice)&&adapterFingerprint(savedDevice)===pinned)
+        return accept(saved);
+    const items=detected.filter(d=>classifyAdapter(d)!=='excluded').map(d=>({
+        label:'$(debug-alt) '+normalizeSerialPort(d.port),
+        description:classifyAdapter(d)==='usb'?'USB candidate — confirm debugger CDC':'Unverified serial adapter — manual confirmation required',
+        detail:[d.desc,d.interface,d.vidpid].filter(Boolean).join(' | '),
+        port:normalizeSerialPort(d.port)
     }));
-    if (savedValid && !currentDevice) {
-        items.unshift({
-            label: '$(warning) ' + saved,
-            description: 'Previously saved — not currently detected',
-            detail: 'Keep only if this is still your debugger CDC.',
-            port: saved
-        });
-    }
-    items.push({
-        label: '$(edit) Enter adapter port manually…',
-        description: 'COM port or /dev/tty…',
-        manual: true
+    if(savedValid&&!savedDevice)items.unshift({label:'$(warning) '+saved,
+        description:inventory.available?'Saved adapter missing — reconnect first':'Discovery unavailable — manual confirmation required',
+        port:saved});
+    items.push({label:'$(edit) Enter adapter port manually…',manual:true});
+    const pick=await (options.showQuickPick||vscode.window.showQuickPick)(items,{
+        title:'MicroPython Studio — Configure Debug Adapter',
+        placeHolder:'REPL '+replPort+' is reserved. Select the separate debug CDC port.',
+        ignoreFocusOut:true
     });
-
-    const showQuickPick = options.showQuickPick || vscode.window.showQuickPick;
-    const showInputBox = options.showInputBox || vscode.window.showInputBox;
-    const pick = await showQuickPick(items, {
-        title: 'MicroPython Studio — Configure Debug Adapter',
-        placeHolder: 'REPL ' + replPort + ' is reserved. Choose the separate debug CDC port.',
-        ignoreFocusOut: true
+    if(!pick)return null;
+    let selected=pick.port;
+    if(pick.manual)selected=await (options.showInputBox||vscode.window.showInputBox)({
+        title:'Dedicated MicroPython Debug Adapter',prompt:'Enter the debug CDC port (NOT the REPL port '+replPort+')',
+        value:savedValid?saved:'',placeHolder:process.platform==='win32'?'COM13':'/dev/ttyACM1',
+        ignoreFocusOut:true,validateInput:value=>validateDebugPort(value,replPort)
     });
-    if (!pick) return null; // Cancel: no change to device.cfg.
-
-    let selected = pick.port;
-    if (pick.manual) {
-        selected = await showInputBox({
-            title: 'Dedicated MicroPython Debug Adapter',
-            prompt: 'Enter the debug CDC port (NOT the REPL port ' + replPort + ')',
-            value: savedValid ? saved : '',
-            placeHolder: process.platform === 'win32' ? 'COM13' : '/dev/ttyACM1',
-            ignoreFocusOut: true,
-            validateInput: value => validateDebugPort(value, replPort)
-        });
-    }
-    if (!selected) return null;
-    selected = normalizeSerialPort(selected);
-    const error = validateDebugPort(selected, replPort);
-    if (error) throw new Error(error);
-    if (selected !== primarySaved) {
-        await updateCfgComponent(configPath, DEBUG_SECTION, DEBUG_PORT_KEY, selected);
-    }
-    return selected;
+    return selected?accept(selected):null;
 }
 
 module.exports = {
     chooseDebugAdapter, findDebugConfigPath, findPotentialDebugPorts, validateDebugPort,
-    DEBUG_SECTION, DEBUG_PORT_KEY, isEsp32C3Board
+    DEBUG_SECTION, DEBUG_PORT_KEY, isEsp32C3Board, classifyAdapter, adapterFingerprint, discoverDebugAdapters
 };
