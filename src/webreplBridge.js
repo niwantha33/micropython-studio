@@ -8,6 +8,20 @@ const { isSafeDeviceEntryName } = require('./pathSafety');
 const MAX_WEBREPL_FILE_BYTES = 16 * 1024 * 1024;
 // One console per endpoint: the firmware rejects concurrent WebREPL clients.
 const activePanels = new Map();
+const networkOperations = new Set();
+function endpoint(port) {
+    const match=typeof port==='string'&&/^wss?:([^,]+)(?:,|$)/i.exec(port);
+    return match&&isSafeHost(match[1])?match[1].toLowerCase():null;
+}
+function reserveNetworkOperation(port) {
+    const key=endpoint(port);
+    if(!key)throw new Error('Invalid WebREPL endpoint.');
+    if(activePanels.has(key)||networkOperations.has(key))
+        throw new Error('Close the WebREPL console before this network operation; the board accepts one WebREPL client at a time.');
+    networkOperations.add(key);
+    return ()=>networkOperations.delete(key);
+}
+
 function isSafeHost(host) {
     return typeof host === 'string' && host.length > 0 && host.length <= 253 &&
         /^[a-zA-Z0-9.-]+$/.test(host) && !host.startsWith('.') &&
@@ -31,7 +45,8 @@ async function findDeviceCfgPath() {
 }
 
 async function resolveWebReplCredentials(devicePort) {
-    const wsMatch = devicePort && devicePort.match(/^ws:([^,]+),(.+)$/);
+    if (typeof devicePort==='string'&&/^wss:/i.test(devicePort)) return null;
+    const wsMatch = devicePort && devicePort.match(/^ws:([^,]+),(.+)$/i);
     if (wsMatch) return { ip: wsMatch[1], password: wsMatch[2] };
 
     const cfgPath = await findDeviceCfgPath();
@@ -41,6 +56,8 @@ async function resolveWebReplCredentials(devicePort) {
     const ip = await getConfigValue(cfgPath, 'remote', 'webrepl_ip');
     const password = await getDeviceSecret(cfgPath, 'webrepl_password');
 
+    const requested=endpoint(devicePort);
+    if (requested&&(!ip||requested!==ip.toLowerCase())) return null;
     if (enabled === 'true' && ip) return { ip, password: password || '' };
     return null;
 }
@@ -66,6 +83,10 @@ async function openWebReplTerminal(context, devicePort) {
         return;
     }
 
+    if (networkOperations.has(ip.toLowerCase())) {
+        vscode.window.showWarningMessage('A WebREPL operation is in progress. Open the console after it completes.');
+        return;
+    }
     const existing = activePanels.get(ip.toLowerCase());
     if (existing) {
         existing.reveal();
@@ -526,4 +547,4 @@ function hasWebReplConsole(port) {
     return Boolean(match && activePanels.has(match[1].toLowerCase()));
 }
 
-module.exports = { openWebReplTerminal, hasWebReplConsole };
+module.exports = { openWebReplTerminal, hasWebReplConsole, reserveNetworkOperation, resolveWebReplCredentials };
