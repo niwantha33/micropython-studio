@@ -99,7 +99,7 @@ suite('Serial foreground output and native-debug pause safety', () => {
         manager.emit('data', Buffer.from('still printing\r\n>>> '));
         await Promise.resolve();
         assert.strictEqual(complete, false);
-        manager._handleDaemonMessage({ type: 'terminal_run_finished', success: true }, () => {}, () => {}, true);
+        manager._handleDaemonMessage({ type: 'terminal_run_finished', success: true, prompt_confirmed: true }, () => {}, () => {}, true);
         await confirmation.wait;
         assert.strictEqual(complete, true);
         assert.strictEqual(manager.listenerCount('run-finished'), 0);
