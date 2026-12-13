@@ -54,11 +54,11 @@ function validateDebugPort(value, replPort) {
 function findPotentialDebugPorts(replPort, devices) {
     if (!Array.isArray(devices)) return [];
     const repl = devices.find(device => samePort(device?.port, replPort));
-    if (!repl || !repl.serial || repl.serial === 'None' ||
+    if (!repl || !(repl.serial_number || repl.serial) || (repl.serial_number || repl.serial) === 'None' ||
         !repl.vidpid || repl.vidpid === '0000:0000') return [];
     return devices.filter(device => device && !samePort(device.port, replPort) &&
         !validateDebugPort(device.port, replPort) &&
-        device.serial === repl.serial && device.vidpid === repl.vidpid);
+        (device.serial_number || device.serial) === (repl.serial_number || repl.serial) && device.vidpid === repl.vidpid && classifyAdapter(device)==='usb');
 }
 
 async function findDebugConfigPath(folder) {
