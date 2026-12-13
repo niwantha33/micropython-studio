@@ -14,7 +14,7 @@ const wsQueue = require('./wsQueue');
 const { setupVirtualEnv, getConfiguredPythonPath } = require('./setupEnv');
 const { findPythonCommand } = require('./pythonCommand');
 const { createNewProject } = require('./createNewProject');
-const { getValidDevicePort, findProjectRoot } = require('./refreshSettings');
+const { getValidDevicePort, findProjectRoot, normalizeFirmware } = require('./refreshSettings');
 const { isSavedUsbPort } = require('./devicePortSelection');
 const { getVenvPythonPathFolder, getVenvPythonPath, getVenvToolPath, getConfigValue, updateCfgComponent, redactDevicePort } = require('./commonFxn');
 const { DeviceFileExplorerProvider, readDeviceFile, deleteDeviceFile, deleteDeviceFolder, renameDeviceFile, uploadToDeviceFolder, newDeviceFolder } = require('./deviceFileExplorer');
@@ -75,7 +75,8 @@ async function getActiveDeviceConfigPath() {
     if (gDeviceConfigPath) return gDeviceConfigPath;
     const candidates = [
         gDeviceCodeDir,
-        vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
+        vscode.workspace.getWorkspaceFolder(vscode.window.activeTextEditor?.document.uri || vscode.workspace.workspaceFolders?.[0]?.uri)?.uri.fsPath,
+        ...(vscode.workspace.workspaceFolders || []).map(folder => folder.uri.fsPath)
     ];
     for (const directory of candidates) {
         if (!directory) continue;
@@ -2134,6 +2135,16 @@ function activate(context) {
     fileRecovery = require('./fileRecovery').registerFileRecovery(context, {
         connection: connectionManager,
         queue: wsQueue,
+        prepareSelection: async () => {
+            if (gDeviceConfigPath) return;
+            const cfg = await getActiveDeviceConfigPath();
+            const configuredPort = await getConfigValue(cfg, 'device', 'port');
+            if (!require('./devicePortSelection').samePort(configuredPort, gRemoteDevicePort)) {
+                gDeviceConfigPath = null;
+                throw new Error('Selected USB port does not match this project. Refresh Device Files first.');
+            }
+            gDeviceFirmware = normalizeFirmware(await getConfigValue(cfg, 'device', 'device_firmware'));
+        },
         getSelection: () => ({
             port: gRemoteDevicePort, configPath: gDeviceConfigPath,
             codeDir: gDeviceCodeDir, firmware: gDeviceFirmware,
