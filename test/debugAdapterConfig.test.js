@@ -170,9 +170,14 @@ suite('MicroPython debugger adapter selection and persistence', () => {
         for (const requestedPort of ['', 'COM31']) {
             const selected = await chooseDebugAdapter(cfg, 'COM29', {
                 requestedPort, devices: [{port: 'COM29'}, {port: 'COM31'}],
-                showWarningMessage: async message => {
+                showWarningMessage: async (message, options) => {
                     warnings++;
-                    assert.ok(message.includes('Diagnostic-only firmware'));
+                    assert.strictEqual(message, 'ESP32-C3: use one USB port.');
+                    assert.strictEqual(options.modal, true);
+                    assert.ok(options.detail.includes('[2] Disconnect Device Shell'));
+                    assert.ok(options.detail.includes('[3] Click Connect Shared Serial Debugger'));
+                    assert.ok(options.detail.includes('[4] Use the same port: COM29.'));
+                    assert.ok(options.detail.includes('Diagnostic-only firmware'));
                     return undefined;
                 },
                 showQuickPick: () => { throw new Error('must not pick before consent'); }
@@ -207,7 +212,7 @@ suite('MicroPython debugger adapter selection and persistence', () => {
         let asked=false;
         const result=await chooseDebugAdapter(cfg,'COM5',{devices,
             showQuickPick:async items=>items.find(i=>i.port==='COM13'),
-            showWarningMessage:async message=>{asked=true;assert.match(message,/identity has changed/);return undefined;}});
+            showWarningMessage:async message=>{asked=true;assert.match(message,/identity has changed/i);return undefined;}});
         assert.ok(asked);assert.strictEqual(result,null);
         assert.strictEqual(await getConfigValue(cfg,'debug','adapter_fingerprint'),pinned);
     });

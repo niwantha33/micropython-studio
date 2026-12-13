@@ -341,14 +341,14 @@ function registerNativeDebugger(context, getReplPort, getPython) {
                 const repl = await resolveReplPort(config.replPort, getReplPort(), folder);
                 if (!repl) {
                     vscode.window.showErrorMessage(
-                        'Select the MicroPython USB REPL port in device.cfg before attaching the debugger.'
+                        'Select the board USB port first.'
                     );
                     return undefined;
                 }
                 const connection = require('./connectionManager');
                 const shared = connection.sharedSerial && connection.isConnected &&
                     require('./devicePortSelection').samePort(connection.portName, repl);
-                if (config.sharedSerial === true && !shared) throw new Error('Open the experimental shared serial session first.');
+                if (config.sharedSerial === true && !shared) throw new Error('Click Connect Shared Serial Debugger first.');
                 const debugPort = shared ? repl : await resolveDebugPort(folder, repl, config.debugPort);
                 config.sharedSerial = !!shared;
                 if (!debugPort) return undefined;

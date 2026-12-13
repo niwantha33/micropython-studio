@@ -26,11 +26,9 @@ async function confirmDedicatedTransport(configPath, replPort, options = {}) {
     if (!isEsp32C3Board(board)) return true;
     const showWarning = options.showWarningMessage || vscode.window.showWarningMessage;
     const choice = await showWarning(
-        'ESP32-C3 normally uses one native USB serial interface (' + replPort + '). ' +
-        'A saved second COM port does not establish a dedicated debugger. ' +
-        'For a verified shared-serial candidate, close the current connection and use Connect Shared Serial Debugger (Experimental). ' +
-        'Diagnostic-only firmware is not sufficient proof of shared-serial support. Continue only if you have a separately verified dedicated debug adapter.',
-        { modal: true }, 'Use Verified Dedicated Adapter');
+        'ESP32-C3: use one USB port.',
+        { modal: true, detail: '[1] Install shared serial debug firmware (revision 2).\n[2] Disconnect Device Shell and other serial tools.\n[3] Click Connect Shared Serial Debugger (Experimental).\n[4] Use the same port: ' + replPort + '.\nDiagnostic-only firmware will not work.\nOnly use a second port if it is a verified debug adapter.' },
+        'Use Verified Dedicated Adapter');
     return choice === 'Use Verified Dedicated Adapter';
 }
 
@@ -38,10 +36,10 @@ function validateDebugPort(value, replPort) {
     const port = typeof value === 'string' ? value.trim() : '';
     if (!isSavedUsbPort(port) || validateManualPort(port) !== null || port.length > 256 ||
         /[\x00-\x1f\x7f]/.test(port) || /^tcp:/i.test(port)) {
-        return 'Enter a dedicated serial debug adapter port (e.g. COM13 or /dev/ttyACM1).';
+        return 'Enter a debug port (e.g. COM13 or /dev/ttyACM1).';
     }
     if (samePort(port, replPort)) {
-        return 'This is the REPL/upload port. Select the OTHER, dedicated debug CDC port.';
+        return 'This is the Shell port. Select the other USB port.';
     }
     return null;
 }
@@ -122,12 +120,12 @@ async function chooseDebugAdapter(configPath, replPort, options = {}) {
         if(kind==='excluded')throw new Error('Bluetooth/virtual serial port is not a supported dedicated debugger adapter.');
         if(inventory.available&&!device)throw new Error('Debug adapter is not currently detected. Connect it and refresh the adapter picker.');
         if(kind!=='usb'||!fingerprint){
-            const answer=await showWarning('Physical USB identity for '+port+' is unverified. Continue only with a known separate wired debugger adapter. No automatic port substitution will occur.',
-                {modal:true},'Use Unverified Adapter');
+            const answer=await showWarning('Cannot verify USB port '+port+'.',
+                {modal:true,detail:'Only continue if this is your separate wired debug port.'},'Use Unverified Adapter');
             if(answer!=='Use Unverified Adapter')return null;
         }else if(explicit||!samePort(port,saved)||pinned!==fingerprint){
-            const answer=await showWarning('Confirm '+port+' is the dedicated debugger interface, separate from REPL '+replPort+'. '+(pinned&&samePort(port,saved)&&pinned!==fingerprint?'The saved USB identity has changed. ':'')+
-                'USB detection does not prove debugger firmware compatibility.',{modal:true},'Confirm Debug Adapter');
+            const answer=await showWarning('Confirm debug port '+port+'. '+(pinned&&samePort(port,saved)&&pinned!==fingerprint?'USB identity has changed.':''),
+                {modal:true,detail:'[1] Shell port: '+replPort+'.\n[2] Debug port: '+port+'.\n[3] Check that debug firmware is installed.'},'Confirm Debug Adapter');
             if(answer!=='Confirm Debug Adapter')return null;
         }
         // Write fingerprint before port: an interrupted config update cannot
@@ -141,23 +139,23 @@ async function chooseDebugAdapter(configPath, replPort, options = {}) {
         return accept(saved);
     const items=detected.filter(d=>classifyAdapter(d)!=='excluded').map(d=>({
         label:'$(debug-alt) '+normalizeSerialPort(d.port),
-        description:classifyAdapter(d)==='usb'?'USB candidate — confirm debugger CDC':'Unverified serial adapter — manual confirmation required',
+        description:classifyAdapter(d)==='usb'?'USB port — check it is the debug port':'USB port not verified',
         detail:[d.desc,d.interface,d.vidpid].filter(Boolean).join(' | '),
         port:normalizeSerialPort(d.port)
     }));
     if(savedValid&&!savedDevice)items.unshift({label:'$(warning) '+saved,
-        description:inventory.available?'Saved adapter missing — reconnect first':'Discovery unavailable — manual confirmation required',
+        description:inventory.available?'Saved port missing — reconnect it':'Port not verified',
         port:saved});
     items.push({label:'$(edit) Enter adapter port manually…',manual:true});
     const pick=await (options.showQuickPick||vscode.window.showQuickPick)(items,{
-        title:'MicroPython Studio — Configure Debug Adapter',
-        placeHolder:'REPL '+replPort+' is reserved. Select the separate debug CDC port.',
+        title:'Select debug port',
+        placeHolder:'Shell: '+replPort+'. Select the other USB port.',
         ignoreFocusOut:true
     });
     if(!pick)return null;
     let selected=pick.port;
     if(pick.manual)selected=await (options.showInputBox||vscode.window.showInputBox)({
-        title:'Dedicated MicroPython Debug Adapter',prompt:'Enter the debug CDC port (NOT the REPL port '+replPort+')',
+        title:'Enter debug port',prompt:'Use the other USB port (not '+replPort+').',
         value:savedValid?saved:'',placeHolder:process.platform==='win32'?'COM13':'/dev/ttyACM1',
         ignoreFocusOut:true,validateInput:value=>validateDebugPort(value,replPort)
     });
