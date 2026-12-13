@@ -45,7 +45,7 @@ function htmlForMemoryAnalyzer(nonce) {
         '(function(){',
         'const vscode=acquireVsCodeApi();let busy=false,records=[];const $=id=>document.getElementById(id);',
         'function size(v){if(v===null||v===undefined)return "N/A";const s=v<0?"−":"";let n=Math.abs(v);for(const u of ["B","KiB","MiB"]){if(n<1024||u==="MiB")return s+(n<10?n.toFixed(1):Math.round(n).toString())+" "+u;n/=1024;}}',
-        'function setBusy(v){busy=v;$("sample").disabled=v;$("gc").disabled=v;$("diagnostics").disabled=v;}',
+        'function setBusy(v){busy=v;$("sample").disabled=v;$("gc").disabled=v;$("diagnostics").disabled=v;$("clear").disabled=v;$("export").disabled=v;}',
         'function text(id,v){$(id).textContent=v;}',
         'function draw(){const svg=$("plot");while(svg.firstChild)svg.removeChild(svg.firstChild);',
         'const good=records.filter(r=>Number.isFinite(r.allocated)&&Number.isFinite(r.free));if(!good.length)return;',
@@ -110,6 +110,7 @@ class MemoryAnalyzer {
         this.currentPort = null;
         this.currentIdentity = null;
         this.disposed = false;
+        this.panelGeneration = 0;
         this.panel = null;
         this.busy = false;
         this.sidebarSample = null;
@@ -138,7 +139,7 @@ class MemoryAnalyzer {
                 this.status('History cleared.');
             } else if (message.op === 'export') await this.exportCsv();
         });
-        this.panel.onDidDispose(() => { this.panel = null; });
+        this.panel.onDidDispose(() => { this.panel = null; this.panelGeneration++; });
         this.publish();
     }
 
@@ -223,13 +224,17 @@ class MemoryAnalyzer {
         if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before accessing a wireless MCU.');
         if (vscode.debug.activeDebugSession || connectionManager.sharedSerial || connectionManager.isScriptRunning)
             throw new Error('Stop debugging and running MCU code before using wireless diagnostics.');
+        if (connectionManager.isConnected || connectionManager._connectPromise)
+            throw new Error('Disconnect the USB Shell before wireless probing to avoid concurrent access to the same MCU REPL.');
+        const generation=this.panelGeneration;
         const guard=()=>{
-            if(this.disposed||this.getPort()!==port||!vscode.workspace.isTrusted||
-                vscode.debug.activeDebugSession||connectionManager.sharedSerial||connectionManager.isScriptRunning)
+            if(this.disposed||this.panelGeneration!==generation||this.getPort()!==port||!vscode.workspace.isTrusted||
+                vscode.debug.activeDebugSession||connectionManager.sharedSerial||connectionManager.isScriptRunning||
+                connectionManager.isConnected||connectionManager._connectPromise)
                 throw new Error('Selected MCU or execution state changed; probe cancelled.');
         };
         const choice=await vscode.window.showWarningMessage(
-            'WebREPL is unencrypted. Use only a trusted network. Close all WebREPL consoles and confirm the board is idle. '+
+            'WebREPL is unencrypted. Use only a trusted network. Close all WebREPL consoles and USB Shell sessions; confirm the board is idle. '+
             'Raw REPL uses Ctrl+C and may interrupt MCU code. '+(collect?'Manual GC will run once.':'No explicit GC collection will be requested.'),
             {modal:true},'Continue Wireless Probe');
         if(choice!=='Continue Wireless Probe'){this.status('Wireless probe cancelled.');return;}
@@ -245,7 +250,7 @@ class MemoryAnalyzer {
         guard();
         if(diagnostics){
             this.status('WebREPL diagnostic PASS: '+result.stages.map(s=>s.name).join(' → ')+
-                ' ('+result.elapsedMs+' ms). MicroPython runtime verified; no forced GC.');
+                ' ('+result.elapsedMs+' ms). MicroPython '+result.identity.version.join('.')+' runtime verified; no forced GC.');
             return;
         }
         const identity=result.identity.deviceId;
