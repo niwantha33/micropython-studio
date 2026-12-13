@@ -521,4 +521,9 @@ function getFile() {
 </html>`;
 }
 
-module.exports = { openWebReplTerminal };
+function hasWebReplConsole(port) {
+    const match = typeof port === 'string' && /^wss?:([^,]+)(?:,|$)/i.exec(port);
+    return Boolean(match && activePanels.has(match[1].toLowerCase()));
+}
+
+module.exports = { openWebReplTerminal, hasWebReplConsole };
