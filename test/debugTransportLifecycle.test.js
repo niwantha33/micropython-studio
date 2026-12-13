@@ -190,6 +190,16 @@ suite('Debugger process lifecycle (real controller with fake child transport)', 
         f.api.disconnectNativeDebugger();
     });
 
+    test('port open timeout terminates only the unresponsive bridge', () => {
+        const f=fixture();
+        f.open();
+        const child=f.processes[0];
+        [...f.timers].find(t=>t.ms===12000).fn();
+        assert.ok(child.killed);
+        assert.ok(f.events.some(e=>e.evt==='transport_lost'&&e.msg.includes('open timed out')));
+        assert.strictEqual(child.commands.length,0);
+        f.api.disconnectNativeDebugger();
+    });
     test('broken debugger stdin is handled without an uncaught pipe error', () => {
         const f = fixture();
         f.open();

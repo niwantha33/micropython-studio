@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -64,6 +65,7 @@ class DebugBridgeOutputTests(unittest.TestCase):
                 pass
             def write(self, data):
                 operations.append(data)
+                return len(data)
             def flush(self):
                 operations.append('flush')
             def close(self):
@@ -74,11 +76,51 @@ class DebugBridgeOutputTests(unittest.TestCase):
         with patch.object(sys, 'argv', ['dbg_bridge.py', 'COM5']), \
              patch.object(sys, 'stdin', io.StringIO('{"op":"quit"}\n')), \
              patch.object(module.threading, 'Thread'), \
-             patch.object(module.time, 'sleep'):
+             patch.object(module.time, 'sleep'), \
+             patch.object(module, 'claim_debug_port', return_value=None):
             module.main()
         self.assertEqual(operations[:2], [b'\xaa\x1c\x00', b'\xaa\x1d\x00'])
         self.assertNotIn(b'\xaa\x10\x00', operations)
-        self.assertLess(operations.index('flush'), operations.index('close'))
+        self.assertNotIn('flush', operations)
+        self.assertEqual(operations[-1], 'close')
+
+    def test_port_reservation_does_not_steal_existing_owner(self):
+        module = self.load_bridge()
+        with tempfile.TemporaryDirectory() as folder, patch.object(module.tempfile, 'gettempdir', return_value=folder):
+            claim = module.claim_debug_port('com29')
+            lock = Path(claim[0])
+            self.assertTrue(lock.exists())
+            with self.assertRaisesRegex(RuntimeError, "already reserved"):
+                module.claim_debug_port('COM29')
+            lock.write_text('123:daemon', encoding='ascii')
+            module.release_debug_port(claim)
+            self.assertEqual(lock.read_text(), '123:daemon')
+            lock.unlink()
+            claim = module.claim_debug_port('COM29')
+            module.release_debug_port(claim)
+            self.assertFalse(lock.exists())
+
+    def test_short_write_stops_without_retry_or_cleanup_frames(self):
+        module = self.load_bridge()
+        operations, events = [], []
+        class Port:
+            def open(self): pass
+            def write(self, data):
+                operations.append(data)
+                return len(data) - 1
+            def close(self): operations.append('close')
+        module.serial.Serial = Port
+        module.say = lambda **event: events.append(event)
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(module.tempfile, 'gettempdir', return_value=folder), \
+             patch.object(sys, 'argv', ['dbg_bridge.py', 'COM29']), \
+             patch.object(sys, 'stdin', io.StringIO('{"op":"step"}\n{"op":"continue"}\n')), \
+             patch.object(module.threading, 'Thread'), patch.object(module.time, 'sleep'):
+            module.main()
+            self.assertEqual(list(Path(folder).iterdir()), [])
+        self.assertEqual(operations, [b'\xaa\x11\x00', 'close'])
+        self.assertTrue(any(e['evt'] == 'transport_lost' for e in events))
+        self.assertFalse(any(e['evt'] == 'sent' for e in events))
 
     def test_reader_and_command_events_remain_atomic_json_lines(self):
         serial_stub = types.ModuleType("serial")

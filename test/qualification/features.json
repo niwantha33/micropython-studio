@@ -59,7 +59,11 @@
         "src/dbg_bridge.py",
         "src/mpyDebugger.js",
         "src/nativeDebugger.js",
-        "src/debugProjectConfig.js"
+        "src/debugProjectConfig.js",
+        "src/debugAdapterConfig.js",
+        "src/debugProjectConfig.js",
+        "src/fast_port_scan.py",
+        "src/firmwareIdentity.js"
       ],
       "critical": true
     },

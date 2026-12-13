@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { chooseDebugAdapter, findDebugConfigPath, findPotentialDebugPorts, validateDebugPort } = require('../src/debugAdapterConfig');
+const { chooseDebugAdapter, findDebugConfigPath, findPotentialDebugPorts, validateDebugPort, adapterFingerprint, classifyAdapter } = require('../src/debugAdapterConfig');
 const { getConfigValue } = require('../src/commonFxn');
 
 suite('MicroPython debugger adapter selection and persistence', () => {
@@ -43,6 +43,7 @@ suite('MicroPython debugger adapter selection and persistence', () => {
     test('selects dedicated CDC, shows icons, and only updates [debug] in exact project file', async () => {
         const chosen = await chooseDebugAdapter(cfg, 'COM5', {
             devices: dualCdc,
+            showWarningMessage: async (_m,_o,button)=>button,
             showQuickPick: async (items, config) => {
                 assert.ok(config.placeHolder.includes('COM5'));
                 assert.ok(items.every(item => item.manual || item.port !== 'COM5'));
@@ -58,9 +59,10 @@ suite('MicroPython debugger adapter selection and persistence', () => {
     });
 
     test('reuses saved debugger on subsequent runs, with no prompt or REPL change', async () => {
-        fs.appendFileSync(cfg, '[debug]\nadapter_port = "com13"\n');
+        fs.appendFileSync(cfg, '[debug]\nadapter_port = "com13"\nadapter_fingerprint = "'+adapterFingerprint(dualCdc[1])+'"\n');
         const picked = await chooseDebugAdapter(cfg, 'COM5', {
             devices: dualCdc,
+            showWarningMessage: async (_m,_o,button)=>button,
             showQuickPick: () => { throw new Error('should not prompt'); }
         });
         assert.strictEqual(picked, 'COM13');
@@ -100,7 +102,8 @@ suite('MicroPython debugger adapter selection and persistence', () => {
 
     test('manual adapter entry validates against REPL and persists selection', async () => {
         const selected = await chooseDebugAdapter(cfg, 'COM5', {
-            devices: dualCdc,
+            devices: [...dualCdc,{port:'COM8',vidpid:'0000:0000'}],
+            showWarningMessage: async (_m,_o,button)=>button,
             showQuickPick: async items => items.find(i => i.manual),
             showInputBox: async opts => {
                 assert.ok(opts.validateInput('com5'));
@@ -123,7 +126,9 @@ suite('MicroPython debugger adapter selection and persistence', () => {
         );
         assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_port'), null);
         const selected = await chooseDebugAdapter(cfg, 'COM5', {
-            requestedPort: 'COM14', devices: dualCdc,
+            requestedPort: 'COM14', devices: [...dualCdc,{port:'COM14',vidpid:'10C4:EA60',serial:'adapter-14'}],
+            showWarningMessage: async (_m,_o,button)=>button,
+            showWarningMessage: async (_m,_o,button)=>button,
             showQuickPick: () => { throw new Error('explicit port should not prompt'); }
         });
         assert.strictEqual(selected, 'COM14');
@@ -132,7 +137,8 @@ suite('MicroPython debugger adapter selection and persistence', () => {
 
     test('no detected ports can be configured manually without guessing', async () => {
         const selected = await chooseDebugAdapter(cfg, 'COM5', {
-            devices: [],
+            devices: [], inventoryAvailable:false,
+            showWarningMessage: async (_m,_o,button)=>button,
             showQuickPick: async items => {
                 assert.strictEqual(items.length, 1);
                 return items[0];
@@ -147,7 +153,8 @@ suite('MicroPython debugger adapter selection and persistence', () => {
         fs.appendFileSync(cfg, '[debug]\nport = "COM13"\n');
         const result = await chooseDebugAdapter(cfg, 'COM5', {
             devices: dualCdc,
-            showQuickPick: () => { throw new Error('existing detected port must not prompt'); }
+            showWarningMessage: async (_m,_o,button)=>button,
+            showQuickPick: async items => items.find(i=>i.port==='COM13')
         });
         assert.strictEqual(result, 'COM13');
         assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_port'), 'COM13');
@@ -176,17 +183,44 @@ suite('MicroPython debugger adapter selection and persistence', () => {
         assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_port'), 'COM31');
         assert.strictEqual(await getConfigValue(cfg, 'device', 'port'), 'COM29');
         const selected = await chooseDebugAdapter(cfg, 'COM29', {
-            requestedPort: 'COM31',
+            requestedPort: 'COM31', devices:[{port:'COM29'},{port:'COM31'}],
             showWarningMessage: async (_m, _o, button) => button
         });
         assert.strictEqual(selected, 'COM31');
     });
 
+    test('Bluetooth and virtual ports are excluded, absent explicit COM is rejected',async()=>{
+        const devices=[...dualCdc,{port:'COM3',vidpid:'0000:0000',desc:'com0com virtual serial'},
+            {port:'COM10',vidpid:'0000:0000',hwid:'BTHENUM'}];
+        assert.strictEqual(classifyAdapter(devices[2]),'excluded');
+        assert.strictEqual(classifyAdapter(devices[3]),'excluded');
+        await assert.rejects(chooseDebugAdapter(cfg,'COM5',{devices,requestedPort:'COM3'}),/Bluetooth\/virtual/);
+        await assert.rejects(chooseDebugAdapter(cfg,'COM5',{devices,requestedPort:'COM99'}),/not currently detected/);
+        await chooseDebugAdapter(cfg,'COM5',{devices,showQuickPick:async items=>{
+            assert.ok(!items.some(i=>['COM3','COM10'].includes(i.port)));return null;
+        }});
+    });
+    test('reused COM with changed USB identity requires new consent; cancellation preserves prior pin',async()=>{
+        const pinned=adapterFingerprint(dualCdc[1]);
+        fs.appendFileSync(cfg,'[debug]\nadapter_port = "COM13"\nadapter_fingerprint = "'+pinned+'"\n');
+        const devices=[dualCdc[0],{...dualCdc[1],serial:'other-board'}];
+        let asked=false;
+        const result=await chooseDebugAdapter(cfg,'COM5',{devices,
+            showQuickPick:async items=>items.find(i=>i.port==='COM13'),
+            showWarningMessage:async message=>{asked=true;assert.match(message,/identity has changed/);return undefined;}});
+        assert.ok(asked);assert.strictEqual(result,null);
+        assert.strictEqual(await getConfigValue(cfg,'debug','adapter_fingerprint'),pinned);
+    });
+    test('empty successful scan does not silently reuse saved port',async()=>{
+        fs.appendFileSync(cfg,'[debug]\nadapter_port = "COM13"\n');
+        await assert.rejects(chooseDebugAdapter(cfg,'COM5',{devices:[],requestedPort:'COM13'}),/not currently detected/);
+    });
     test('native debugger and legacy path use the shared saved adapter', async () => {
         const { resolveDebugPort } = require('../src/debugProjectConfig');
-        fs.appendFileSync(cfg, '[debug]\nadapter_port = "COM13"\n');
+        fs.appendFileSync(cfg, '[debug]\nadapter_port = "COM13"\nadapter_fingerprint = "'+adapterFingerprint(dualCdc[1])+'"\n');
         const selected = await resolveDebugPort({ uri: { fsPath: code } }, 'COM5', '', false, {
             devices: dualCdc,
+            showWarningMessage: async (_m,_o,button)=>button,
             showQuickPick: () => { throw new Error('confirmed adapter must not prompt'); }
         });
         assert.strictEqual(selected, 'COM13');

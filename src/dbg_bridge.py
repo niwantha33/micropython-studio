@@ -26,6 +26,8 @@ import sys
 import threading
 import time
 import os
+import tempfile
+import re
 
 sys.path.append(os.path.dirname(__file__))
 import mpy_parser
@@ -273,15 +275,57 @@ def encode_command(msg):
         return (bytes([0xAA, code, 0x00]))
 
 
+def claim_debug_port(port):
+    """Cooperate with Studio's existing COM owner lock; never steal a lock."""
+    if re.fullmatch(r"COM[1-9][0-9]*", port, re.I):
+        port = port.upper()
+    safe = re.sub(r"[/\\:]", "_", port)
+    filename = os.path.join(tempfile.gettempdir(), "mps_lock_" + safe + ".lock")
+    owner = f"{os.getpid()}:debugger"
+    try:
+        fd = os.open(filename, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        raise RuntimeError("Serial port already reserved; close its owner and refresh. Do not remove a live lock.")
+    try:
+        os.write(fd, owner.encode("ascii"))
+    finally:
+        os.close(fd)
+    return filename, owner
+
+
+def release_debug_port(claim):
+    if claim is None:
+        return
+    filename, owner = claim
+    try:
+        with open(filename, encoding="ascii") as handle:
+            if handle.read().strip() != owner:
+                return
+        os.unlink(filename)
+    except OSError:
+        pass
+
+
+def write_frame(ser, frame):
+    # A short write or timeout is an uncertain command, not a retry request.
+    if ser.write(frame) != len(frame):
+        raise OSError("incomplete debug frame write")
+
+
 def main():
     global workspace_dir
     if len(sys.argv) < 2:
         say(evt="error", msg="usage: dbg_bridge.py <PORT> [WORKSPACE_DIR]")
         sys.exit(1)
     port = sys.argv[1]
+    if re.fullmatch(r'COM[1-9][0-9]*', port, re.I):
+        port = port.upper()
     if len(sys.argv) > 2:
         workspace_dir = sys.argv[2]
+    claim = None
+    ser = None
     try:
+        claim = claim_debug_port(port)
         # Configure line state before open. The device-side pump treats DTR as
         # the explicit "host owns the debug CDC now" signal and does no endpoint
         # I/O until DTR is asserted.
@@ -299,8 +343,16 @@ def main():
         ser.rtscts = False
         ser.dtr = True
         ser.rts = False
+        if os.name != "nt":
+            ser.exclusive = True
         ser.open()
     except Exception as e:
+        if ser is not None:
+            try:
+                ser.close()
+            except Exception:
+                pass
+        release_debug_port(claim)
         say(evt="error", msg=f"open {port}: {e}")
         sys.exit(1)
 
@@ -317,6 +369,8 @@ def main():
 
     try:
         for line in sys.stdin:
+            if stop_evt.is_set():
+                break
             line = line.strip()
             if not line:
                 continue
@@ -338,7 +392,7 @@ def main():
                 say(evt="error", msg=f"unknown op: {op}")
                 continue
             try:
-                ser.write(encode_command(msg))
+                write_frame(ser, encode_command(msg))
                 say(evt="sent", op=op)
             except Exception as e:
                 say(evt="transport_lost", msg=f"write: {e}")
@@ -347,24 +401,23 @@ def main():
     finally:
         # Transport cleanup must not execute/resume the user's application.
         # Continue is sent only by an explicit Continue/Step/Stop operation.
-        for command in (0x1C, 0x1D):
-            try:
-                ser.write(bytes([0xAA, command, 0x00]))
-            except Exception:
-                pass
-        try:
-            ser.flush()
-        except Exception:
-            pass
-        # Keep DTR asserted while the device pump consumes the queued commands.
-        # Flushing the host driver alone does not mean the VM has resumed.
-        time.sleep(0.20)
+        if not stop_evt.is_set():
+            for command in (0x1C, 0x1D):
+                try:
+                    write_frame(ser, bytes([0xAA, command, 0x00]))
+                except Exception:
+                    stop_evt.set()
+                    break
+            if not stop_evt.is_set():
+                # Writes are bounded; do not call potentially unbounded flush().
+                time.sleep(0.20)
         stop_evt.set()
         t.join(timeout=0.3)
         try:
             ser.close()
         except Exception:
             pass
+        release_debug_port(claim)
         say(evt="closed")
 
 

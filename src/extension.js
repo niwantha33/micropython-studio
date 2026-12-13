@@ -31,7 +31,7 @@ const { AiAssistanceProvider } = require('./aiAssistance');
 const { startDebugger, showDebuggerDetails } = require('./mpyDebugger');
 const { registerNativeDebugger } = require('./nativeDebugger');
 const { resolveReplPort } = require('./debugProjectConfig');
-const { chooseDebugAdapter, findPotentialDebugPorts, isEsp32C3Board } = require('./debugAdapterConfig');
+const { chooseDebugAdapter, findPotentialDebugPorts, isEsp32C3Board, discoverDebugAdapters, classifyAdapter, adapterFingerprint } = require('./debugAdapterConfig');
 const { MemoryAnalyzer } = require('./memoryAnalyzer');
 const { registerMcuSidebar } = require('./mcuSidebar');
 const { comparePythonSource, isInsideProject } = require('./deviceSourceCheck');
@@ -113,11 +113,12 @@ async function saveSelectedDevicePort(port) {
 /** Keep debugger CDC visible separately from the REPL status. */
 async function updateDebugAdapterStatusBar() {
     if (!debugAdapterStatusBarItem) return;
-    let saved = '';
+    let saved = '', pinned = '';
     try {
         const configPath = await getActiveDeviceConfigPath();
         saved = await getConfigValue(configPath, 'debug', 'adapter_port') ||
             await getConfigValue(configPath, 'debug', 'port') || '';
+        pinned = await getConfigValue(configPath, 'debug', 'adapter_fingerprint') || '';
     } catch (_) { /* No active project yet. */ }
     if (connectionManager.sharedSerial && connectionManager.isConnected) {
         debugAdapterStatusBarItem.text = '$(debug-alt) Shared: ' + connectionManager.portName;
@@ -129,6 +130,15 @@ async function updateDebugAdapterStatusBar() {
     debugAdapterStatusBarItem.tooltip = saved
         ? 'Saved debugger CDC: ' + saved + ' (not verified by this status). Click to configure.'
         : 'Configure dedicated debugger CDC port in device.cfg.';
+    if (!saved) return;
+    const inventory=await discoverDebugAdapters();
+    if(connectionManager.sharedSerial&&connectionManager.isConnected)return;
+    const row=inventory.devices.find(d=>require('./devicePortSelection').samePort(d.port,saved));
+    const fingerprint=adapterFingerprint(row);
+    const ready=inventory.available&&classifyAdapter(row)==='usb'&&fingerprint&&fingerprint===pinned;
+    debugAdapterStatusBarItem.text=(ready?'$(debug-alt) Debug: ':'$(warning) Debug: ')+saved;
+    debugAdapterStatusBarItem.tooltip=ready?'Saved USB identity matches inventory; firmware handshake still required.':
+        'Saved debugger adapter missing, changed or unverified. Click to configure; no automatic COM substitution.';
 }
 
 /** Suggest a possible dual CDC only after checking both serial and VID:PID. */
