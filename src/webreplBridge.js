@@ -60,8 +60,8 @@ async function resolveWebReplCredentials(devicePort) {
     const requested=endpoint(devicePort);
     if (requested&&(!ip||requested!==ip.toLowerCase())) return null;
     if (enabled === 'true' && ip && password) {
-        const port=require('./wirelessCredentials').bindEndpoint(cfgPath,ip,password);
-        return require('./wirelessCredentials').lookupEndpoint(port);
+        const port=await require('./deviceSecrets').authorizeWebReplEndpoint(cfgPath,ip,password);
+        return port?require('./wirelessCredentials').lookupEndpoint(port):null;
     }
     return null;
 }
@@ -69,6 +69,9 @@ async function resolveWebReplCredentials(devicePort) {
 // ─── Main export ─────────────────────────────────────────────────────────────
 
 async function openWebReplTerminal(context, devicePort) {
+    if(vscode.workspace.isTrusted===false){
+        vscode.window.showWarningMessage('Trust the workspace before using WebREPL.');return;
+    }
     const creds = await resolveWebReplCredentials(devicePort);
     if (!creds) {
         vscode.window.showErrorMessage(
