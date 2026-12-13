@@ -401,3 +401,125 @@ suite('REG-04D verified restore',()=>{
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
 });
+
+suite('REG-04E automatic pre-mutation backup gate',()=>{
+    const {assertProtectedTarget,collectUploads,planMutation,buildRemoveOrRename,protectMutation}=require('../src/protectedFileMutation');
+    const {createVerifiedBackup,readRecord}=require('../src/firmwareBackup');
+    const file=(name,value)=>{
+        const bytes=Buffer.from(value);
+        return {type:'file',path:name,size:bytes.length,sha256:hash(bytes),data:bytes.toString('base64')};
+    };
+    const dir=name=>({type:'directory',path:name});
+    const guard=()=>{};
+    const baseline=[dir('/lib'),file('/lib/a.mpy',[0,255]),file('/main.py','old'),file('/keep','keep')];
+    function makeBackup(root,entries=baseline){
+        return createVerifiedBackup({root,before:{deviceId},board:'esp32c3',intent:{kind:'test'},
+            guard,readSnapshot:async()=>entries});
+    }
+    test('unsupported transports, wrong ports and other runtimes fail closed',()=>{
+        const scope={firmware:'MicroPython',deviceRoot:'/',port:'COM29'};
+        assert.doesNotThrow(()=>assertProtectedTarget(scope,'com29'));
+        for(const [s,p] of [[scope,'COM30'],[{...scope,port:'ws:board'},'ws:board'],
+            [{...scope,deviceRoot:'/flash'},'COM29'],[{...scope,firmware:'CircuitPython'},'COM29']])
+            assert.throws(()=>assertProtectedTarget(s,p),/USB Shell/);
+    });
+    test('recursive delete plans children first and never targets unselected paths',()=>{
+        const plan=planMutation(record(baseline),{kind:'delete',path:'/lib',recursive:true});
+        assert.deepStrictEqual(plan.operations.map(x=>x.entry.path),['/lib/a.mpy','/lib']);
+        assert.deepStrictEqual(plan.expected.map(x=>x.path),['/keep','/main.py']);
+        assert.throws(()=>planMutation(record(baseline),{kind:'delete',path:'/',recursive:true}),/Unsafe/);
+        assert.throws(()=>planMutation(record(baseline),{kind:'delete',path:'/lib',recursive:false}),/changed or missing/);
+        const code=buildRemoveOrRename(plan.operations[0],deviceId,'MPS_MUTATION_'+'a'.repeat(24)+'=');
+        assert.ok(code.indexOf(deviceId)<code.indexOf('os.remove(p)'));
+        assert.ok(code.indexOf(baseline[1].sha256)<code.indexOf('os.remove(p)'));
+    });
+    test('rename refuses overwrite, case aliases and subtree escape',()=>{
+        const plan=planMutation(record(baseline),{kind:'rename',from:'/lib',to:'/moved'});
+        assert.deepStrictEqual(plan.expected.map(x=>x.path),['/keep','/main.py','/moved','/moved/a.mpy']);
+        for(const dest of ['/keep','/LIB','/lib/new','/missing/subdir'])
+            assert.throws(()=>planMutation(record(baseline),{kind:'rename',from:'/lib',to:dest}),/conflicts/);
+    });
+    test('local upload captures bytes, creates required parents, preserves extras and orders boot last',()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-backup-'));
+        try{
+            const local=path.join(root,'binary');
+            fs.writeFileSync(local,Buffer.from([0,255,128]));
+            const entries=collectUploads([{local,remote:'/new/a.mpy'},{local,remote:'/main.py'}]);
+            assert.deepStrictEqual(entries.map(e=>e.path),['/main.py','/new','/new/a.mpy']);
+            const plan=planMutation(record(baseline),{kind:'upload',entries});
+            assert.deepStrictEqual(plan.operations.map(x=>x.entry.path),['/new','/new/a.mpy','/main.py']);
+            assert.ok(plan.expected.some(e=>e.path==='/keep'));
+            assert.deepStrictEqual(Buffer.from(entries[2].data,'base64'),Buffer.from([0,255,128]));
+            assert.throws(()=>collectUploads([{local,remote:'/../escape'}]),/Unsafe/);
+            assert.throws(()=>collectUploads([{local,remote:'/a'},{local,remote:'/a'}]),/Duplicate/);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('backup failure or changed preflight means no mutation',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-backup-'));
+        let calls=0;
+        const action={kind:'delete',path:'/main.py',recursive:false};
+        try{
+            await assert.rejects(protectMutation({connection:{},root,action,guard,
+                backupFn:async()=>{throw Error('disk full');},apply:async()=>{calls++;}}),/disk full/);
+            assert.strictEqual(calls,0);
+            const backup=await makeBackup(root);
+            await assert.rejects(protectMutation({connection:{},root,action,guard,
+                backupFn:async()=>backup,snapshotFn:async()=>[],apply:async()=>{calls++;}}),/changed after backup/);
+            assert.strictEqual(calls,0);
+            assert.ok(!fs.existsSync(path.join(backup.folder,'write-started.json')));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('verified backup and journal precede mutation; final snapshot is checked',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-backup-'));
+        try{
+            const backup=await makeBackup(root);
+            const action={kind:'delete',path:'/main.py',recursive:false};
+            const expected=planMutation(backup.record,action).expected;
+            let snapshots=0,calls=0;
+            const result=await protectMutation({connection:{},root,action,guard,backupFn:async()=>backup,
+                snapshotFn:async()=>++snapshots===1?baseline:expected,
+                apply:async(_conn,op,id)=>{
+                    assert.strictEqual(id,deviceId);
+                    assert.strictEqual(op.entry.path,'/main.py');
+                    assert.ok(fs.existsSync(path.join(backup.folder,'write-started.json')));
+                    assert.strictEqual((await readRecord(backup.file)).deviceId,id);
+                    calls++;
+                }});
+            assert.strictEqual(calls,1);
+            assert.strictEqual(result.status,'verified');
+            assert.ok(fs.existsSync(path.join(backup.folder,'write-observed.json')));
+            assert.strictEqual(JSON.parse(fs.readFileSync(path.join(backup.folder,'filesystem-after.json'),'utf8')).expectedVerified,true);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('interrupted operation retains backup and unknown journal without retry',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-backup-'));
+        try{
+            const backup=await makeBackup(root);
+            let calls=0;
+            await assert.rejects(protectMutation({connection:{},root,guard,
+                action:{kind:'delete',path:'/lib',recursive:true},backupFn:async()=>backup,
+                snapshotFn:async()=>baseline,apply:async()=>{calls++;throw Error('lost');}}),/interrupted or unconfirmed/);
+            assert.strictEqual(calls,1);
+            assert.ok(fs.existsSync(backup.file));
+            assert.ok(fs.existsSync(path.join(backup.folder,'write-unknown.json')));
+            assert.ok(!fs.existsSync(path.join(backup.folder,'write-observed.json')));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('package runner receives pinned MCU identity only after durable backup and records observed result',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-backup-'));
+        try{
+            const backup=await makeBackup(root);
+            let calls=0;
+            const result=await protectMutation({connection:{},root,guard,action:{kind:'package'},
+                backupFn:async()=>backup,snapshotFn:async()=>baseline,external:async id=>{
+                    assert.strictEqual(id,deviceId);
+                    assert.ok(fs.existsSync(path.join(backup.folder,'write-started.json')));
+                    calls++;
+                }});
+            assert.strictEqual(calls,1);
+            assert.strictEqual(result.status,'observed');
+            const evidence=JSON.parse(fs.readFileSync(path.join(backup.folder,'filesystem-after.json'),'utf8'));
+            assert.strictEqual(evidence.expectedVerified,false);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+});
