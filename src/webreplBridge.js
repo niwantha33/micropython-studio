@@ -127,6 +127,9 @@ async function openWebReplTerminal(context, devicePort) {
 
     // Connect WebREPL in extension host
     const client = new WebReplClient(ip, password);
+    const unsubscribe = require('./wirelessCredentials').onRevoked(host=>{
+        if(host===ip.toLowerCase())panel.dispose();
+    });
 
     // ── Binary file-transfer state machine ──────────────────────────────────
     // States mirror the official webrepl.js:
@@ -359,7 +362,9 @@ async function openWebReplTerminal(context, devicePort) {
     activePanels.set(ip.toLowerCase(), panel);
     panel.onDidDispose(() => {
         if (activePanels.get(ip.toLowerCase()) === panel) activePanels.delete(ip.toLowerCase());
+        unsubscribe();
         client.disconnect();
+        client.password='';
     });
 
 }
