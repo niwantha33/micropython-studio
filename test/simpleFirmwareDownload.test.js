@@ -47,7 +47,7 @@ suite('Simple board-specific firmware downloads', () => {
     });
 
     test('exact board/channel routes reject wrong-board and wrong-repository links', () => {
-        const { ROOT, firmwareRoutes } = require('../src/firmwareRoutes');
+        const { ROOT, C3, C3_PAGE, firmwareRoutes } = require('../src/firmwareRoutes');
         const approved = firmwareRoutes(cfg.boards, 'debug');
         assert.strictEqual(approved.length, 1);
         assert.strictEqual(approved[0].board.id, 'picow');
@@ -55,12 +55,21 @@ suite('Simple board-specific firmware downloads', () => {
         const candidates = firmwareRoutes(cfg.boards, 'experimental');
         const expected = {pico:'Pico',picow:'Picow',pico2:'Pico2',pico2w:'Pico2w','esp32-s3':'ESP32S3'};
         assert.strictEqual(candidates.length, 8);
-        for (const id of ['esp32-c3','esp32-s2']) {
+        for (const id of ['esp32-s2']) {
             const route = candidates.find(r => r.board.id === id);
             assert.strictEqual(route.kind, 'unavailable');
             assert.strictEqual(route.page, ROOT + '/blob/main/README.md');
             assert.strictEqual(route.board.download_url, null);
         }
+        const c3 = candidates.find(r => r.board.id === 'esp32-c3');
+        assert.strictEqual(c3.kind, 'preview');
+        assert.strictEqual(c3.page, C3_PAGE);
+        assert.strictEqual(c3.page, ROOT + '/tree/' + C3.commit + '/ESP32C3');
+        assert.strictEqual(c3.board.sha256, C3.sha256);
+        assert.strictEqual(c3.board.ready_for_release, false);
+        assert.strictEqual(c3.board.download_url, null);
+        assert.ok(firmwareRoutes(cfg.boards, {source:'debugger'}).some(r=>r.board.id==='esp32-c3'&&r.kind==='preview'));
+        assert.ok(!approved.some(r=>r.board.id==='esp32-c3'));
         for (const [id,dir] of Object.entries(expected)) {
             const route = candidates.find(r => r.board.id === id && r.kind === 'experimental');
             assert.strictEqual(route.page, ROOT + '/tree/main/TestBuilds/' + dir);
@@ -75,6 +84,12 @@ suite('Simple board-specific firmware downloads', () => {
             mutate('pico',{download_page:'https://github.com/niwantha33/micropython_live_debugger'}),
             mutate('picow',{sha256:'a'.repeat(64)}),
             mutate('esp32-c3',{download_url:ROOT+'/wrong.bin'}),
+            mutate('esp32-c3',{download_page:ROOT+'/tree/main/ESP32C3'}),
+            mutate('esp32-c3',{download_page:ROOT+'/tree/'+C3.commit+'/ESP32S3'}),
+            mutate('esp32-c3',{sha256:'a'.repeat(64)}),
+            mutate('esp32-c3',{ready_for_release:true}),
+            mutate('esp32-c3',{board_id:'ESP32_GENERIC_S3'}),
+            cfg.boards.filter(b=>b.id!=='esp32-c3'),
             mutate('pico2',{board_id:'RPI_PICO2_W'}),
             [...cfg.boards,cfg.boards[0]],
             cfg.boards.filter(b=>b.id!=='pico')

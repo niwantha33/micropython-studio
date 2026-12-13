@@ -5,7 +5,7 @@
 const assert=require('assert');
 const {execFileSync}=require('child_process');
 const crypto=require('crypto');
-const {firmwareRoutes}=require('../../src/firmwareRoutes');
+const {firmwareRoutes,C3}=require('../../src/firmwareRoutes');
 const {downloadBytes,verifyBytes,approvedArtifact}=require('../../src/firmwareArtifact');
 const {verifyUf2,verifyEspBin}=require('../../src/firmwareBinary');
 const catalog=require('../../src/debug_firmware.json');
@@ -44,7 +44,7 @@ function gh(endpoint,raw=false){
 function api(endpoint){return JSON.parse(gh('repos/'+REPO+'/'+endpoint).toString('utf8'));}
 async function raw(path,commit){
     assert.match(commit,/^[a-f0-9]{40}$/);
-    assert.match(path,/^TestBuilds\/[A-Za-z0-9_./-]+$/);
+    assert.match(path,/^(?:TestBuilds\/[A-Za-z0-9_./-]+|ESP32C3\/(?:firmware_esp32c3-serial-debugger\.bin|VERSION\.txt|PROVENANCE\.json|SHA256SUMS\.txt|ESP32C3-preview-bundle\.zip|ESP32C3-READ-ME-FIRST\.md))$/);
     assert.ok(!path.split('/').includes('..'));
     const response=await fetch('https://raw.githubusercontent.com/'+REPO+'/'+commit+'/'+path,
         {redirect:'error',signal:AbortSignal.timeout(60000)});
@@ -127,6 +127,38 @@ function validateWeekly(row,id,profile,version,binary){
     validateBinary(binary,board);
     return {id,channel:'TEST_ONLY',status:'PASS',sha256:row.sha256,bytes:binary.length};
 }
+async function auditC3Folder(){
+    const prefix='ESP32C3/';
+    const files=[C3.binary,'VERSION.txt','PROVENANCE.json','ESP32C3-preview-bundle.zip','ESP32C3-READ-ME-FIRST.md'];
+    const sums=(await raw(prefix+'SHA256SUMS.txt',C3.commit)).toString('utf8').trim().split(/\r?\n/);
+    assert.strictEqual(sums.length,files.length);
+    const expected=new Map();
+    for(const line of sums){
+        const match=/^([a-f0-9]{64})  (.+)$/.exec(line);
+        assert.ok(match&&files.includes(match[2])&&!expected.has(match[2]));
+        expected.set(match[2],match[1]);
+    }
+    const contents={};
+    for(const file of files)contents[file]=verifyBytes(await raw(prefix+file,C3.commit),expected.get(file));
+    const bytes=verifyBytes(contents[C3.binary],C3.sha256);
+    assert.ok(bytes.length<=4*1024*1024);
+    verifyEspBin(bytes,'esp32c3','0x0');
+    const version=versionFields(contents['VERSION.txt']);
+    const required={board:C3.board,source_commit:C3.source,micropython_commit:UPSTREAM,
+        sha256:C3.sha256,physical_transport:'usb-serial-jtag',flash_frequency:'40m',flash_mode:'dio',
+        flash_size:'4MB',user_startup:'enabled',serial_credit_revision:'2',pump_protocol:'5',
+        qualification:'UNVALIDATED_SHARED_SERIAL_DEBUGGER',transport_completion:'UNVERIFIED'};
+    for(const [key,value] of Object.entries(required))assert.strictEqual(version[key],value,key);
+    const provenance=JSON.parse(contents['PROVENANCE.json'].toString('utf8'));
+    assert.strictEqual(provenance.channel,'TEST_ONLY');
+    assert.strictEqual(provenance.hardware_validated,false);
+    assert.strictEqual(provenance.firmware_source_commit,C3.source);
+    assert.strictEqual(provenance.firmware_sha256,C3.sha256);
+    assert.strictEqual(provenance.archive_sha256,sha(contents['ESP32C3-preview-bundle.zip']));
+    assert.strictEqual(provenance.workflow_run,49095976736);
+    assert.strictEqual(provenance.artifact_id,16668976776);
+    return {id:'esp32-c3',channel:'TEST_ONLY',status:'PASS',sha256:C3.sha256,bytes:bytes.length,commit:C3.commit};
+}
 async function main(){
     const routes=firmwareRoutes(catalog.boards);
     assert.strictEqual(routes.filter(x=>x.kind==='approved').length,1);
@@ -141,6 +173,7 @@ async function main(){
         }
     }
     for(const p of profiles)await check(p.id+' release',()=>auditRelease(p));
+    await check('esp32-c3 pinned folder',auditC3Folder);
     try{
         const commit=api('commits/main').sha;
         assert.match(commit,/^[a-f0-9]{40}$/);
@@ -160,13 +193,14 @@ async function main(){
         const releases=api('releases?per_page=100');
         const c3=manifest.boards['esp32-c3'];
         const preview=releases.some(x=>x.tag_name==='v2.8.0-esp32c3-preview'&&!x.draft);
-        report.rows.push({id:'esp32-c3',status:c3||preview?'REVIEW_REQUIRED':'UNAVAILABLE',
+        // Separate future channels remain review-only; the pinned folder is audited above.
+        if(c3||preview)report.rows.push({id:'esp32-c3 additional channels',status:'REVIEW_REQUIRED',
             weeklyPublished:!!c3,previewPublished:preview});
         report.rows.push({id:'esp32-s2',status:'UNAVAILABLE'});
     }catch(_){report.rows.push({id:'distribution-manifest',status:'FAIL'});}
     const failed=report.rows.some(row=>row.status==='FAIL'||row.status==='REVIEW_REQUIRED');
     report.status=failed?'FAIL':'AVAILABLE_ROUTES_PASS';
-    report.c3ReleaseIntegration='BLOCKED_PENDING_REVIEW';
+    report.c3ReleaseIntegration='TEST_ONLY_PINNED_FOLDER; PRODUCTION_BLOCKED';
     // Public evidence contains only fixed IDs, public commits/digests and counts.
     console.log(JSON.stringify(report,null,2));
     process.exitCode=failed?1:0;

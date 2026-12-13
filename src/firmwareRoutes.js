@@ -2,6 +2,14 @@
 // Single exact-board allowlist for debugger download navigation. The source
 // repository and normal MicroPython downloads are never debugger sources.
 const ROOT = 'https://github.com/niwantha33/micropython_live_dbg_firmware';
+const C3 = Object.freeze({
+    board: 'ESP32_GENERIC_C3',
+    commit: 'd98314db75a8d5f2554f9ee4bc438d6dfa1691a1',
+    source: '412b1099add6ea06bdfbf396974379d33069520a',
+    sha256: 'ba2cf2d17a46be9e0fb83cee79ef478830a932743d8eeba1fb4aa00efdc215d4',
+    binary: 'firmware_esp32c3-serial-debugger.bin'
+});
+const C3_PAGE = ROOT + '/tree/' + C3.commit + '/ESP32C3';
 const profiles = Object.freeze({
     pico: ['RPI_PICO','Pico'],
     picow: ['RPI_PICO_W','Picow'],
@@ -18,9 +26,23 @@ function firmwareRoutes(boards, request) {
     for (const board of boards) {
         if (!board || typeof board.id !== 'string' || seen.has(board.id)) throw new Error('Duplicate or invalid firmware board');
         seen.add(board.id);
+        if (board.id === 'esp32-c3') {
+            if (board.board_id !== C3.board || board.channel !== 'test-only' ||
+                board.ready_for_release !== false || board.download_url !== null ||
+                board.download_page !== C3_PAGE || board.distribution_commit !== C3.commit ||
+                board.source_commit !== C3.source || board.sha256 !== C3.sha256 ||
+                board.artifact_name !== 'weekly-candidate-esp32c3-UNVALIDATED') {
+                throw new Error('Invalid pinned ESP32-C3 test candidate');
+            }
+            if (channel !== 'debug') routes.push({board,kind:'preview',
+                label:board.label+' — pinned shared-serial preview',
+                description:'TEST ONLY — exact 4 MB C3 image; hardware qualification pending',
+                page:C3_PAGE});
+            continue;
+        }
         if (!Object.prototype.hasOwnProperty.call(profiles,board.id)) {
             if (board.ready_for_release || board.download_url) throw new Error('Unsupported board has a binary link');
-            if (['esp32-c3','esp32-s2'].includes(board.id) && channel !== 'debug') {
+            if (board.id === 'esp32-s2' && channel !== 'debug') {
                 routes.push({board,kind:'unavailable',label:board.label+' — debugger firmware unavailable',
                     description:'No published board-specific image — documentation only',page:ROOT+'/blob/main/README.md'});
             }
@@ -49,7 +71,7 @@ function firmwareRoutes(boards, request) {
             routes.push({board,kind:'experimental',label:board.label+' — weekly test build',description:'UNVALIDATED — browse exact board folder',page:candidate});
         }
     }
-    for (const id of Object.keys(profiles)) if (!seen.has(id)) throw new Error('Missing debugger board '+id);
+    for (const id of [...Object.keys(profiles), 'esp32-c3']) if (!seen.has(id)) throw new Error('Missing debugger board '+id);
     return routes;
 }
-module.exports = { ROOT, firmwareRoutes };
+module.exports = { ROOT, C3, C3_PAGE, firmwareRoutes };

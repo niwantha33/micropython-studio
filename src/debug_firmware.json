@@ -85,12 +85,17 @@
     {
       "id": "esp32-c3",
       "label": "ESP32-C3",
-      "status": "ESP32-C3 shared-serial candidate built; preview publication pending",
-      "download_page": "https://github.com/niwantha33/micropython_live_dbg_firmware",
-      "artifact_name": null,
+      "status": "Pinned ESP32-C3 shared-serial preview — TEST ONLY; physical qualification pending",
+      "download_page": "https://github.com/niwantha33/micropython_live_dbg_firmware/tree/d98314db75a8d5f2554f9ee4bc438d6dfa1691a1/ESP32C3",
+      "artifact_name": "weekly-candidate-esp32c3-UNVALIDATED",
       "ready_for_release": false,
-      "notes": "TEST ONLY candidate built in CI; no published standalone binary or weekly candidate verified. Read distribution documentation; never substitute another board image.",
-      "download_url": null
+      "notes": "Exact 4 MB ESP32_GENERIC_C3 candidate, native USB Serial/JTAG, credit revision 2. Verify VERSION.txt and SHA256SUMS.txt. Manual hardware qualification only; never auto-flash.",
+      "download_url": null,
+      "board_id": "ESP32_GENERIC_C3",
+      "channel": "test-only",
+      "distribution_commit": "d98314db75a8d5f2554f9ee4bc438d6dfa1691a1",
+      "source_commit": "412b1099add6ea06bdfbf396974379d33069520a",
+      "sha256": "ba2cf2d17a46be9e0fb83cee79ef478830a932743d8eeba1fb4aa00efdc215d4"
     }
   ],
   "rta_certified": false,
