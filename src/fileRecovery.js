@@ -297,10 +297,13 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             assertSession(session);
             const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
             const result = await vscode.window.withProgress({
-                location:vscode.ProgressLocation.Notification, title:'Verified backup before MCU '+action.kind, cancellable:false
-            }, () => run(session, 'Backup and '+action.kind, () => protectMutation({
+                location:vscode.ProgressLocation.Notification, title:'Verified backup before MCU '+action.kind, cancellable:!external
+            }, (_progress, token) => run(session, 'Backup and '+action.kind, () => protectMutation({
                 connection,root,action,external,
-                guard:()=>assertSession(session)
+                guard:()=>{
+                    if(token.isCancellationRequested)throw new Error('Backup or mutation cancelled');
+                    assertSession(session);
+                }
             })));
             refresh();
             output.appendLine('[Recovery] Pre-operation backup retained: '+path.basename(result.backup.folder));
