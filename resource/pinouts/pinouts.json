@@ -244,7 +244,7 @@
     "verified": false
   },
   "esp8266": {
-    "name": "ESP8266 (NodeMCU v2)",
+    "name": "ESP8266 (carrier unknown)",
     "left": [],
     "right": [],
     "reference_only": true,
@@ -252,7 +252,7 @@
     "verified": false
   },
   "stm32_f4": {
-    "name": "STM32F4 (Pyboard v1.1)",
+    "name": "STM32F4 (carrier unknown)",
     "left": [],
     "right": [],
     "reference_only": true,
@@ -260,7 +260,7 @@
     "verified": false
   },
   "samd21": {
-    "name": "SAMD21 (Adafruit Feather M0)",
+    "name": "SAMD21 (carrier unknown)",
     "left": [],
     "right": [],
     "reference_only": true,
@@ -268,7 +268,7 @@
     "verified": false
   },
   "samd51": {
-    "name": "SAMD51 (Adafruit Feather M4)",
+    "name": "SAMD51 (carrier unknown)",
     "left": [],
     "right": [],
     "reference_only": true,
@@ -276,7 +276,7 @@
     "verified": false
   },
   "nrf52840": {
-    "name": "nRF52840 (Adafruit Feather)",
+    "name": "nRF52840 (carrier unknown)",
     "left": [],
     "right": [],
     "reference_only": true,
