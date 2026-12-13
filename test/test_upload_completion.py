@@ -89,7 +89,7 @@ class UploadCompletionTests(unittest.TestCase):
                 patch.object(os, "getppid", return_value=8888), \
                 patch.object(sys, "argv", argv), patch.object(backend, "cmd_mip") as mip:
             backend.main()
-            mip.assert_called_once_with("python", "COM29", "base64", None, "/lib")
+            mip.assert_called_once_with("python", "COM29", "base64", None, "/lib", None)
             self.assertTrue(backend._acquire_port_friendly("python", "COM29", retries=1))
             self.assertEqual(lock.read_text(encoding="utf-8"), reservation)
             self.assertFalse(backend._authorized_suspended_lock("COM31", reservation))
