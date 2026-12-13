@@ -37,6 +37,10 @@ suite('Security and reliability hardening', () => {
             assert.strictEqual(options.env.MPS_WEBREPL_SECRET,'fixture-secret');
             assert.strictEqual(options.env.MPS_WEBREPL_HOST,'board.local');
             assert.ok(!args.join(' ').includes('fixture-secret'));
+            assert.throws(()=>api.backendCredentialOptions([...args,'--port','COM29']),/Ambiguous/);
+            assert.throws(()=>api.backendCredentialOptions(['mps_backend.py','--port='+port]),/Ambiguous/);
+            assert.throws(()=>api.backendCredentialOptions(['mps_backend.py','--port']),/Missing/);
+            assert.throws(()=>api.backendCredentialOptions(['mps_backend.py','--port','--other']),/Missing/);
             assert.strictEqual(api.backendCredentialOptions(['mps_backend.py','--port','COM29'],options).env.MPS_WEBREPL_SECRET,undefined);
             api.bindEndpoint(cfg,'board.local','rotated');
             assert.deepStrictEqual(revoked,['board.local']);
