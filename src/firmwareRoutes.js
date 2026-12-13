@@ -10,6 +10,13 @@ const C3 = Object.freeze({
     binary: 'firmware_esp32c3-serial-debugger.bin'
 });
 const C3_PAGE = ROOT + '/tree/' + C3.commit + '/ESP32C3';
+const ARCHIVE_COMMIT = '3c02a52717a84528d2ecd9af9c312f6212a9e77c';
+const ARCHIVES = Object.freeze({
+    picow: Object.freeze({folder:'Picow/v2.6.0',binary:'micropython-studio-picow-debugger-v2.6.0.uf2',source:'fa76d1d54fa6dfcfd390c43e363d1a343d5e6825',sha256:'f60599ccbb1e5ede74a87349b21e10a013d80e7b869aa1ee3072b7cdfa072630'}),
+    pico2w: Object.freeze({folder:'Pico2w/QA-04-20261211',binary:'firmware_pico2_w.uf2',source:'38552fcc38bef790249eea64eca23f354c9cc783',sha256:'986ff70882fd42643892387d3b31ada68a199923d6161e1a6ac1dd8cd7d21172'}),
+    'esp32-s3': Object.freeze({folder:'ESP32S3/v2.6.0-preview',binary:'micropython-studio-esp32s3-debugger-v2.6.0-preview.bin',source:'bafa3c5aac7fa9a83bafdfa9f7c53f997292c0f4',sha256:'2dcf6b4a9d063a479e5a833b9831ea689d4ce81ac960395eaba2f741ca251da2'})
+});
+const archivePage = id => ROOT + '/tree/' + ARCHIVE_COMMIT + '/' + ARCHIVES[id].folder;
 const profiles = Object.freeze({
     pico: ['RPI_PICO','Pico'],
     picow: ['RPI_PICO_W','Picow'],
@@ -50,10 +57,13 @@ function firmwareRoutes(boards, request) {
         }
         const [boardId, directory] = profiles[board.id];
         const candidate = ROOT + '/tree/main/TestBuilds/' + directory;
-        const preview = ROOT + '/releases/tag/v2.6.0-esp32s3-preview';
-        const release = ROOT + '/releases/tag/v2.6.0';
         const binary = ROOT + '/releases/download/v2.6.0/micropython-studio-picow-debugger-v2.6.0.uf2';
-        const expectedPage = board.id === 'picow' ? release : board.id === 'esp32-s3' ? preview : candidate;
+        const archived = Object.hasOwn(ARCHIVES, board.id) ? ARCHIVES[board.id] : null;
+        const expectedPage = archived ? archivePage(board.id) : candidate;
+        if (archived && (board.distribution_commit !== ARCHIVE_COMMIT ||
+            board.source_commit !== archived.source || board.sha256 !== archived.sha256)) {
+            throw new Error('Invalid pinned board archive for ' + board.id);
+        }
         if (board.board_id !== boardId || board.experimental_page !== candidate || board.download_page !== expectedPage) {
             throw new Error('Wrong firmware destination for ' + board.id);
         }
@@ -62,16 +72,17 @@ function firmwareRoutes(boards, request) {
                 board.version !== 'v2.6.0' || board.download_url !== binary ||
                 board.sha256 !== 'f60599ccbb1e5ede74a87349b21e10a013d80e7b869aa1ee3072b7cdfa072630' ||
                 board.source_commit !== 'fa76d1d54fa6dfcfd390c43e363d1a343d5e6825') throw new Error('Invalid approved Pico W release');
-            if (channel !== 'experimental') routes.push({board,kind:'approved',label:board.label,description:'Approved v2.6.0 — pinned UF2',page:release});
+            if (channel !== 'experimental') routes.push({board,kind:'approved',label:board.label,description:'Approved v2.6.0 — pinned UF2',page:expectedPage});
         } else if (board.ready_for_release !== false || board.download_url !== null) {
             throw new Error('Unvalidated board has a release link');
         }
         if (channel !== 'debug') {
-            if (board.id === 'esp32-s3') routes.push({board,kind:'preview',label:board.label+' — pinned preview',description:'TEST ONLY — read flashing instructions',page:preview});
+            if (board.id === 'esp32-s3') routes.push({board,kind:'preview',label:board.label+' — pinned preview',description:'TEST ONLY — historical preview, not Octal QA-08',page:expectedPage});
+            if (board.id === 'pico2w') routes.push({board,kind:'preview',label:board.label+' — QA-04 archived candidate',description:'TEST ONLY — 32/32 reported checks; flashed hash not recorded',page:expectedPage});
             routes.push({board,kind:'experimental',label:board.label+' — weekly test build',description:'UNVALIDATED — browse exact board folder',page:candidate});
         }
     }
     for (const id of [...Object.keys(profiles), 'esp32-c3']) if (!seen.has(id)) throw new Error('Missing debugger board '+id);
     return routes;
 }
-module.exports = { ROOT, C3, C3_PAGE, firmwareRoutes };
+module.exports = { ROOT, C3, C3_PAGE, ARCHIVE_COMMIT, ARCHIVES, archivePage, firmwareRoutes };

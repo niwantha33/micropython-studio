@@ -1449,7 +1449,7 @@ function activate(context) {
                 ? `${board.label}: Hardware-tested, version-pinned firmware release. Studio verifies SHA-256 before saving to host storage. Verify the physical board and back up device files before manual flashing. Studio never flashes debugger firmware automatically.`
                 : `${board.label}: Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE. Hardware validation is incomplete. Studio opens the firmware repository page, not a mutable test binary. Back up device files before any manual flashing.`;
             const answer = approved
-                ? await vscode.window.showWarningMessage(message, { modal: true }, 'Download pinned release', 'View release')
+                ? await vscode.window.showWarningMessage(message, { modal: true }, 'Download pinned release', 'View firmware folder')
                 : await vscode.window.showWarningMessage(message, { modal: true }, 'View firmware repository');
             if (!answer) return;
             if (approved && answer === 'Download pinned release') {

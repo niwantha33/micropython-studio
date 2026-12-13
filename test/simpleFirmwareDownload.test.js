@@ -47,14 +47,14 @@ suite('Simple board-specific firmware downloads', () => {
     });
 
     test('exact board/channel routes reject wrong-board and wrong-repository links', () => {
-        const { ROOT, C3, C3_PAGE, firmwareRoutes } = require('../src/firmwareRoutes');
+        const { ROOT, C3, C3_PAGE, ARCHIVE_COMMIT, ARCHIVES, archivePage, firmwareRoutes } = require('../src/firmwareRoutes');
         const approved = firmwareRoutes(cfg.boards, 'debug');
         assert.strictEqual(approved.length, 1);
         assert.strictEqual(approved[0].board.id, 'picow');
-        assert.strictEqual(approved[0].page, ROOT + '/releases/tag/v2.6.0');
+        assert.strictEqual(approved[0].page, archivePage('picow'));
         const candidates = firmwareRoutes(cfg.boards, 'experimental');
         const expected = {pico:'Pico',picow:'Picow',pico2:'Pico2',pico2w:'Pico2w','esp32-s3':'ESP32S3'};
-        assert.strictEqual(candidates.length, 8);
+        assert.strictEqual(candidates.length, 9);
         for (const id of ['esp32-s2']) {
             const route = candidates.find(r => r.board.id === id);
             assert.strictEqual(route.kind, 'unavailable');
@@ -74,12 +74,24 @@ suite('Simple board-specific firmware downloads', () => {
             const route = candidates.find(r => r.board.id === id && r.kind === 'experimental');
             assert.strictEqual(route.page, ROOT + '/tree/main/TestBuilds/' + dir);
         }
-        assert.ok(candidates.some(r => r.kind === 'preview' && r.board.id === 'esp32-s3'));
+        for (const id of ['pico2w','esp32-s3']) {
+            const route = candidates.find(r=>r.kind==='preview'&&r.board.id===id);
+            assert.strictEqual(route.page, ROOT+'/tree/'+ARCHIVE_COMMIT+'/'+ARCHIVES[id].folder);
+            assert.strictEqual(route.board.sha256,ARCHIVES[id].sha256);
+            assert.strictEqual(route.board.ready_for_release,false);
+            assert.strictEqual(route.board.download_url,null);
+            assert.ok(firmwareRoutes(cfg.boards,{source:'debugger'}).some(r=>r.page===route.page));
+        }
         assert.deepStrictEqual(firmwareRoutes(cfg.boards, {source:'debugger'}), firmwareRoutes(cfg.boards));
-        assert.strictEqual(firmwareRoutes(cfg.boards).length, 9);
+        assert.strictEqual(firmwareRoutes(cfg.boards).length, 10);
         const mutate = (id, changes) => cfg.boards.map(b=>b.id===id?{...b,...changes}:b);
         for (const boards of [
             mutate('pico2w',{experimental_page:ROOT+'/tree/main/TestBuilds/Pico2'}),
+            mutate('pico2w',{download_page:archivePage('picow')}),
+            mutate('pico2w',{sha256:'a'.repeat(64)}),
+            mutate('esp32-s3',{distribution_commit:'a'.repeat(40)}),
+            mutate('esp32-s3',{download_page:ROOT+'/tree/main/ESP32S3'}),
+            mutate('picow',{download_page:archivePage('pico2w')}),
             mutate('picow',{download_url:ROOT+'/releases/download/v2.6.0/wrong.uf2'}),
             mutate('pico',{download_page:'https://github.com/niwantha33/micropython_live_debugger'}),
             mutate('picow',{sha256:'a'.repeat(64)}),
