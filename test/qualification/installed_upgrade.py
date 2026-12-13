@@ -269,6 +269,8 @@ def main():
     require(args.baseline is not None and args.baseline.resolve().parent == evidence
             and not args.baseline.is_symlink() and args.baseline.name.startswith("rel14-baseline-"),
             "Use the matching private baseline receipt.")
+    require(plain_entry(args.baseline).st_size <= 16384, "Unsafe baseline receipt.")
+    baseline_digest = hash_file(args.baseline)
     baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
     require(baseline.get("schema") == 2 and baseline.get("status") == "BASELINE_OBSERVED"
             and baseline.get("baseline", {}).get("version") == "2.7.1"
@@ -283,9 +285,9 @@ def main():
         if not backup.is_dir() or backup.is_symlink():
             continue
         try:
-            if metadata(backup, baseline["python_version"]) == baseline["legacy_metadata_sha256"]:
-                if tree_digest(backup) == original_tree:
-                    matches.append(backup)
+            if (tree_digest(backup) == original_tree and
+                    metadata(backup, baseline["python_version"]) == baseline["legacy_metadata_sha256"]):
+                matches.append(backup)
         except ValueError:
             continue
     require(len(matches) >= 1, "No preserved backup matches the complete original environment.")
@@ -300,10 +302,13 @@ def main():
     validate_active_environment(studio, venv, args.installed_extension)
     require(any(tree_digest(backup) == original_tree for backup in matches),
             "Preserved backup changed during acceptance.")
+    require(hash_file(args.baseline) == baseline_digest, "Baseline receipt changed during acceptance.")
+    assert_idle(studio)
+    assert_clean_candidate(package["commit"])
     output(evidence, "rel14-upgrade-acceptance-", {
         "schema": 2, "legacy_tree": original_tree, "status": "PASS", "scope": "WINDOWS_INSTALLED_OWNER_ATTESTED",
         "commit": package["commit"], "version": package["version"], "vsix_sha256": package["sha256"],
-        "baseline_receipt_sha256": hash_file(args.baseline), "upgrade_from": "2.7.1",
+        "baseline_receipt_sha256": baseline_digest, "upgrade_from": "2.7.1",
         "baseline_retired_packages": observed,
         "checks": {"installed_files": "PASS", "pins": "PASS", "pip_check": "PASS",
                    "retired_absent": "PASS", "journal": "PASS", "backup_metadata": "PASS", "backup_complete_tree": "PASS"},
