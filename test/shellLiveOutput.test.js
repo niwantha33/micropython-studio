@@ -114,5 +114,29 @@ suite('Interactive Shell output through the real terminal controller', () => {
         assert.strictEqual(connects, 1, 'already connected shell must not reconnect');
         terminal.dispose();
         assert.strictEqual(manager.listenerCount('data'), 0);
+
+        // A newly created terminal may receive output before VS Code invokes
+        // its PTY open callback. Shell must still await connection and retain it.
+        manager.isConnected = false;
+        manager.connect = async port => {
+            assert.strictEqual(port,'COM7');
+            manager.isConnected = true;
+            manager.portName = port;
+            manager.emit('connected',port);
+            manager.emit('data',Buffer.from('first output from MCU\\r\\n'));
+        };
+        output.length = 0;
+        await module.exports.openDeviceTerminal({},'COM7');
+        assert.ok(manager.isConnected);
+        assert.strictEqual(output.length,0);
+        pty.open();
+        assert.ok(output.join('').includes('first output from MCU'));
+        terminal.dispose();
+        manager.isConnected = false;
+        manager.connect = async () => { throw Error('COM unavailable'); };
+        await assert.rejects(module.exports.openDeviceTerminal({},'COM7'),/COM unavailable/);
+        terminal.dispose();
+        await assert.rejects(module.exports.openDeviceTerminal({},'tcp:localhost:1234'),/USB or WebREPL/);
+        assert.strictEqual(manager.listenerCount('data'),0);
     });
 });
