@@ -184,7 +184,9 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
                 'Browse Backups', 'Open Backup Folder');
             if (action === 'Browse Backups') {
                 // Do not retain the recovery busy flag while the browser is open.
-                void vscode.commands.executeCommand('micropython-ide.browseMcuFilesystemBackups');
+                void vscode.commands.executeCommand('micropython-ide.browseMcuFilesystemBackups').then(undefined, () => {
+                    void vscode.window.showErrorMessage('Could not open MCU backup browser.');
+                });
             }
             if (action === 'Open Backup Folder') {
                 await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(backup.file));
@@ -216,9 +218,11 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             const inspect = await vscode.window.showWarningMessage(
                 'Inspect the selected idle USB MCU and create a fresh verified pre-restore backup? ' +
                 'Only the original physical MCU is supported. Raw REPL may interrupt code. Do not use Shell, disconnect, reset or debug during restore. ' +
-                'The next step will show a write plan for separate approval.',
+                'Auto file sync will be stopped. The next step will show a write plan for separate approval.',
                 { modal: true }, 'Inspect and Back Up');
             if (inspect !== 'Inspect and Back Up') return;
+            assertSession(session);
+            await vscode.commands.executeCommand('micropython-ide.stopAllFileAutoSync');
             assertSession(session);
             const pinned = await loadBackup(root, summary.id, summary.digest);
             assertSession(session);
