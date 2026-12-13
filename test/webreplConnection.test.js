@@ -183,6 +183,37 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
         }
     });
 
+    test('opening Shell twice reuses the same WebREPL client until disposal', async () => {
+        const vm = require('vm');
+        const module = { exports: {} };
+        let created = 0, revealed = 0, disconnected = 0, disposed;
+        const panel = { webview: { asWebviewUri: () => 'resource', onDidReceiveMessage() {}, postMessage() {} },
+            reveal() { revealed++; }, onDidDispose(fn) { disposed = fn; } };
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/webreplBridge.js'), 'utf8'), {
+            module, exports: module.exports, Buffer, setTimeout,
+            require(name) {
+                if (name === 'vscode') return { ViewColumn: { One: 1 }, Uri: { file: p => p },
+                    window: { createWebviewPanel() { created++; return panel; } } };
+                if (name === './webreplClient') return { WebReplClient: class { disconnect() { disconnected++; } } };
+                if (name === './commonFxn' || name === './deviceSecrets' || name === './pathSafety') return {};
+                return require(name);
+            }
+        });
+        const { openWebReplTerminal, hasWebReplConsole } = module.exports;
+        const context = { extensionPath: '/fixture' };
+        const port = 'ws:192.0.2.10,fixture';
+        await openWebReplTerminal(context, port);
+        await openWebReplTerminal(context, port);
+        assert.strictEqual(created, 1);
+        assert.strictEqual(revealed, 1);
+        assert.strictEqual(hasWebReplConsole(port), true);
+        disposed();
+        assert.strictEqual(disconnected, 1);
+        assert.strictEqual(hasWebReplConsole(port), false);
+        await openWebReplTerminal(context, port);
+        assert.strictEqual(created, 2);
+        disposed();
+    });
     test('UI waits for ready and supports real reconnect instead of webview reload', () => {
         const text=fs.readFileSync(path.join(__dirname,'..','src','webreplBridge.js'),'utf8');
         assert.ok(text.includes("if (msg.type === 'ready')"));
