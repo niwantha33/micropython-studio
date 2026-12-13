@@ -2489,6 +2489,7 @@ function createStatusBar(context) {
 
 async function deactivate() {
     console.log('MicroPython Studio extension deactivated');
+    require('./wirelessCredentials').clearBindings();
 
     // Stop simulator if running
     try {
