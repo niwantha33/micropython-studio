@@ -115,7 +115,8 @@ function popPendingBp(module, func, relLine) {
     if (idx >= 0) {
         return pendingBpReplies.splice(idx, 1)[0];
     }
-    return pendingBpReplies.shift();
+    // Never attribute an unmatched firmware reply to a different source line.
+    return null;
 }
 
 // Scan a python source for the nearest `def name(` at/above `line` (1-based).
@@ -125,6 +126,9 @@ function findEnclosingFunction(text, line) {
     for (let i = Math.min(line - 1, lines.length - 1); i >= 0; i--) {
         const m = lines[i].match(/^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)/);
         if (m) {
+            const defIndent = lines[i].match(/^\s*/)[0].length;
+            // A later module-level statement is not in the preceding function.
+            if (lines.slice(i + 1, line).some(s => s.trim() && !s.trim().startsWith('#') && s.match(/^\s*/)[0].length <= defIndent)) continue;
             const args = m[2].split(',').map(s => s.trim().split(/[:=]/)[0].trim()).filter(Boolean);
             return { func: m[1], defLine: i + 1, args };
         }
@@ -1292,7 +1296,8 @@ function openDebuggerPanel(context, port, venvPython, nativeOnly = false) {
             const fsPath = ed.document.fileName;
             const existing = findVsCodeBreakpoint(fsPath, line1);
             if (existing) {
-                panel.webview.postMessage({ evt: 'error', msg: `breakpoint already exists at ${path.basename(fsPath)}:${line1}` });
+                // Repeated Set BP is idempotent; keep the existing registration.
+                if (existing.enabled !== false) registerSourceBreakpoint(existing, false);
                 postBreakpointSnapshot();
                 return;
             }
