@@ -19,6 +19,7 @@ suite('Run target selection and extension shutdown', () => {
         const state = {
             currentTarget: 'MCU', context: { subscriptions: [] }, console: { log() {} },
             updateRunTargetButton() {},
+            currentRunPolicy: () => ({run:true, host:true}),
             vscode: {
                 commands: { registerCommand(id, fn) { command = fn; } },
                 window: { createQuickPick() { return picker; } }
@@ -37,6 +38,27 @@ suite('Run target selection and extension shutdown', () => {
         command();
         accepted();
         assert.strictEqual(state.currentTarget, 'Host');
+    });
+
+    test('run mode follows device capabilities and never mounts a shared serial port', () => {
+        const {runTargetPolicy, effectiveTarget} = require('../src/runTargetPolicy');
+        const usb = runTargetPolicy({port:'COM29',firmware:'MicroPython',codeDir:'/project/main'});
+        assert.ok(usb.run && usb.shell && usb.host && usb.direct);
+        const shared = runTargetPolicy({port:'COM29',firmware:'MicroPython',codeDir:'/project/main',shared:true});
+        assert.ok(shared.run && shared.shell && shared.direct);
+        assert.strictEqual(shared.host,false);
+        assert.strictEqual(effectiveTarget('Host',shared),'MCU');
+        const wifi=runTargetPolicy({port:'ws:192.0.2.1,fixture',firmware:'MicroPython'});
+        assert.ok(wifi.run && wifi.shell);
+        assert.ok(!wifi.host && !wifi.direct);
+        const sim=runTargetPolicy({port:'tcp:localhost:1234',firmware:'MicroPython'});
+        assert.ok(sim.run && !sim.shell && !sim.direct);
+        const cp=runTargetPolicy({port:'COM7',firmware:'CircuitPython'});
+        assert.ok(cp.run && !cp.shell && !cp.host && !cp.direct);
+        assert.ok(!runTargetPolicy({port:'NOT_SET'}).run);
+        assert.ok(source.includes("let currentTarget = 'MCU'"));
+        assert.ok(source.includes("await openDeviceTerminal(context, runPort);"));
+        assert.ok(source.includes("'Run MCU Script', true, runPort"));
     });
 
     test('deactivation waits for the serial daemon to exit before disposing output', async () => {

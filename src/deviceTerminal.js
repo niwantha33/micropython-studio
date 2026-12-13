@@ -9,6 +9,7 @@ const { stopExecution } = require('./stopExecution');
 
 let activeTerminal = null;
 let activePort = null;
+let activeOpening = null;
 
 function terminalNotice(message) {
     return `\x1b[90m${message}\x1b[0m\r\n`;
@@ -22,10 +23,9 @@ function terminalNotice(message) {
  * so closing the terminal only unsubscribes this terminal's listeners.
  */
 async function openDeviceTerminal(_context, devicePort) {
-    if (!devicePort) {
-        vscode.window.showErrorMessage('Choose the MicroPython REPL port first.');
-        return;
-    }
+    const transport = require('./deviceStatusModel').transportOf(devicePort);
+    if (!['serial','wireless'].includes(transport))
+        throw new Error('Select a USB or WebREPL port first.');
 
     // WebREPL is a network protocol, never a pyserial port. Reuse the
     // WebREPL panel rather than leaking its credential-bearing address to PTY logs.
@@ -34,24 +34,28 @@ async function openDeviceTerminal(_context, devicePort) {
         return;
     }
 
+    async function ensureConnection() {
+        if (connectionManager.isConnected && samePort(connectionManager.portName, devicePort)) {
+            return; // Revealing Shell must not interrupt a running program.
+        }
+        if (connectionManager.isScriptRunning || connectionManager._foregroundPending ||
+            connectionManager.isSuspended || connectionManager.isReconnecting ||
+            connectionManager._runCodeRequests?.size || connectionManager.sharedSerial) {
+            throw new Error('Stop the current program or wait for the device operation to finish.');
+        }
+        await connectionManager.connect(devicePort);
+        if (!connectionManager.isConnected || !samePort(connectionManager.portName, devicePort))
+            throw new Error('Device connection was not confirmed.');
+    }
     if (activeTerminal && samePort(activePort, devicePort)) {
         activeTerminal.show();
-        if (connectionManager.isConnected && samePort(connectionManager.portName, devicePort)) {
-            if (connectionManager.isSuspended) {
-                vscode.window.showInformationMessage('REPL is temporarily busy with a device operation. It will be available when the owner resumes it.');
-            }
-        } else {
-            // A visible terminal can outlive its daemon after explicit
-            // disconnect or debugger shutdown. Explicit Open Device Shell
-            // must reconnect, not simply reveal an offline terminal.
-            try {
-                await connectionManager.connect(devicePort);
-            } catch (error) {
-                vscode.window.showErrorMessage('Could not reconnect Device Shell: ' + error.message);
-            }
-        }
+        if (activeOpening) return activeOpening;
+        const opening = ensureConnection();
+        activeOpening = opening;
+        try { await opening; } finally { if (activeOpening === opening) activeOpening = null; }
         return;
     }
+    if (activeOpening) throw new Error('Wait for the current Shell connection to finish.');
 
     if (activeTerminal) {
         // Changing COM ports is an explicit user action. The old terminal
@@ -65,10 +69,16 @@ async function openDeviceTerminal(_context, devicePort) {
     let terminal = null;
     let closed = false;
     const decoder = new StringDecoder('utf8');
-
-    const emit = text => { if (!closed) emitter.fire(text); };
+    let ptyReady = false;
+    let pendingOutput = '';
+    const emit = text => {
+        if (closed) return;
+        if (!ptyReady) { pendingOutput = (pendingOutput + text).slice(-65536); return; }
+        emitter.fire(text);
+    };
     // Serial RX may split a multibyte UTF-8 character between read() calls.
-    const onData = data => emit(decoder.write(data));
+    const ownsPort = () => samePort(connectionManager.portName, devicePort);
+    const onData = data => { if (ownsPort()) emit(decoder.write(data)); };
     const onRunStarted = () => emit(terminalNotice(
         'MCU script running on ' + devicePort + '. Output is live; press Ctrl+C to interrupt.'
     ));
@@ -94,7 +104,8 @@ async function openDeviceTerminal(_context, devicePort) {
         }
     };
     const debugSubscription = onDebugExecutionState(onDebugState);
-    const onConnected = () => {
+    const onConnected = port => {
+        if (port && !samePort(port, devicePort)) return;
         emit(terminalNotice(`Connected to ${devicePort}. Press Enter to see the REPL prompt.`));
     };
     const onDisconnected = () => emit(terminalNotice('Device disconnected. Check the selected COM port and USB cable.'));
@@ -109,19 +120,15 @@ async function openDeviceTerminal(_context, devicePort) {
 
     const pty = {
         onDidWrite: emitter.event,
-        open: async () => {
+        open: () => {
+            ptyReady = true;
             emit(terminalNotice(`Opening REPL on ${devicePort} (first connection stops startup code; no reset).`));
+            if (pendingOutput) { emitter.fire(pendingOutput); pendingOutput = ''; }
             onDebugState(getDebugExecutionState());
-            try {
-                if (connectionManager.isConnected && samePort(connectionManager.portName, devicePort)) {
-                    if (connectionManager.isSuspended)
-                        emit(terminalNotice('REPL temporarily busy with another device operation. No reset was sent.'));
-                    else onConnected();
-                } else {
-                    await connectionManager.connect(devicePort);
-                }
-            } catch (err) {
-                emit(terminalNotice(`Could not connect to ${devicePort}: ${err.message}`));
+            if (connectionManager.isConnected && ownsPort()) {
+                if (connectionManager.isSuspended) emit(terminalNotice('Device busy. Wait for the operation to finish.'));
+                else if (connectionManager.isScriptRunning) onRunStarted();
+                else onConnected(devicePort);
             }
         },
         close: () => {
@@ -171,6 +178,13 @@ async function openDeviceTerminal(_context, devicePort) {
     activeTerminal = terminal;
     activePort = devicePort;
     terminal.show();
+    // Await the daemon here, not in the VS Code PTY open callback. Callers
+    // can now reliably wait for the connection before running or listing files.
+    const opening = ensureConnection();
+    activeOpening = opening;
+    try { await opening; }
+    catch (error) { emit(terminalNotice('Cannot open Shell: ' + error.message)); throw error; }
+    finally { if (activeOpening === opening) activeOpening = null; }
 }
 
 module.exports = { openDeviceTerminal };
