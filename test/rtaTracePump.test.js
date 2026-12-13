@@ -20,8 +20,14 @@ suite('RTA on/off regression', () => {
             path.resolve(__dirname, '..', 'src', 'dbg_bridge.py'),
             'utf8'
         );
-        assert.ok(bridge.includes('for command in (0x1C, 0x1D):'));
-        assert.ok(bridge.indexOf('for command in (0x1C, 0x1D):') < bridge.indexOf('ser.close()'));
+        // Open-failure cleanup also closes the serial handle; only normal
+        // shutdown sends cleanup frames, never on an uncertain transport.
+        const shutdown = bridge.slice(bridge.indexOf('# Transport cleanup must not execute/resume'));
+        assert.ok(shutdown.startsWith('# Transport cleanup'));
+        assert.match(shutdown, /if not stop_evt\.is_set\(\):\s*for command in \(0x1C, 0x1D\):/);
+        assert.ok(shutdown.indexOf('write_frame(ser, bytes([0xAA, command, 0x00]))') < shutdown.indexOf('ser.close()'));
+        assert.ok(shutdown.includes('release_debug_port(claim)'));
+        assert.ok(!shutdown.includes('ser.flush()'));
     });
 
     test('host waits for device confirmation before changing RTA state', () => {

@@ -181,13 +181,14 @@ async function _buildRunPortOptions() {
     const ip = await getConfigValue(cfgPath, 'remote', 'webrepl_ip');
     const password = await getDeviceSecret(cfgPath, 'webrepl_password');
 
-    if (enabled !== 'true' || !ip) return null;
+    if (enabled !== 'true' || !ip || !password) return null;
 
     const items = [];
     if (isSavedUsbPort(savedCom)) {
         items.push({ label: `[OK] USB — ${savedCom}`, port: savedCom });
     }
-    items.push({ label: `[OK] Wi-Fi — ${ip}`, port: `ws:${ip},${password || ''}` });
+    const wirelessPort=await require('./deviceSecrets').authorizeWebReplEndpoint(cfgPath,ip,password);
+    if(wirelessPort)items.push({label:`[OK] Wi-Fi — ${ip}`,port:wirelessPort});
     return items;
 }
 
@@ -2489,6 +2490,7 @@ function createStatusBar(context) {
 
 async function deactivate() {
     console.log('MicroPython Studio extension deactivated');
+    require('./wirelessCredentials').clearBindings();
 
     // Stop simulator if running
     try {

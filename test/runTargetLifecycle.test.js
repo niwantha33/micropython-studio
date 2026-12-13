@@ -50,6 +50,7 @@ suite('Run target selection and extension shutdown', () => {
             } },
             require(name) {
                 if (name === './simulator') return { stopSimulator() {} };
+                if (name === './wirelessCredentials') return { clearBindings() { calls.push('revoke credentials'); } };
                 return { disposeStudioOutputChannel() { calls.push('dispose output'); } };
             }
         };
@@ -57,10 +58,10 @@ suite('Run target selection and extension shutdown', () => {
         assert.ok(start > 0);
         vm.runInNewContext(source.slice(start, source.indexOf('\nmodule.exports', start)), state);
         const shutdown = state.deactivate();
-        assert.deepStrictEqual(calls, ['disconnect']);
+        assert.deepStrictEqual(calls, ['revoke credentials', 'disconnect']);
         release();
         await shutdown;
-        assert.deepStrictEqual(calls, ['disconnect', 'dispose output']);
+        assert.deepStrictEqual(calls, ['revoke credentials', 'disconnect', 'dispose output']);
     });
 
     test('Python breakpoint gutters are declared independently of Python extensions', () => {

@@ -16,6 +16,70 @@ suite('Security and reliability hardening', () => {
         assert.strictEqual(redactDevicePort('wss:board.local,very-secret'), 'wss:board.local [credential hidden]');
     });
 
+    test('endpoint selection is password-free, project-bound and revocable', () => {
+        const api=require('../src/wirelessCredentials');
+        api.clearBindings();
+        const cfg=path.join(os.tmpdir(),'fixture-a','device.cfg');
+        const other=path.join(os.tmpdir(),'fixture-b','device.cfg');
+        const revoked=[];
+        const unsub=api.onRevoked(host=>revoked.push(host));
+        try {
+            const port=api.bindEndpoint(cfg,'Board.Local','fixture-secret');
+            assert.strictEqual(port,'ws:board.local');
+            assert.deepStrictEqual(api.lookupEndpoint(port),{ip:'board.local',password:'fixture-secret'});
+            assert.strictEqual(api.lookupEndpoint('ws:board.local,fixture-secret'),null);
+            assert.strictEqual(api.lookupEndpoint('wss:board.local'),null);
+            assert.throws(()=>api.bindEndpoint(other,'board.local','different'),/another project/);
+            assert.throws(()=>api.bindEndpoint(cfg,'user@invalid','fixture'),/Invalid/);
+            assert.throws(()=>api.bindEndpoint(cfg,'board.local','bad\nsecret'),/Invalid/);
+            const args=['mps_backend.py','--python','python','ls','--port',port];
+            const options=api.backendCredentialOptions(args,{env:{PATH:'fixture',MPS_WEBREPL_SECRET:'stale'}});
+            assert.strictEqual(options.env.MPS_WEBREPL_SECRET,'fixture-secret');
+            assert.strictEqual(options.env.MPS_WEBREPL_HOST,'board.local');
+            assert.ok(!args.join(' ').includes('fixture-secret'));
+            assert.strictEqual(api.backendCredentialOptions(['mps_backend.py','--port','COM29'],options).env.MPS_WEBREPL_SECRET,undefined);
+            api.bindEndpoint(cfg,'board.local','rotated');
+            assert.deepStrictEqual(revoked,['board.local']);
+            api.bindEndpoint(cfg,'new.local','rotated');
+            assert.strictEqual(api.lookupEndpoint(port),null);
+            assert.throws(()=>api.backendCredentialOptions(args),/credential unavailable/i);
+            api.revokeProject(cfg);
+            assert.strictEqual(api.lookupEndpoint('ws:new.local'),null);
+        } finally {unsub();api.clearBindings();}
+    });
+    test('new or changed WebREPL address requires approval before credential binding',async()=>{
+        const api=require('../src/wirelessCredentials');
+        const {authorizeWebReplEndpoint}=require('../src/deviceSecrets');
+        api.clearBindings();
+        const saved=new Map();
+        initializeSecretStorage({secrets:{get:async k=>saved.get(k),store:async(k,v)=>saved.set(k,v),delete:async k=>saved.delete(k)}});
+        const cfg=path.join(os.tmpdir(),'address-fixture','device.cfg');
+        let prompts=0;
+        const allow={trusted:true,showWarningMessage:async(_m,_o,button)=>{prompts++;return button;}};
+        try{
+            assert.strictEqual(await authorizeWebReplEndpoint(cfg,'board.local','fixture',allow),'ws:board.local');
+            assert.strictEqual(await authorizeWebReplEndpoint(cfg,'BOARD.local','fixture',allow),'ws:board.local');
+            assert.strictEqual(prompts,1);
+            assert.strictEqual(await authorizeWebReplEndpoint(cfg,'other.local','fixture',
+                {trusted:true,showWarningMessage:async()=>null}),null);
+            assert.strictEqual(api.lookupEndpoint('ws:other.local'),null);
+            assert.strictEqual(await authorizeWebReplEndpoint(cfg,'other.local','fixture',allow),'ws:other.local');
+            assert.strictEqual(prompts,2);
+            await assert.rejects(authorizeWebReplEndpoint(cfg,'other.local','fixture',{trusted:false}),/Trust/);
+        }finally{api.clearBindings();}
+    });
+
+    test('wireless producers and backend boundary never embed passwords in endpoint strings',()=>{
+        const source=name=>fs.readFileSync(path.join(__dirname,'../src',name),'utf8');
+        for(const name of ['extension.js','refreshSettings.js','deviceDashboard.js']){
+            assert.ok(source(name).includes('authorizeWebReplEndpoint('));
+            assert.ok(!/ws:\$\{[^}]+\},\$\{/.test(source(name)));
+        }
+        assert.ok(source('environmentUse.js').includes('backendCredentialOptions'));
+        assert.ok(!source('deviceDashboard.js').includes('_mpsLastPassword'));
+        assert.ok(!source('deviceDashboard.js').includes('"_wifi_connect.py"'));
+    });
+
     test('process runner passes shell metacharacters as literal argv', async () => {
         let output = '';
         const outputChannel = {

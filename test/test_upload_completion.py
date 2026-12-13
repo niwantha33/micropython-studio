@@ -44,6 +44,29 @@ class UploadCompletionTests(unittest.TestCase):
         device._exec_raw_no_exit = lambda code, **kwargs: (0, reply, b'')
         return device
 
+    def test_endpoint_bound_child_credential_consumed_and_not_in_lock_filename(self):
+        import os
+        from unittest.mock import patch
+        backend = self.backend
+        try:
+            with patch.dict(os.environ, {"MPS_WEBREPL_HOST": "board.local", "MPS_WEBREPL_SECRET": " fixture "}, clear=False):
+                backend._take_webrepl_credential("ws:board.local")
+                self.assertNotIn("MPS_WEBREPL_SECRET", os.environ)
+                self.assertNotIn("MPS_WEBREPL_HOST", os.environ)
+                self.assertEqual(backend._parse_ws_port("ws:board.local"), ("board.local", " fixture "))
+                with self.assertRaisesRegex(ValueError, "endpoint mismatch"):
+                    backend._parse_ws_port("ws:other.local")
+            with patch.dict(os.environ, {"MPS_WEBREPL_HOST": "board.local", "MPS_WEBREPL_SECRET": "fixture"}, clear=False):
+                with self.assertRaisesRegex(ValueError, "endpoint mismatch"):
+                    backend._take_webrepl_credential("COM29")
+                self.assertNotIn("MPS_WEBREPL_SECRET", os.environ)
+            self.assertNotIn("private-secret", backend._get_lock_path("ws:board.local,private-secret"))
+            with self.assertRaisesRegex(ValueError, "credential unavailable"):
+                backend._parse_ws_port("ws:board.local")
+            self.assertEqual(backend._parse_ws_port("ws:board.local,legacy"), ("board.local", "legacy"))
+        finally:
+            backend._webrepl_credential = None
+
     def test_package_logs_never_expose_webrepl_password(self):
         self.assertEqual(
             self.backend._safe_package_port_label('ws:192.168.1.2,private-secret'),
@@ -66,7 +89,7 @@ class UploadCompletionTests(unittest.TestCase):
                 patch.object(os, "getppid", return_value=8888), \
                 patch.object(sys, "argv", argv), patch.object(backend, "cmd_mip") as mip:
             backend.main()
-            mip.assert_called_once_with("python", "COM29", "base64", None, "/lib")
+            mip.assert_called_once_with("python", "COM29", "base64", None, "/lib", None)
             self.assertTrue(backend._acquire_port_friendly("python", "COM29", retries=1))
             self.assertEqual(lock.read_text(encoding="utf-8"), reservation)
             self.assertFalse(backend._authorized_suspended_lock("COM31", reservation))

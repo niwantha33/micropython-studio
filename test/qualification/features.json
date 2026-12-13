@@ -150,7 +150,10 @@
         "src/deviceDashboard.js",
         "src/pinoutResolver.js",
         "resource/pinouts/pinouts.json",
-        "src/pinScanner.js"
+        "src/pinScanner.js",
+        "src/wirelessCredentials.js",
+        "src/deviceSecrets.js",
+        "src/environmentUse.js"
       ],
       "critical": false
     },

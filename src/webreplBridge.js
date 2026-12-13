@@ -46,9 +46,9 @@ async function findDeviceCfgPath() {
 }
 
 async function resolveWebReplCredentials(devicePort) {
-    if (typeof devicePort==='string'&&/^wss:/i.test(devicePort)) return null;
-    const wsMatch = devicePort && devicePort.match(/^ws:([^,]+),(.+)$/i);
-    if (wsMatch) return { ip: wsMatch[1], password: wsMatch[2] };
+    if (typeof devicePort==='string'&&/^wss?:/i.test(devicePort)) {
+        return require('./wirelessCredentials').lookupEndpoint(devicePort);
+    }
 
     const cfgPath = await findDeviceCfgPath();
     if (!cfgPath) return null;
@@ -59,13 +59,19 @@ async function resolveWebReplCredentials(devicePort) {
 
     const requested=endpoint(devicePort);
     if (requested&&(!ip||requested!==ip.toLowerCase())) return null;
-    if (enabled === 'true' && ip) return { ip, password: password || '' };
+    if (enabled === 'true' && ip && password) {
+        const port=await require('./deviceSecrets').authorizeWebReplEndpoint(cfgPath,ip,password);
+        return port?require('./wirelessCredentials').lookupEndpoint(port):null;
+    }
     return null;
 }
 
 // ─── Main export ─────────────────────────────────────────────────────────────
 
 async function openWebReplTerminal(context, devicePort) {
+    if(vscode.workspace?.isTrusted===false){
+        vscode.window.showWarningMessage('Trust the workspace before using WebREPL.');return;
+    }
     const creds = await resolveWebReplCredentials(devicePort);
     if (!creds) {
         vscode.window.showErrorMessage(
@@ -124,6 +130,9 @@ async function openWebReplTerminal(context, devicePort) {
 
     // Connect WebREPL in extension host
     const client = new WebReplClient(ip, password);
+    const unsubscribe = require('./wirelessCredentials').onRevoked(host=>{
+        if(host===ip.toLowerCase())panel.dispose();
+    });
 
     // ── Binary file-transfer state machine ──────────────────────────────────
     // States mirror the official webrepl.js:
@@ -356,7 +365,9 @@ async function openWebReplTerminal(context, devicePort) {
     activePanels.set(ip.toLowerCase(), panel);
     panel.onDidDispose(() => {
         if (activePanels.get(ip.toLowerCase()) === panel) activePanels.delete(ip.toLowerCase());
+        unsubscribe();
         client.disconnect();
+        client.password='';
     });
 
 }
