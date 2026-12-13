@@ -46,9 +46,9 @@ async function findDeviceCfgPath() {
 }
 
 async function resolveWebReplCredentials(devicePort) {
-    if (typeof devicePort==='string'&&/^wss:/i.test(devicePort)) return null;
-    const wsMatch = devicePort && devicePort.match(/^ws:([^,]+),(.+)$/i);
-    if (wsMatch) return { ip: wsMatch[1], password: wsMatch[2] };
+    if (typeof devicePort==='string'&&/^wss?:/i.test(devicePort)) {
+        return require('./wirelessCredentials').lookupEndpoint(devicePort);
+    }
 
     const cfgPath = await findDeviceCfgPath();
     if (!cfgPath) return null;
@@ -59,7 +59,10 @@ async function resolveWebReplCredentials(devicePort) {
 
     const requested=endpoint(devicePort);
     if (requested&&(!ip||requested!==ip.toLowerCase())) return null;
-    if (enabled === 'true' && ip) return { ip, password: password || '' };
+    if (enabled === 'true' && ip && password) {
+        const port=require('./wirelessCredentials').bindEndpoint(cfgPath,ip,password);
+        return require('./wirelessCredentials').lookupEndpoint(port);
+    }
     return null;
 }
 
