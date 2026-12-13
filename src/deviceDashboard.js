@@ -2575,7 +2575,13 @@ print('OK')
           });
           return;
         }
-        const wsPort = await require('./deviceSecrets').authorizeWebReplEndpoint(cfgPath,savedIp,savedSecret);
+        let wsPort;
+        try {
+          wsPort = await require('./deviceSecrets').authorizeWebReplEndpoint(cfgPath,savedIp,savedSecret);
+        } catch (_) {
+          panel.webview.postMessage({command:"webReplError",message:"Wireless address approval failed. Check the workspace and Wi-Fi Manager."});
+          return;
+        }
         if(!wsPort)return;
         activePort = wsPort;
         pinoutGeneration++;
