@@ -16,6 +16,48 @@ suite('Security and reliability hardening', () => {
         assert.strictEqual(redactDevicePort('wss:board.local,very-secret'), 'wss:board.local [credential hidden]');
     });
 
+    test('endpoint selection is password-free, project-bound and revocable', () => {
+        const api=require('../src/wirelessCredentials');
+        api.clearBindings();
+        const cfg=path.join(os.tmpdir(),'fixture-a','device.cfg');
+        const other=path.join(os.tmpdir(),'fixture-b','device.cfg');
+        const revoked=[];
+        const unsub=api.onRevoked(host=>revoked.push(host));
+        try {
+            const port=api.bindEndpoint(cfg,'Board.Local','fixture-secret');
+            assert.strictEqual(port,'ws:board.local');
+            assert.deepStrictEqual(api.lookupEndpoint(port),{ip:'board.local',password:'fixture-secret'});
+            assert.strictEqual(api.lookupEndpoint('ws:board.local,fixture-secret'),null);
+            assert.strictEqual(api.lookupEndpoint('wss:board.local'),null);
+            assert.throws(()=>api.bindEndpoint(other,'board.local','different'),/another project/);
+            assert.throws(()=>api.bindEndpoint(cfg,'user@board.local','fixture'),/Invalid/);
+            assert.throws(()=>api.bindEndpoint(cfg,'board.local','bad\nsecret'),/Invalid/);
+            const args=['mps_backend.py','--python','python','ls','--port',port];
+            const options=api.backendCredentialOptions(args,{env:{PATH:'fixture',MPS_WEBREPL_SECRET:'stale'}});
+            assert.strictEqual(options.env.MPS_WEBREPL_SECRET,'fixture-secret');
+            assert.strictEqual(options.env.MPS_WEBREPL_HOST,'board.local');
+            assert.ok(!args.join(' ').includes('fixture-secret'));
+            assert.strictEqual(api.backendCredentialOptions(['mps_backend.py','--port','COM29'],options).env.MPS_WEBREPL_SECRET,undefined);
+            api.bindEndpoint(cfg,'board.local','rotated');
+            assert.deepStrictEqual(revoked,['board.local']);
+            api.bindEndpoint(cfg,'new.local','rotated');
+            assert.strictEqual(api.lookupEndpoint(port),null);
+            assert.throws(()=>api.backendCredentialOptions(args),/credential unavailable/i);
+            api.revokeProject(cfg);
+            assert.strictEqual(api.lookupEndpoint('ws:new.local'),null);
+        } finally {unsub();api.clearBindings();}
+    });
+    test('wireless producers and backend boundary never embed passwords in endpoint strings',()=>{
+        const source=name=>fs.readFileSync(path.join(__dirname,'../src',name),'utf8');
+        for(const name of ['extension.js','refreshSettings.js','deviceDashboard.js']){
+            assert.ok(source(name).includes('bindEndpoint('));
+            assert.ok(!/ws:\$\{[^}]+\},\$\{/.test(source(name)));
+        }
+        assert.ok(source('environmentUse.js').includes('backendCredentialOptions'));
+        assert.ok(!source('deviceDashboard.js').includes('_mpsLastPassword'));
+        assert.ok(!source('deviceDashboard.js').includes('"_wifi_connect.py"'));
+    });
+
     test('process runner passes shell metacharacters as literal argv', async () => {
         let output = '';
         const outputChannel = {
