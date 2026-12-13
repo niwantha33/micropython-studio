@@ -47,10 +47,32 @@ suite('Security and reliability hardening', () => {
             assert.strictEqual(api.lookupEndpoint('ws:new.local'),null);
         } finally {unsub();api.clearBindings();}
     });
+    test('new or changed WebREPL address requires approval before credential binding',async()=>{
+        const api=require('../src/wirelessCredentials');
+        const {authorizeWebReplEndpoint}=require('../src/deviceSecrets');
+        api.clearBindings();
+        const saved=new Map();
+        initializeSecretStorage({secrets:{get:async k=>saved.get(k),store:async(k,v)=>saved.set(k,v),delete:async k=>saved.delete(k)}});
+        const cfg=path.join(os.tmpdir(),'address-fixture','device.cfg');
+        let prompts=0;
+        const allow={trusted:true,showWarningMessage:async(_m,_o,button)=>{prompts++;return button;}};
+        try{
+            assert.strictEqual(await authorizeWebReplEndpoint(cfg,'board.local','fixture',allow),'ws:board.local');
+            assert.strictEqual(await authorizeWebReplEndpoint(cfg,'BOARD.local','fixture',allow),'ws:board.local');
+            assert.strictEqual(prompts,1);
+            assert.strictEqual(await authorizeWebReplEndpoint(cfg,'other.local','fixture',
+                {trusted:true,showWarningMessage:async()=>null}),null);
+            assert.strictEqual(api.lookupEndpoint('ws:other.local'),null);
+            assert.strictEqual(await authorizeWebReplEndpoint(cfg,'other.local','fixture',allow),'ws:other.local');
+            assert.strictEqual(prompts,2);
+            await assert.rejects(authorizeWebReplEndpoint(cfg,'other.local','fixture',{trusted:false}),/Trust/);
+        }finally{api.clearBindings();}
+    });
+
     test('wireless producers and backend boundary never embed passwords in endpoint strings',()=>{
         const source=name=>fs.readFileSync(path.join(__dirname,'../src',name),'utf8');
         for(const name of ['extension.js','refreshSettings.js','deviceDashboard.js']){
-            assert.ok(source(name).includes('bindEndpoint('));
+            assert.ok(source(name).includes('authorizeWebReplEndpoint('));
             assert.ok(!/ws:\$\{[^}]+\},\$\{/.test(source(name)));
         }
         assert.ok(source('environmentUse.js').includes('backendCredentialOptions'));
