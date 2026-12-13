@@ -7,6 +7,8 @@ const queue = require('./wsQueue');
 const { buildProbeScript, parseMemorySample, summarizeMemory } = require('./memoryProbe');
 
 const MAX_SAMPLES = 500;
+const { wirelessMemoryProbe } = require('./wirelessMemoryProbe');
+const { resolveWebReplCredentials } = require('./webreplBridge');
 
 function htmlForMemoryAnalyzer(nonce) {
     return [
@@ -25,7 +27,7 @@ function htmlForMemoryAnalyzer(nonce) {
         '<h1>Memory &amp; Garbage Collection Analyzer</h1>',
         '<p>Explicit heap snapshots do not call gc.collect(). Manual GC is a separate, opt-in operation. The probe uses raw REPL and may interrupt running code; never sample a paused debug frame.</p>',
         '<p class="muted"><b>During native debugging:</b> Sample/Collect asks for your permission to stop debugging before probing. To avoid interrupting a program, stop it and confirm the REPL is idle first.</p>',
-        '<div class="toolbar"><button id="sample">Sample heap</button><button id="gc" class="quiet">Collect GC + compare</button><button id="export" class="quiet">Export CSV</button><button id="clear" class="quiet">Clear history</button></div>',
+        '<div class="toolbar"><button id="diagnostics" class="quiet">WebREPL diagnostics</button><button id="sample">Sample heap</button><button id="gc" class="quiet">Collect GC + compare</button><button id="export" class="quiet">Export CSV</button><button id="clear" class="quiet">Clear history</button></div>',
         '<div id="message" role="status" aria-live="polite"></div>',
         '<div class="grid">',
         '<div class="stat">Allocated<div id="allocated" class="value">—</div></div>',
@@ -43,7 +45,7 @@ function htmlForMemoryAnalyzer(nonce) {
         '(function(){',
         'const vscode=acquireVsCodeApi();let busy=false,records=[];const $=id=>document.getElementById(id);',
         'function size(v){if(v===null||v===undefined)return "N/A";const s=v<0?"−":"";let n=Math.abs(v);for(const u of ["B","KiB","MiB"]){if(n<1024||u==="MiB")return s+(n<10?n.toFixed(1):Math.round(n).toString())+" "+u;n/=1024;}}',
-        'function setBusy(v){busy=v;$("sample").disabled=v;$("gc").disabled=v;}',
+        'function setBusy(v){busy=v;$("sample").disabled=v;$("gc").disabled=v;$("diagnostics").disabled=v;$("clear").disabled=v;$("export").disabled=v;}',
         'function text(id,v){$(id).textContent=v;}',
         'function draw(){const svg=$("plot");while(svg.firstChild)svg.removeChild(svg.firstChild);',
         'const good=records.filter(r=>Number.isFinite(r.allocated)&&Number.isFinite(r.free));if(!good.length)return;',
@@ -58,6 +60,7 @@ function htmlForMemoryAnalyzer(nonce) {
         'vals.forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.appendChild(td);});body.appendChild(tr);});draw();}',
         '$("sample").onclick=()=>{if(!busy){setBusy(true);vscode.postMessage({op:"sample",collect:false});}};',
         '$("gc").onclick=()=>{if(!busy){setBusy(true);vscode.postMessage({op:"sample",collect:true});}};',
+        '$("diagnostics").onclick=()=>{if(!busy){setBusy(true);vscode.postMessage({op:"diagnostics"});}};',
         '$("export").onclick=()=>vscode.postMessage({op:"export"});',
         '$("clear").onclick=()=>vscode.postMessage({op:"clear"});',
         'window.addEventListener("message",e=>{const m=e.data;if(m.type==="data")render(m);if(m.type==="status"){text("message",m.message);if(m.done)setBusy(false);}});',
@@ -105,6 +108,9 @@ class MemoryAnalyzer {
         this.getPort = getPort;
         this.samples = [];
         this.currentPort = null;
+        this.currentIdentity = null;
+        this.disposed = false;
+        this.panelGeneration = 0;
         this.panel = null;
         this.busy = false;
         this.sidebarSample = null;
@@ -121,10 +127,11 @@ class MemoryAnalyzer {
                 this.publish();
                 this.status(vscode.debug.activeDebugSession?.type === 'micropython-studio'
                     ? 'Native debugger is attached. Stop Debug to sample safely, or approve the stop when you click Sample/Collect.'
-                    : 'Connect the USB REPL and ensure it shows >>> before taking a snapshot.');
+                    : 'Select USB or WebREPL. Stop running code and confirm an idle REPL. For wireless probes, close the WebREPL console first.');
                 return;
             }
             if (message.op === 'sample') await this.sample(message.collect === true);
+            else if (message.op === 'diagnostics') await this.sample(false, true);
             else if (message.op === 'clear') {
                 this.samples = [];
                 this.sidebarSample = null;
@@ -132,7 +139,7 @@ class MemoryAnalyzer {
                 this.status('History cleared.');
             } else if (message.op === 'export') await this.exportCsv();
         });
-        this.panel.onDidDispose(() => { this.panel = null; });
+        this.panel.onDidDispose(() => { this.panel = null; this.panelGeneration++; });
         this.publish();
     }
 
@@ -146,15 +153,18 @@ class MemoryAnalyzer {
         if (this.panel) this.panel.webview.postMessage({ type: 'status', message, done });
     }
 
-    async sample(collect) {
+    async sample(collect, diagnostics = false) {
         if (this.busy) return;
         this.busy = true;
         try {
             const sidebarScope = this.getSidebarScope?.();
             const port = this.getPort();
-            if (!port || port === '-' || port.startsWith('ws:')) {
-                throw new Error('Select and connect the USB device REPL before sampling.');
+            if (!port || port === '-') throw new Error('Select a device REPL before sampling.');
+            if (/^wss?:/i.test(port)) {
+                await this.sampleWireless(port, collect, diagnostics, sidebarScope);
+                return;
             }
+            if (diagnostics) throw new Error('Select the WebREPL (Wi-Fi) device connection first.');
             if (!connectionManager.isConnected || connectionManager.portName !== port || connectionManager.isSuspended) {
                 throw new Error('Device REPL is not idle/connected on ' + port + '. Refresh Device Files, then retry.');
             }
@@ -184,6 +194,7 @@ class MemoryAnalyzer {
                 this.publish();
             }
             this.currentPort = port;
+            this.currentIdentity = null;
             this.status(collect ? 'Running explicitly requested GC...' : 'Reading heap without collecting GC...', false);
             const output = await queue.run(async () => {
                 // Connection can change while this operation waits in the queue.
@@ -193,7 +204,7 @@ class MemoryAnalyzer {
                 const result = await connectionManager.runCodeSilently(buildProbeScript(collect));
                 if (result.stderr?.trim()) throw new Error(result.stderr.trim().slice(0, 400));
                 return result.stdout || '';
-            }, 'Memory / GC snapshot', true);
+            }, 'Memory / GC snapshot', true, port);
             const sample = parseMemorySample(output, collect);
             this.samples.push(sample);
             this.sidebarSample = sidebarScope && sidebarScope === this.getSidebarScope?.()
@@ -206,6 +217,56 @@ class MemoryAnalyzer {
         } finally {
             this.busy = false;
         }
+    }
+
+    async sampleWireless(port, collect, diagnostics, sidebarScope) {
+        if (!/^ws:/i.test(port)) throw new Error('Stock MicroPython WebREPL uses ws, not TLS/wss.');
+        if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before accessing a wireless MCU.');
+        if (vscode.debug.activeDebugSession || connectionManager.sharedSerial || connectionManager.isScriptRunning)
+            throw new Error('Stop debugging and running MCU code before using wireless diagnostics.');
+        if (connectionManager.isConnected || connectionManager._connectPromise)
+            throw new Error('Disconnect the USB Shell before wireless probing to avoid concurrent access to the same MCU REPL.');
+        const generation=this.panelGeneration;
+        const guard=()=>{
+            if(this.disposed||this.panelGeneration!==generation||this.getPort()!==port||!vscode.workspace.isTrusted||
+                vscode.debug.activeDebugSession||connectionManager.sharedSerial||connectionManager.isScriptRunning||
+                connectionManager.isConnected||connectionManager._connectPromise)
+                throw new Error('Selected MCU or execution state changed; probe cancelled.');
+        };
+        const choice=await vscode.window.showWarningMessage(
+            'WebREPL is unencrypted. Use only a trusted network. Close all WebREPL consoles and USB Shell sessions; confirm the board is idle. '+
+            'Raw REPL uses Ctrl+C and may interrupt MCU code. '+(collect?'Manual GC will run once.':'No explicit GC collection will be requested.'),
+            {modal:true},'Continue Wireless Probe');
+        if(choice!=='Continue Wireless Probe'){this.status('Wireless probe cancelled.');return;}
+        guard();
+        const creds=await resolveWebReplCredentials(port);
+        if(!creds?.password)throw new Error('WebREPL address or password unavailable. Check Wi-Fi Manager.');
+        guard();
+        this.status('Connecting to WebREPL for '+(diagnostics?'diagnostics':collect?'manual GC':'heap snapshot')+'...',false);
+        const result=await queue.run(async()=>{
+            guard();
+            return wirelessMemoryProbe({host:creds.ip,password:creds.password},{collect,diagnostics,guard});
+        },'Wireless memory / diagnostics',true,port);
+        guard();
+        if(diagnostics){
+            this.status('WebREPL diagnostic PASS: '+result.stages.map(s=>s.name).join(' → ')+
+                ' ('+result.elapsedMs+' ms). MicroPython '+result.identity.version.join('.')+' runtime verified; no forced GC.');
+            return;
+        }
+        const identity=result.identity.deviceId;
+        // Never mix data from a different MCU that reuses an IP address.
+        if(this.currentPort!==port||this.currentIdentity!==identity){
+            this.samples=[];
+            this.sidebarSample=null;
+        }
+        this.currentPort=port;
+        this.currentIdentity=identity;
+        this.samples.push(result.sample);
+        if(this.samples.length>MAX_SAMPLES)this.samples.shift();
+        this.sidebarSample=sidebarScope&&sidebarScope===this.getSidebarScope?.()?{scope:sidebarScope,sample:result.sample}:null;
+        this.publish();
+        this.status(collect?'Wireless manual GC completed; before/after counters captured.':
+            'Wireless heap sampled without forcing GC.');
     }
 
     async exportCsv() {
@@ -227,6 +288,7 @@ class MemoryAnalyzer {
     }
 
     dispose() {
+        this.disposed = true;
         if (this.panel) this.panel.dispose();
     }
 }

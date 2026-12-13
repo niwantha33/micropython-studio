@@ -145,8 +145,14 @@ class DeviceOperationQueue {
       if (connectionManager._connectPromise) await connectionManager._connectPromise;
       const port = normalizeSerialPort(targetPort || connectionManager.portName);
       const wireless = /^wss?:/i.test(port);
-      if (wireless && require('./webreplBridge').hasWebReplConsole(port)) {
-        throw new Error('Close the WebREPL console before this network operation; the board accepts one WebREPL client at a time.');
+      // Claim the endpoint before invoking a queued network callback. The
+      // console checks the same reservation, closing the reverse-open race.
+      if (wireless) {
+        const releaseNetwork = require('./webreplBridge').reserveNetworkOperation(port);
+        try {
+          logMsg(`[wsQueue] Executing: ${label}`);
+          return await fn();
+        } finally { releaseNetwork(); }
       }
       const sharedPort = !wireless && samePort(port, connectionManager.portName);
       const daemonPid = sharedPort && connectionManager.isConnected && connectionManager.daemonProcess

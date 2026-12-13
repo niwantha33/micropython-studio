@@ -214,6 +214,139 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
         assert.strictEqual(created, 2);
         disposed();
     });
+    test('wireless memory probes authenticate, require raw reply and restore friendly REPL', async () => {
+        const {wirelessMemoryProbe}=require('../src/wirelessMemoryProbe');
+        for(const collect of [false,true]){
+            const frames=[];
+            const srv=await createServer(({type,socket,header,payload,opcode})=>{
+                if(type==='handshake'){
+                    socket.write(wsUpgrade(header));socket.write(serverFrame('Password: '));return;
+                }
+                assert.strictEqual(opcode,1);
+                const input=payload.toString();
+                frames.push(input);
+                if(frames.length===1)socket.write(serverFrame('WebREPL connected\r\n>>> '));
+                else if(frames.length===2){
+                    assert.strictEqual(input,'\x03\x03\x01');
+                    socket.write(serverFrame('\r\n>>> \r\nraw REPL; CTRL-B'));
+                    socket.write(serverFrame(' to exit\r\n>'));
+                }else if(frames.length===3){
+                    assert.strictEqual(input.endsWith('\x04'),true);
+                    assert.strictEqual(input.includes('_mps_gc.collect()'),collect);
+                    const marker=input.match(/MPS_PROBE_DONE_[a-f0-9]{24}/)[0];
+                    const identity={implementation:'micropython',version:[1,30,0],machine:'ESP32C3 module with ESP32C3',release:'fixture',uid:'0123456789abcdef',debug_present:false};
+                    socket.write(serverFrame('O'));
+                    socket.write(serverFrame('KMPS_MEMORY_V1:800,200,500,500,1250,-1\r\nMPS_FW_ID='+JSON.stringify(identity)+'\r\n'+marker+'\r\n'));
+                    socket.write(serverFrame('\x04'));socket.write(serverFrame('\x04>'));
+                }else if(frames.length===4){
+                    assert.strictEqual(input,'\x02');
+                    socket.write(serverFrame('\r\n>>'));socket.write(serverFrame('> '));
+                }
+            });
+            try{
+                const result=await wirelessMemoryProbe({host:'127.0.0.1',password:'fixture'},{collect,port:srv.address().port});
+                assert.strictEqual(result.sample.allocated,500);
+                assert.strictEqual(result.sample.reclaimed,collect?300:null);
+                assert.strictEqual(result.identity.deviceId,crypto.createHash('sha256').update(Buffer.from('0123456789abcdef','hex')).digest('hex'));
+                assert.ok(!Object.hasOwn(result.identity,'uid'));
+                assert.strictEqual(result.stages.length,4);
+                assert.strictEqual(frames.length,4);
+            }finally{await new Promise(r=>srv.close(r));}
+        }
+    });
+    test('wireless diagnostics and memory reject bad raw envelopes without leaking credentials', async () => {
+        const {wirelessMemoryProbe}=require('../src/wirelessMemoryProbe');
+        for(const outcome of ['diagnostics','wrong-marker','stderr','bad-runtime','denied']){
+            let step=0;
+            const srv=await createServer(({type,socket,header,payload})=>{
+                if(type==='handshake'){socket.write(wsUpgrade(header));socket.write(serverFrame('Password: '));return;}
+                step++;
+                if(step===1)socket.write(serverFrame(outcome==='denied'?'Access denied':'WebREPL connected\r\n>>> '));
+                if(step===2)socket.write(serverFrame('raw REPL; CTRL-B to exit\r\n>'));
+                if(step===3){
+                    const code=payload.toString();
+                    const token=code.match(/MPS_PROBE_DONE_[a-f0-9]{24}/)[0];
+                    assert.ok(!code.includes('_mps_gc.collect()'));
+                    const identity={implementation:'micropython',version:[1,30,0],machine:'Pico',release:'fixture',uid:'0123456789abcdef',debug_present:false};
+                    socket.write(serverFrame('OKMPS_FW_ID='+(outcome==='bad-runtime'?'{}':JSON.stringify(identity))+'\n'+
+                        (outcome==='wrong-marker'?'stale':token)+'\r\n\x04'+(outcome==='stderr'?'private fixture error':'')+'\x04>'));
+                }
+                if(step===4)socket.write(serverFrame('\r\n>>> '));
+            });
+            try{
+                const task=wirelessMemoryProbe({host:'127.0.0.1',password:'fixture'},{diagnostics:true,port:srv.address().port});
+                if(outcome==='diagnostics'){
+                    const result=await task;
+                    assert.strictEqual(result.sample,undefined);
+                    assert.strictEqual(result.stages.length,4);
+                }else{
+                    const codes={'wrong-marker':'RAW_PROTOCOL',stderr:'DEVICE_ERROR','bad-runtime':'INVALID_PROBE',denied:'PASSWORD_REJECTED'};
+                    await assert.rejects(task,error=>error.code===codes[outcome]&&!error.message.includes('private fixture error'));
+                }
+                assert.strictEqual(step,outcome==='denied'?1:4);
+            }finally{await new Promise(r=>srv.close(r));}
+        }
+    });
+    test('endpoint reservation blocks a new console and existing console blocks a probe',async()=>{
+        const vm=require('vm'),module={exports:{}};
+        let created=0,disposed,warnings=0;
+        const panel={webview:{asWebviewUri:()=>'',onDidReceiveMessage(){},postMessage(){}},
+            reveal(){},onDidDispose(fn){disposed=fn;}};
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/webreplBridge.js'),'utf8'),{
+            module,exports:module.exports,Buffer,setTimeout,require(name){
+                if(name==='vscode')return {ViewColumn:{One:1},Uri:{file:p=>p},window:{
+                    createWebviewPanel(){created++;return panel;},showWarningMessage(){warnings++;}
+                }};
+                if(name==='./webreplClient')return {WebReplClient:class{disconnect(){}}};
+                if(['./commonFxn','./deviceSecrets','./pathSafety'].includes(name))return {};
+                return require(name);
+            }
+        });
+        const api=module.exports,port='ws:board.local,fixture',context={extensionPath:'/fixture'};
+        const release=api.reserveNetworkOperation(port);
+        try{
+            assert.throws(()=>api.reserveNetworkOperation('ws:BOARD.local,other'),/Close the WebREPL/);
+            await api.openWebReplTerminal(context,port);
+            assert.strictEqual(created,0);
+            assert.strictEqual(warnings,1);
+        }finally{release();}
+        await api.openWebReplTerminal(context,port);
+        assert.strictEqual(created,1);
+        assert.throws(()=>api.reserveNetworkOperation(port),/Close the WebREPL/);
+        disposed();
+        api.reserveNetworkOperation(port)();
+    });
+    test('wireless queue releases reservation after success or failure without USB handoff',async()=>{
+        const vm=require('vm'),module={exports:{}};
+        let owned=false,claims=0,releases=0;
+        const manager={portName:'COM29',isConnected:true,suspend(){throw Error('Unexpected USB suspension');}};
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/wsQueue.js'),'utf8'),{
+            module,exports:module.exports,console:{log(){}},process,setTimeout,
+            require(name){
+                if(name==='./connectionManager')return manager;
+                if(name==='./environmentUse')return {beginUse:()=>()=>{}};
+                if(name==='./webreplBridge')return {reserveNetworkOperation(port){
+                    assert.strictEqual(port,'ws:board.local,fixture');
+                    assert.strictEqual(owned,false);owned=true;claims++;
+                    return ()=>{owned=false;releases++;};
+                }};
+                return require(name);
+            }
+        });
+        const queue=module.exports,port='ws:board.local,fixture';
+        await assert.rejects(queue.run(async()=>{assert.ok(owned);throw Error('fixture failure');},'probe',true,port),/fixture failure/);
+        assert.strictEqual(await queue.run(async()=>{assert.ok(owned);return 42;},'probe',true,port),42);
+        assert.strictEqual(claims,2);assert.strictEqual(releases,2);assert.strictEqual(owned,false);
+    });
+    test('wireless probe selection guard blocks connection before sending credentials',async()=>{
+        const {runRawProbe}=require('../src/wirelessMemoryProbe');
+        let connects=0,disconnects=0;
+        const client={connect(){connects++;},disconnect(){disconnects++;}};
+        await assert.rejects(runRawProbe({host:'board.local',password:'fixture',source:'print(1)',
+            guard:()=>{throw Error('selection changed');},clientFactory:()=>client}),
+            error=>error.code==='SELECTION_CHANGED');
+        assert.strictEqual(connects,0);assert.strictEqual(disconnects,1);
+    });
     test('UI waits for ready and supports real reconnect instead of webview reload', () => {
         const text=fs.readFileSync(path.join(__dirname,'..','src','webreplBridge.js'),'utf8');
         assert.ok(text.includes("if (msg.type === 'ready')"));
