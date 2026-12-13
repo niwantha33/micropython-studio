@@ -73,11 +73,11 @@ const promptedDebugProjects = new Set();
  */
 async function getActiveDeviceConfigPath() {
     if (gDeviceConfigPath) return gDeviceConfigPath;
-    const candidates = [
-        gDeviceCodeDir,
-        vscode.workspace.getWorkspaceFolder(vscode.window.activeTextEditor?.document.uri || vscode.workspace.workspaceFolders?.[0]?.uri)?.uri.fsPath,
-        ...(vscode.workspace.workspaceFolders || []).map(folder => folder.uri.fsPath)
-    ];
+    const activeUri = vscode.window.activeTextEditor?.document.uri;
+    const activeFolder = activeUri ? vscode.workspace.getWorkspaceFolder(activeUri) : undefined;
+    const folders = vscode.workspace.workspaceFolders || [];
+    const candidates = [gDeviceCodeDir, activeFolder?.uri.fsPath,
+        folders.length === 1 ? folders[0].uri.fsPath : null];
     for (const directory of candidates) {
         if (!directory) continue;
         const root = await findProjectRoot(directory);
