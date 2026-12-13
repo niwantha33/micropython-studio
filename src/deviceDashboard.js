@@ -1488,7 +1488,7 @@ function getWebviewContent(metrics) {
                         </div>
                         <div>
                             <div class="wlabel" style="margin-bottom:4px">API Password</div>
-                            <input class="wifi-input" id="cpApiPass" type="text" placeholder="webworkflow password" />
+                            <input class="wifi-input" id="cpApiPass" type="password" placeholder="webworkflow password" />
                         </div>
                         <div>
                             <div class="wlabel" style="margin-bottom:4px">API Port</div>
@@ -1605,7 +1605,7 @@ function getWebviewContent(metrics) {
                     document.getElementById('webReplInfoBox').innerHTML =
                         '<div style="display:flex;align-items:center;gap:10px;color:#94a3b8"><div class="spinner"></div> Checking WebREPL…</div>';
                     document.getElementById('webReplInfoBox').style.display = 'block';
-                    vscode.postMessage({ command: 'enableWebrepl', ssid: window._mpsLastSsid || '', password: window._mpsLastPassword || '' });
+                    vscode.postMessage({ command: 'enableWebrepl' });
                 } else {
                     document.getElementById('webReplInfoBox').style.display = 'none';
                 }
@@ -1827,7 +1827,7 @@ function getWebviewContent(metrics) {
                     const password = document.getElementById('wifiPassword').value;
                     // Wi-Fi credentials remain in memory for existing Wi-Fi connect flow. Do not embed them in boot.py.
                     window._mpsLastSsid = ssid;
-                    window._mpsLastPassword = password;
+                    document.getElementById('wifiPassword').value = '';
                     document.getElementById('connectStatus').innerHTML =
                         '<div style="display:flex;align-items:center;gap:10px;color:#94a3b8"><div class="spinner"></div> Connecting… (up to 15 s)</div>';
                     document.getElementById('connectBtn').disabled = true;
@@ -1887,7 +1887,7 @@ function getWebviewContent(metrics) {
                                 document.getElementById('webReplInfoBox').innerHTML =
                                     '<div style="display:flex;align-items:center;gap:10px;color:#94a3b8"><div class="spinner"></div> Checking WebREPL…</div>';
                                 document.getElementById('webReplInfoBox').style.display = 'block';
-                                vscode.postMessage({ command: 'enableWebrepl', ssid: window._mpsLastSsid || '', password: window._mpsLastPassword || '' });
+                                vscode.postMessage({ command: 'enableWebrepl' });
                             } else {
                                 document.getElementById('webReplInfoBox').style.display = 'none';
                             }
@@ -2114,7 +2114,7 @@ async function runDeviceScript(
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
-  }, "Dashboard " + tempName, true);
+  }, "Dashboard " + tempName, true, devicePort);
 }
 
 /**
@@ -2145,13 +2145,13 @@ async function runWebReplSessionCode(code, selectedPort) {
         }),
       ]);
       if (result.stderr && result.stderr.trim()) {
-        throw new Error("Device WebREPL startup error: " + result.stderr.trim().slice(0, 400));
+        throw new Error("Device WebREPL startup failed. Check the idle USB REPL and firmware support.");
       }
       return result.stdout || "";
     } finally {
       clearTimeout(timer);
     }
-  }, "WebREPL session", true);
+  }, "WebREPL session", true, selectedPort);
 }
 
 /**
@@ -2516,6 +2516,7 @@ print('OK')
           }
           const cfgPath = path.join(workspaceRoot, "device.cfg");
           await updateCfgComponent(cfgPath, "remote", "webrepl_enabled", "false");
+          require("./wirelessCredentials").revokeProject(cfgPath);
           panel.webview.postMessage({ command: "remoteAccessDisabled" });
           outputChannel.appendLine("[WebREPL] Session stopped. Existing boot.py and device files preserved.");
         } catch (err) {
@@ -2576,7 +2577,7 @@ print('OK')
           });
           return;
         }
-        const wsPort = `ws:${savedIp},${savedSecret}`;
+        const wsPort = require('./wirelessCredentials').bindEndpoint(cfgPath,savedIp,savedSecret);
         activePort = wsPort;
         pinoutGeneration++;
         pinoutState={key:null,machine:"",platform:"",confirmed:false};
