@@ -20,7 +20,8 @@
         "replStability.test.js",
         "serialFileHandoff.test.js",
         "serialForegroundDebug.test.js",
-        "replResetOwnership.test.js", "disconnectDeviceShell.test.js",
+        "replResetOwnership.test.js",
+        "disconnectDeviceShell.test.js",
         "runTargetLifecycle.test.js"
       ],
       "paths": [
@@ -89,14 +90,16 @@
       ],
       "js": [
         "pythonCommand.test.js",
-        "onboardingPorts.test.js", "environmentMigration.test.js",
+        "onboardingPorts.test.js",
+        "environmentMigration.test.js",
         "environmentRecovery.test.js",
         "environmentUse.test.js",
         "environmentSetupController.test.js"
       ],
       "paths": [
         "src/pythonCommand.js",
-        "src/setupEnv.js", "src/environmentMigration.js",
+        "src/setupEnv.js",
+        "src/environmentMigration.js",
         "src/environmentRecovery.js",
         "src/environmentUse.js",
         "src/wsQueue.js",
@@ -139,7 +142,11 @@
         "webreplSession.test.js"
       ],
       "paths": [
-        "src/extension.js"
+        "src/extension.js",
+        "src/deviceDashboard.js",
+        "src/pinoutResolver.js",
+        "resource/pinouts/pinouts.json",
+        "src/pinScanner.js"
       ],
       "critical": false
     },
@@ -171,8 +178,12 @@
       "paths": [
         "src/nativeDebugger.js",
         "src/mpyDebugger.js",
-        "src/memoryAnalyzer.js", "src/memoryProbe.js", "src/wirelessMemoryProbe.js",
-        "src/webreplClient.js", "src/webreplBridge.js", "src/wsQueue.js"
+        "src/memoryAnalyzer.js",
+        "src/memoryProbe.js",
+        "src/wirelessMemoryProbe.js",
+        "src/webreplClient.js",
+        "src/webreplBridge.js",
+        "src/wsQueue.js"
       ],
       "critical": false
     },
@@ -195,7 +206,9 @@
     {
       "id": "FW",
       "name": "Firmware workflow",
-      "python": ["test_backup_recovery_qualification.py"],
+      "python": [
+        "test_backup_recovery_qualification.py"
+      ],
       "js": [
         "simpleFirmwareDownload.test.js",
         "debugFirmwareSafety.test.js",
@@ -215,7 +228,15 @@
         "src/firmwareArtifact.js",
         "src/firmwareBinary.js",
         "src/firmwareRuntime.js",
-        "src/firmwareBackup.js", "src/fullMcuBackup.js", "src/fullMcuRestore.js", "src/protectedFileMutation.js", "test/qualification/backup-recovery.cjs", "test/qualification/backup_adapter.py", "src/backupBrowserCore.js", "src/backupBrowser.js", "src/fileRecovery.js",
+        "src/firmwareBackup.js",
+        "src/fullMcuBackup.js",
+        "src/fullMcuRestore.js",
+        "src/protectedFileMutation.js",
+        "test/qualification/backup-recovery.cjs",
+        "test/qualification/backup_adapter.py",
+        "src/backupBrowserCore.js",
+        "src/backupBrowser.js",
+        "src/fileRecovery.js",
         "src/firmwareOperation.js",
         "src/debug_firmware.json",
         "src/fast_port_scan.py",
