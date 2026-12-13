@@ -46,7 +46,7 @@ async function getDeviceSecret(cfgPath, key) {
     let embedded = null;
     if (key === 'webrepl_password') {
         const oldPort = await getConfigValue(cfgPath, 'device', 'port');
-        const match = typeof oldPort === 'string' && /^ws:[^,]+,(.*)$/.exec(oldPort);
+        const match = typeof oldPort === 'string' && /^wss?:[^,]+,(.*)$/i.exec(oldPort);
         if (match) {
             embedded = match[1];
             // Scrub only after the credential has been securely stored.
@@ -68,6 +68,7 @@ async function setDeviceSecret(cfgPath, key, value) {
     const storage = getStorage();
     const id = secretKey(cfgPath, key);
     if (typeof value !== 'string') throw new TypeError('Credential must be a string.');
+    if (key === 'webrepl_password') require('./wirelessCredentials').revokeProject(cfgPath);
     if (value) await storage.store(id, value);
     else await storage.delete(id);
     // Clean up previously saved plaintext on successful secure storage.
@@ -75,7 +76,7 @@ async function setDeviceSecret(cfgPath, key, value) {
     if (legacy) await updateCfgComponent(cfgPath, 'remote', key, '');
     if (key === 'webrepl_password') {
         const oldPort = await getConfigValue(cfgPath, 'device', 'port');
-        if (typeof oldPort === 'string' && /^ws:[^,]+,/.test(oldPort)) {
+        if (typeof oldPort === 'string' && /^wss?:[^,]+,/i.test(oldPort)) {
             await updateCfgComponent(cfgPath, 'device', 'port', 'NOT_SET');
         }
     }
