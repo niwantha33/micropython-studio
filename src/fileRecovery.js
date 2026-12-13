@@ -39,7 +39,7 @@ function assertTransferReady(scope, connection, { disposed, trusted, debugActive
     }
 }
 
-function registerFileRecovery(context, { connection, queue, getSelection, refresh, output }) {
+function registerFileRecovery(context, { connection, queue, getSelection, refresh, output, prepareSelection }) {
     require('./backupBrowser').registerBackupBrowser(context, { restore: restoreFilesystem });
     const store = new BackupStore(path.join(context.globalStorageUri.fsPath, 'mcu-file-backups-v1'));
     const writer = createGuardedWriter(connection, store);
@@ -282,6 +282,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
         if (busy) throw new Error('Another backup or recovery operation is active');
         busy = true;
         try {
+            if (prepareSelection) await prepareSelection();
             const session = capture();
             const { assertProtectedTarget, protectMutation } = require('./protectedFileMutation');
             assertProtectedTarget(session.scope, port);
