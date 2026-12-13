@@ -69,7 +69,7 @@ async function resolveWebReplCredentials(devicePort) {
 // ─── Main export ─────────────────────────────────────────────────────────────
 
 async function openWebReplTerminal(context, devicePort) {
-    if(vscode.workspace.isTrusted===false){
+    if(vscode.workspace?.isTrusted===false){
         vscode.window.showWarningMessage('Trust the workspace before using WebREPL.');return;
     }
     const creds = await resolveWebReplCredentials(devicePort);
