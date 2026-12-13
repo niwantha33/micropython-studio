@@ -192,7 +192,7 @@
     {
       "id": "FW",
       "name": "Firmware workflow",
-      "python": [],
+      "python": ["test_backup_recovery_qualification.py"],
       "js": [
         "simpleFirmwareDownload.test.js",
         "debugFirmwareSafety.test.js",
@@ -212,7 +212,7 @@
         "src/firmwareArtifact.js",
         "src/firmwareBinary.js",
         "src/firmwareRuntime.js",
-        "src/firmwareBackup.js", "src/fullMcuBackup.js", "src/fullMcuRestore.js", "src/protectedFileMutation.js", "src/backupBrowserCore.js", "src/backupBrowser.js", "src/fileRecovery.js",
+        "src/firmwareBackup.js", "src/fullMcuBackup.js", "src/fullMcuRestore.js", "src/protectedFileMutation.js", "test/qualification/backup-recovery.cjs", "test/qualification/backup_adapter.py", "src/backupBrowserCore.js", "src/backupBrowser.js", "src/fileRecovery.js",
         "src/firmwareOperation.js",
         "src/debug_firmware.json",
         "src/fast_port_scan.py",
