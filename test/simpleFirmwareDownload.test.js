@@ -54,14 +54,20 @@ suite('Simple board-specific firmware downloads', () => {
         assert.strictEqual(approved[0].page, ROOT + '/releases/tag/v2.6.0');
         const candidates = firmwareRoutes(cfg.boards, 'experimental');
         const expected = {pico:'Pico',picow:'Picow',pico2:'Pico2',pico2w:'Pico2w','esp32-s3':'ESP32S3'};
-        assert.strictEqual(candidates.length, 6);
+        assert.strictEqual(candidates.length, 8);
+        for (const id of ['esp32-c3','esp32-s2']) {
+            const route = candidates.find(r => r.board.id === id);
+            assert.strictEqual(route.kind, 'unavailable');
+            assert.strictEqual(route.page, ROOT + '/blob/main/README.md');
+            assert.strictEqual(route.board.download_url, null);
+        }
         for (const [id,dir] of Object.entries(expected)) {
             const route = candidates.find(r => r.board.id === id && r.kind === 'experimental');
             assert.strictEqual(route.page, ROOT + '/tree/main/TestBuilds/' + dir);
         }
         assert.ok(candidates.some(r => r.kind === 'preview' && r.board.id === 'esp32-s3'));
         assert.deepStrictEqual(firmwareRoutes(cfg.boards, {source:'debugger'}), firmwareRoutes(cfg.boards));
-        assert.strictEqual(firmwareRoutes(cfg.boards).length, 7);
+        assert.strictEqual(firmwareRoutes(cfg.boards).length, 9);
         const mutate = (id, changes) => cfg.boards.map(b=>b.id===id?{...b,...changes}:b);
         for (const boards of [
             mutate('pico2w',{experimental_page:ROOT+'/tree/main/TestBuilds/Pico2'}),
