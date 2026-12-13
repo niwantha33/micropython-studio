@@ -87,6 +87,36 @@ Check the [board and firmware support matrix](https://niwantha33.github.io/micro
 
 Physical hardware qualification passed on a dedicated RP2350 test board with compatible scope/step firmware, using the 100-cycle configuration and separate REPL/debug CDC ports. The reported checks covered raw execution, streaming and Ctrl+C recovery, COM handoff, heap sampling, GC recovery, file transfer integrity, breakpoint execution, paused locals/globals, stepping, RTA events and debugger reattach. This is evidence for the tested build and board, not blanket approval of every firmware, target or final release commit.
 
+
+## Full MCU filesystem backup (REG-04A/B)
+
+With a trusted, configured MicroPython project, select the exact USB device,
+open Device Shell, stop running code/debugging and confirm the idle prompt.
+Use **MicroPython: Backup Full MCU Filesystem** (also in Device Files).
+Studio holds the existing daemon's operation queue, reads the visible root
+filesystem twice in bounded chunks, validates the board identity on every
+request and requires both snapshots to match. It does not reset, erase, flash
+or write MCU files. Cancel stops the snapshot between bounded requests.
+
+Use **MicroPython: Open MCU Filesystem Backups** to find each unique
+`firmware-backups/fw-*/backup.json` under the extension's VS Code global
+storage (not in the project). The manifest retains the observed runtime and
+board, hashed MCU identity, directory paths, binary/empty files encoded as
+base64, per-file SHA-256, snapshot SHA-256 and a metadata checksum. A complete
+manifest is published only after local readback verification. No raw MCU UID
+is stored in the standalone manifest. Full-file data may contain passwords
+or private code; base64 is not encryption. Keep backups private and outside Git.
+
+Initial support: Raspberry Pi Pico/Pico W/Pico 2/Pico 2 W, ESP32-C3 and ESP32-S3
+MicroPython runtime identification. Limits: 4 MiB total file data, 512 entries,
+12 directory levels and portable filenames. Unsupported names, oversized or
+changing files, connection changes, cancellation and incomplete reads abort
+without silently omitting entries. This is a visible-filesystem backup only,
+not a raw flash, partition, frozen-module or firmware image backup. Hardware
+qualification remains separate. The existing Firmware Manager recovery action
+can export compatible manifests into a new local directory; full device restore
+is not introduced here.
+
 ## Native VS Code debugging and memory diagnostics
 
 - **MCU Project and MCU Runtime:** project-scoped board and saved port details, passive connection state and timestamped heap snapshots from the existing analyzer. Refreshing these views does not probe the MCU. Third-party Python views can be hidden manually.
