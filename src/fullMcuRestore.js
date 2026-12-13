@@ -40,9 +40,9 @@ function planRestore(source,current,selected=null) {
         if(!matches(prior,entry)) operations.push({entry,prior:prior||null});
     }
     const entries=[...expected.values()].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
-    validateEntries(entries);
     const bytes=entries.reduce((n,e)=>n+(e.type==='file'?e.size:0),0);
     if(bytes>MAX_BYTES||entries.length>MAX_ENTRIES) throw Error('Result exceeds verified snapshot limits');
+    validateEntries(entries);
     // Parent directories first; boot entry points last, with no automatic reset.
     operations.sort((a,b)=>{
         const rank=e=>e.type==='directory'?0:/^\/(?:boot|main)\.py$/.test(e.path)?2:1;
