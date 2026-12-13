@@ -1,0 +1,175 @@
+'use strict';
+
+const crypto=require('crypto');
+const fs=require('fs');
+const path=require('path');
+const {validPath,validateEntries,validateRecord,MAX_BYTES,MAX_ENTRIES,diffEntries,uidDigest,journal,readRecord}=require('./firmwareBackup');
+const {backupConnectedMcu,readSnapshot,request}=require('./fullMcuBackup');
+const {mutate,CHUNK}=require('./fullMcuRestore');
+const {samePort}=require('./devicePortSelection');
+const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+const parent=p=>p.slice(0,p.lastIndexOf('/'));
+const recoveryName=/(?:^|\/)\.mps-[0-9a-f]{24}\.(?:tmp|bak)$/i;
+const ordered=entries=>[...entries].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+const same=(a,b)=>a&&b&&a.type===b.type&&(a.type==='directory'||a.sha256===b.sha256);
+
+function assertProtectedTarget(scope,port){
+    if(!scope||scope.firmware!=='MicroPython'||scope.deviceRoot!=='/'||
+        !port||/^(?:wss?|tcp):/i.test(port)||!samePort(scope.port,port))
+        throw Error('Verified automatic backup requires the selected supported MicroPython USB Shell');
+}
+function assertPath(p){
+    if(!validPath(p)||recoveryName.test(p))throw Error('Unsafe MCU mutation path');
+    return p;
+}
+
+function localFile(local,remote){
+    assertPath(remote);
+    const stat=fs.lstatSync(local);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.size>MAX_BYTES)throw Error('Select a regular local file within the backup limits');
+    const bytes=fs.readFileSync(local);
+    if(bytes.length!==stat.size||bytes.length>MAX_BYTES)throw Error('Local file changed or exceeds backup limits');
+    return {type:'file',path:remote,size:bytes.length,sha256:hash(bytes),data:bytes.toString('base64')};
+}
+
+function collectUploads(sources){
+    const entries=new Map();
+    let bytes=0;
+    function add(entry){
+        const old=entries.get(entry.path);
+        if(old&&old.type==='directory'&&entry.type==='directory')return;
+        if(old)throw Error('Duplicate local upload destination');
+        entries.set(entry.path,entry);
+        bytes+=entry.type==='file'?entry.size:0;
+        if(entries.size>MAX_ENTRIES||bytes>MAX_BYTES)throw Error('Upload exceeds 4 MiB or 512-entry backup limits');
+    }
+    for(const {local,remote} of sources){
+        assertPath(remote);
+        for(let p=parent(remote);p;p=parent(p))add({type:'directory',path:assertPath(p)});
+        add(localFile(local,remote));
+    }
+    const result=ordered(entries.values());
+    validateEntries(result);
+    return result;
+}
+function planMutation(record,action){
+    validateRecord(record);
+    if(record.entries.some(e=>recoveryName.test(e.path)))throw Error('Unresolved MCU staging files; inspect recovery artifacts first');
+    const current=new Map(record.entries.map(e=>[e.path,e]));
+    const expected=new Map(current);
+    const operations=[];
+    if(action.kind==='upload'){
+        validateEntries(action.entries);
+        for(const entry of action.entries){
+            assertPath(entry.path);
+            const prior=current.get(entry.path);
+            if(prior&&prior.type!==entry.type)throw Error('File/directory conflict; no mutation started');
+            if(!same(prior,entry))operations.push({kind:'upload',entry,prior:prior||null});
+            expected.set(entry.path,entry);
+        }
+    }else if(action.kind==='delete'){
+        const remote=assertPath(action.path), target=current.get(remote);
+        if(!target||target.type!==(action.recursive?'directory':'file'))throw Error('MCU delete target changed or missing');
+        const subtree=record.entries.filter(e=>e.path===remote||e.path.startsWith(remote+'/'));
+        for(const entry of [...subtree].reverse()){
+            operations.push({kind:'delete',entry});
+            expected.delete(entry.path);
+        }
+    }else if(action.kind==='rename'){
+        const src=assertPath(action.from),dst=assertPath(action.to),entry=current.get(src);
+        if(src===dst)return {operations:[],expected:record.entries};
+        if(!entry||dst.startsWith(src+'/')||current.has(dst)||
+            (parent(dst)&&current.get(parent(dst))?.type!=='directory'))throw Error('MCU rename destination conflicts or source is missing');
+        for(const old of record.entries.filter(e=>e.path===src||e.path.startsWith(src+'/'))){
+            expected.delete(old.path);
+            expected.set(dst+old.path.slice(src.length),{...old,path:dst+old.path.slice(src.length)});
+        }
+        operations.push({kind:'rename',entry,to:dst});
+    }else throw Error('Unsupported protected file operation');
+    const entries=ordered(expected.values());
+    validateEntries(entries);
+    return {operations,expected:entries};
+}
+
+function buildRemoveOrRename(op,deviceId,tag){
+    const e=op.entry;
+    assertPath(e.path);
+    if(op.kind==='rename')assertPath(op.to);
+    if(!['delete','rename'].includes(op.kind)||!/^[0-9a-f]{64}$/.test(deviceId)||
+        !/^MPS_MUTATION_[0-9a-f]{24}=$/.test(tag)||!['file','directory'].includes(e.type))
+        throw Error('Invalid MCU mutation');
+    const code=[
+        'def _mps_protected():',
+        ' import os, machine, binascii, hashlib',
+        ' if binascii.hexlify(hashlib.sha256(machine.unique_id()).digest()).decode()!='+JSON.stringify(deviceId)+': raise ValueError("identity")',
+        ' p='+JSON.stringify(e.path),
+        ' st=os.stat(p)',
+        ' if st[0]&0xf000!='+(e.type==='file'?0x8000:0x4000)+': raise ValueError("type changed")'
+    ];
+    if(e.type==='file'){
+        if(!Number.isSafeInteger(e.size)||e.size<0||!/^[0-9a-f]{64}$/.test(e.sha256))throw Error('Invalid file baseline');
+        code.push(' if st[6]!='+e.size+': raise ValueError("size changed")',
+            ' h=hashlib.sha256()',' with open(p,"rb") as f:','  while True:','   data=f.read(512)',
+            '   if not data: break','   h.update(data)',
+            ' if binascii.hexlify(h.digest()).decode()!='+JSON.stringify(e.sha256)+': raise ValueError("content changed")');
+    }
+    if(op.kind==='delete')code.push(e.type==='file'?' os.remove(p)':' os.rmdir(p)');
+    else code.push(' dest='+JSON.stringify(op.to),' try: os.stat(dest)',
+        ' except OSError as e:','  if not e.args or e.args[0]!=2: raise',
+        ' else: raise ValueError("destination appeared")',' os.rename(p,dest)');
+    code.push(' print('+JSON.stringify(tag)+'+binascii.hexlify(machine.unique_id()).decode())',
+        '_mps_protected()','del _mps_protected');
+    return code.join('\n');
+}
+
+async function applyOperation(connection,op,deviceId,guard){
+    guard();
+    const token=crypto.randomBytes(12).toString('hex');
+    if(op.kind==='upload'){
+        const {entry,prior}=op;
+        if(entry.type==='directory')return mutate(connection,'mkdir',entry,null,token,deviceId,guard);
+        await mutate(connection,'stage',entry,prior,token,deviceId,guard);
+        const bytes=Buffer.from(entry.data,'base64');
+        for(let pos=0;pos<bytes.length;pos+=CHUNK)
+            await mutate(connection,'append',entry,prior,token,deviceId,guard,pos,bytes.subarray(pos,pos+CHUNK).toString('hex'));
+        return mutate(connection,'commit',entry,prior,token,deviceId,guard);
+    }
+    const tag='MPS_MUTATION_'+token+'=';
+    const result=await connection.runCodeSilently(buildRemoveOrRename(op,deviceId,tag),45);
+    guard();
+    const lines=String(result?.stdout||'').split(/\r?\n/).filter(l=>l.startsWith(tag));
+    if(!result||result.stderr?.trim()||lines.length!==1||uidDigest(lines[0].slice(tag.length))!==deviceId)
+        throw Error('MCU mutation not acknowledged');
+}
+
+// Caller holds the USB operation queue across backup and mutation. No nested queue.
+async function protectMutation({connection,root,action,guard,backupFn=backupConnectedMcu,
+    apply=applyOperation,snapshotFn,external}){
+    guard();
+    const backup=await backupFn({connection,root,guard,intentKind:'automatic-pre-'+action.kind});
+    guard();
+    const sealed=await readRecord(backup.file);
+    if(sealed.recordSha256!==backup.record.recordSha256)throw Error('Pre-operation backup changed');
+    const deviceId=sealed.deviceId;
+    if(sealed.entries.some(e=>recoveryName.test(e.path)))throw Error('Unresolved MCU staging files; inspect recovery artifacts first');
+    const snapshot=snapshotFn||(()=>readSnapshot((op,p,offset)=>request(connection,op,p,offset,deviceId,guard),guard));
+    const plan=external?null:planMutation(sealed,action);
+    if(plan&&!plan.operations.length)return {status:'unchanged',backup};
+    if(!diffEntries(sealed.entries,await snapshot()).unchanged)throw Error('MCU changed after backup; operation cancelled');
+    guard();
+    await journal(backup,'write-started');
+    try{
+        guard();
+        if(external)await external(deviceId);
+        else for(const op of plan.operations)await apply(connection,op,deviceId,guard);
+        guard();
+        const final=await snapshot();
+        if(plan&&!diffEntries(plan.expected,final).unchanged)throw Error('Filesystem verification failed');
+        await journal(backup,'write-observed');
+        return {status:'verified',backup};
+    }catch(_){
+        await journal(backup,'write-unknown').catch(()=>{});
+        throw Error('MCU operation interrupted or unconfirmed. Inspect verified backup '+path.basename(backup.folder)+' before retrying.');
+    }
+}
+module.exports={assertProtectedTarget,collectUploads,planMutation,buildRemoveOrRename,protectMutation};
