@@ -165,11 +165,14 @@
       "python": [],
       "js": [
         "nativeDebuggerMemory.test.js",
-        "debugDetailsGcSourceSync.test.js"
+        "debugDetailsGcSourceSync.test.js",
+        "webreplConnection.test.js"
       ],
       "paths": [
         "src/nativeDebugger.js",
-        "src/mpyDebugger.js"
+        "src/mpyDebugger.js",
+        "src/memoryAnalyzer.js", "src/memoryProbe.js", "src/wirelessMemoryProbe.js",
+        "src/webreplClient.js", "src/webreplBridge.js", "src/wsQueue.js"
       ],
       "critical": false
     },
