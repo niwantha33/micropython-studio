@@ -228,7 +228,7 @@ be committed, shared or uploaded as CI artifacts.
 
 - **Native Run and Debug:** use VS Code F5 / Run and Debug with MicroPython Studio's Debug Adapter Protocol (DAP) integration. Standard Breakpoints, Variables, Watch (read-only lookup), Call Stack, and stepping connect to the **existing frozen-firmware debugger bridge**, not a second serial transport. Source frames are displayed only when mapping is available. The existing RTA webview remains available while a native session runs.
 - **Memory & Garbage Collection Analyzer:** open `MicroPython: Memory & Garbage Collection Analyzer` or the **Memory & GC** status-bar item. **Sample heap** reads `gc.mem_alloc()` and `gc.mem_free()` without forcing garbage collection. **Collect GC + compare** explicitly runs `gc.collect()`, reports reclaimed bytes and measured collection duration when supported. Export snapshots to CSV, compare observed peaks and growth.
-- **Safe measurements:** the Memory Analyzer uses an already-connected, idle USB REPL and refuses to create a competing COM connection. Do not sample a busy application; evaluating code via REPL may interrupt user code. Sampling during a native debug session requires explicitly stopping the session first. Heap totals reflect the GC-managed heap, not every RAM allocation or physical memory bank. Rising samples alone do not establish a memory leak.
+- **Safe measurements:** the Memory Analyzer uses an already-connected, idle USB REPL or a selected WebREPL endpoint. It refuses competing console connections. Do not sample a busy application; evaluating code via REPL may interrupt user code. Sampling during a native debug session requires explicitly stopping the session first. Heap totals reflect the GC-managed heap, not every RAM allocation or physical memory bank. Rising samples alone do not establish a memory leak.
 
 ### Start native debugging
 
@@ -237,6 +237,8 @@ be committed, shared or uploaded as CI artifacts.
 3. When prompted, select the **separate debugger CDC/COM port**. The native debugger only attaches to the frozen debugger; it never uploads Python helper files, overwrites `boot.py`, or flashes firmware.
 4. Set a source breakpoint in a `.py` function. When the firmware confirms its slot, the native Breakpoints pane marks it verified. Use VS Code stepping and inspect Variables/Call Stack. Unmapped source locations remain labelled as such instead of being guessed.
 5. To use the classic debugger/RTA panel by itself, run `MicroPython: Open Legacy Debug & RTA Panel`. Close any existing debug connection before switching modes.
+
+- **Wireless memory and diagnostics (REG-05):** select the MicroPython WebREPL connection, close USB Shell and other WebREPL consoles, stop debugging and running scripts, and use a trusted workspace and isolated network. In Memory & GC select **Sample heap**, **Collect GC + compare** or **WebREPL diagnostics**. Each request requires explicit idle-board consent; the diagnostic verifies authentication, raw REPL entry, runtime identity and return to the friendly prompt, with bounded deadlines and elapsed time. Wireless history separates physical MCU identities even if an IP is reused. Credentials remain in the extension host, not CLI arguments or reports. No background polling, reset, automatic GC or file writes. This is stock unencrypted WebREPL, not WSS/TLS. Other apps, Studio windows and hostname/IP aliases cannot be reserved globally. Hardware qualification is still required.
 
 Detailed workflow: [Native DAP and Memory Analyzer guide](docs/native-dap-memory.md).
 
