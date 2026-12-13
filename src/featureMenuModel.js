@@ -30,6 +30,8 @@ const groups = {
         "showFileSyncStatus",
         "compareFileWithMcu",
         "manageDeviceBackups",
+        "backupMcuFilesystem",
+        "openMcuFilesystemBackups",
         "uploadFileCopies",
         "downloadDeviceFileCopy"
     ],
