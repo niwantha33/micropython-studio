@@ -144,8 +144,16 @@ async function readRecord(file) {
     return validateRecord(JSON.parse(await fs.promises.readFile(file,'utf8')));
 }
 async function createBackup({root,port,usb,before,board,intent,guard}) {
-    const first=await snapshot(port,usb,before.deviceId,guard);
-    const second=await snapshot(port,usb,before.deviceId,guard);
+    return createVerifiedBackup({root,before,board,intent,guard,
+        readSnapshot:()=>snapshot(port,usb,before.deviceId,guard)});
+}
+async function createVerifiedBackup({root,before,board,intent,guard,readSnapshot}) {
+    guard();
+    const first=await readSnapshot();
+    validateEntries(first);
+    guard();
+    const second=await readSnapshot();
+    validateEntries(second);
     const digest=hash(JSON.stringify(first));
     if (hash(JSON.stringify(second))!==digest) throw new Error('Filesystem changed during backup; no write allowed');
     guard();
@@ -155,10 +163,18 @@ async function createBackup({root,port,usb,before,board,intent,guard}) {
     const record={schema:1,createdAt:new Date().toISOString(),deviceId:before.deviceId,
         board,previousRuntime:before,intent,entries:first,snapshotSha256:digest};
     record.recordSha256=hash(JSON.stringify(record));
-    await writeExclusive(file,JSON.stringify(record));
-    const check=await readRecord(file);
-    if (check.snapshotSha256!==digest || check.deviceId!==before.deviceId) throw new Error('Backup readback mismatch');
-    return {folder,file,record:check};
+    try {
+        guard();
+        await writeExclusive(file,JSON.stringify(record));
+        const check=await readRecord(file);
+        if (check.snapshotSha256!==digest || check.deviceId!==before.deviceId) throw new Error('Backup readback mismatch');
+        guard();
+        return {folder,file,record:check};
+    } catch (error) {
+        // Remove only the unique folder created by this attempt, never a prior backup.
+        await fs.promises.rm(folder,{recursive:true,force:true});
+        throw error;
+    }
 }
 async function journal(backup,stage) {
     if (!backup || !['write-started','write-observed','write-unknown'].includes(stage)) throw new Error('Invalid recovery event');
@@ -199,4 +215,4 @@ async function exportBackup(record,destination) {
     }
     return root;
 }
-module.exports={parseSnapshot,validateEntries,validateRecord,readRecord,createBackup,journal,exportBackup,diffEntries,compareAfter};
+module.exports={parseSnapshot,validateEntries,validateRecord,readRecord,createBackup,journal,exportBackup,diffEntries,compareAfter,createVerifiedBackup,validPath,uidDigest,MAX_BYTES,MAX_ENTRIES};
