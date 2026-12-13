@@ -166,7 +166,7 @@ async function protectMutation({connection,root,action,guard,backupFn=backupConn
         const final=await snapshot();
         if(plan&&!diffEntries(plan.expected,final).unchanged)throw Error('Filesystem verification failed');
         await journal(backup,'write-observed');
-        return {status:'verified',backup};
+        return {status:external?'observed':'verified',backup};
     }catch(_){
         await journal(backup,'write-unknown').catch(()=>{});
         throw Error('MCU operation interrupted or unconfirmed. Inspect verified backup '+path.basename(backup.folder)+' before retrying.');
