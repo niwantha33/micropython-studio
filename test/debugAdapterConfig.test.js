@@ -122,12 +122,11 @@ suite('MicroPython debugger adapter selection and persistence', () => {
         assert.ok(validateDebugPort('COM3\nINJECT', 'COM5'));
         await assert.rejects(
             chooseDebugAdapter(cfg, 'COM5', { requestedPort: 'COM5', devices: dualCdc }),
-            /OTHER, dedicated debug CDC/
+            error => error.message === validateDebugPort('COM5', 'com5') && /Shell port.*other USB port/.test(error.message)
         );
         assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_port'), null);
         const selected = await chooseDebugAdapter(cfg, 'COM5', {
             requestedPort: 'COM14', devices: [...dualCdc,{port:'COM14',vidpid:'10C4:EA60',serial:'adapter-14'}],
-            showWarningMessage: async (_m,_o,button)=>button,
             showWarningMessage: async (_m,_o,button)=>button,
             showQuickPick: () => { throw new Error('explicit port should not prompt'); }
         });
