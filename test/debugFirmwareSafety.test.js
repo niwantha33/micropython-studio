@@ -18,7 +18,7 @@ suite('Debug firmware release safety', () => {
     test('ESP32-S3 opens the pinned preview instructions, not a mutable binary', () => {
         assert.ok(!JSON.stringify(cfg).includes('ESP32S3/firmware.bin'));
         const s3 = cfg.boards.find(b => b.id === 'esp32-s3');
-        assert.ok(s3.download_page.endsWith('/releases/tag/v2.6.0-esp32s3-preview'));
+        assert.strictEqual(s3.download_page, require('../src/firmwareRoutes').archivePage('esp32-s3'));
         assert.strictEqual(s3.ready_for_release, false);
         assert.strictEqual(s3.download_url, null);
     });
@@ -36,7 +36,9 @@ suite('Debug firmware release safety', () => {
         assert.ok(stablePicoW.download_url.endsWith('micropython-studio-picow-debugger-v2.6.0.uf2'));
         for (const id of ['pico', 'pico2', 'pico2w']) {
             const b = cfg.boards.find(x => x.id === id);
-            assert.ok(b.download_page.includes('/tree/main/TestBuilds/'), id);
+            assert.ok(b.experimental_page.includes('/tree/main/TestBuilds/'), id);
+            if (id === 'pico2w') assert.strictEqual(b.download_page, require('../src/firmwareRoutes').archivePage(id));
+            else assert.strictEqual(b.download_page,b.experimental_page);
             assert.strictEqual(b.download_url, null, id);
         }
     });

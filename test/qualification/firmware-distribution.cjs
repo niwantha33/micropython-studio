@@ -5,7 +5,7 @@
 const assert=require('assert');
 const {execFileSync}=require('child_process');
 const crypto=require('crypto');
-const {firmwareRoutes,C3}=require('../../src/firmwareRoutes');
+const {firmwareRoutes,C3,ARCHIVE_COMMIT,ARCHIVES}=require('../../src/firmwareRoutes');
 const {downloadBytes,verifyBytes,approvedArtifact}=require('../../src/firmwareArtifact');
 const {verifyUf2,verifyEspBin}=require('../../src/firmwareBinary');
 const catalog=require('../../src/debug_firmware.json');
@@ -44,7 +44,9 @@ function gh(endpoint,raw=false){
 function api(endpoint){return JSON.parse(gh('repos/'+REPO+'/'+endpoint).toString('utf8'));}
 async function raw(path,commit){
     assert.match(commit,/^[a-f0-9]{40}$/);
-    assert.match(path,/^(?:TestBuilds\/[A-Za-z0-9_./-]+|ESP32C3\/(?:firmware_esp32c3-serial-debugger\.bin|VERSION\.txt|PROVENANCE\.json|SHA256SUMS\.txt|ESP32C3-preview-bundle\.zip|ESP32C3-READ-ME-FIRST\.md))$/);
+    const archived = Object.values(ARCHIVES).some(a=>[a.binary,'VERSION.txt','SHA256SUMS.txt'].some(f=>path===a.folder+'/'+f));
+    if (archived) assert.strictEqual(commit,ARCHIVE_COMMIT);
+    else assert.match(path,/^(?:TestBuilds\/[A-Za-z0-9_./-]+|ESP32C3\/(?:firmware_esp32c3-serial-debugger\.bin|VERSION\.txt|PROVENANCE\.json|SHA256SUMS\.txt|ESP32C3-preview-bundle\.zip|ESP32C3-READ-ME-FIRST\.md))$/);
     assert.ok(!path.split('/').includes('..'));
     const response=await fetch('https://raw.githubusercontent.com/'+REPO+'/'+commit+'/'+path,
         {redirect:'error',signal:AbortSignal.timeout(60000)});
@@ -174,6 +176,21 @@ async function auditC3Folder(){
     assert.strictEqual(provenance.artifact_id,16668976776);
     return {id:'esp32-c3',channel:'TEST_ONLY',status:'PASS',sha256:C3.sha256,bytes:bytes.length,commit:C3.commit};
 }
+async function auditBoardArchive(id){
+    const a=ARCHIVES[id];
+    const prefix=a.folder+'/';
+    const bytes=verifyBytes(await raw(prefix+a.binary,ARCHIVE_COMMIT),a.sha256);
+    const sums=await raw(prefix+'SHA256SUMS.txt',ARCHIVE_COMMIT);
+    assert.strictEqual(sums.toString('utf8').trim(),a.sha256+'  '+a.binary);
+    const version=await raw(prefix+'VERSION.txt',ARCHIVE_COMMIT);
+    const board=catalog.boards.find(b=>b.id===id);
+    validateVersion(version,{board:board.board_id,source:a.source,digest:a.sha256,
+        transport:id==='esp32-s3'?'serial-jtag-repl-plus-native-usb-debugger':'PICO_CDC0=REPL_UPLOAD,PICO_CDC1=DEBUGGER'});
+    validateBinary(bytes,board.board_id);
+    if(id==='pico2w') assert.strictEqual(versionFields(version).qualification,'UNVALIDATED');
+    return {id:id+' board archive',channel:id==='picow'?'APPROVED':'TEST_ONLY',status:'PASS',
+        sha256:a.sha256,bytes:bytes.length,commit:ARCHIVE_COMMIT};
+}
 async function main(){
     const routes=firmwareRoutes(catalog.boards);
     assert.strictEqual(routes.filter(x=>x.kind==='approved').length,1);
@@ -189,6 +206,7 @@ async function main(){
     }
     for(const p of profiles)await check(p.id+' release',()=>auditRelease(p));
     await check('esp32-c3 pinned folder',auditC3Folder);
+    for(const id of Object.keys(ARCHIVES)) await check(id+' board archive',()=>auditBoardArchive(id));
     try{
         const commit=api('commits/main').sha;
         assert.match(commit,/^[a-f0-9]{40}$/);
