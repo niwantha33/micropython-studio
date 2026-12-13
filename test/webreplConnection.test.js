@@ -326,6 +326,7 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
             module,exports:module.exports,console:{log(){}},process,setTimeout,
             require(name){
                 if(name==='./connectionManager')return manager;
+                if(name==='./devicePortSelection')return require('../src/devicePortSelection');
                 if(name==='./environmentUse')return {beginUse:()=>()=>{}};
                 if(name==='./webreplBridge')return {reserveNetworkOperation(port){
                     assert.strictEqual(port,'ws:board.local');
