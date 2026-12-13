@@ -42,7 +42,20 @@ function gh(endpoint,raw=false){
         {timeout:60000,maxBuffer:MAX,windowsHide:true,stdio:['ignore','pipe','pipe']});
 }
 function api(endpoint){return JSON.parse(gh('repos/'+REPO+'/'+endpoint).toString('utf8'));}
-function raw(path,commit){assert.match(commit,/^[a-f0-9]{40}$/);return gh('repos/'+REPO+'/contents/'+path+'?ref='+commit,true);}
+async function raw(path,commit){
+    assert.match(commit,/^[a-f0-9]{40}$/);
+    assert.match(path,/^TestBuilds\/[A-Za-z0-9_./-]+$/);
+    assert.ok(!path.split('/').includes('..'));
+    const response=await fetch('https://raw.githubusercontent.com/'+REPO+'/'+commit+'/'+path,
+        {redirect:'error',signal:AbortSignal.timeout(60000)});
+    assert.strictEqual(response.status,200,'Weekly artifact HTTP failure');
+    assert.ok(Number(response.headers.get('content-length')||0)<=MAX,'Weekly artifact too large');
+    const chunks=[];let size=0;
+    for await(const chunk of response.body){
+        size+=chunk.length;assert.ok(size<=MAX,'Weekly artifact too large');chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+}
 function versionFields(bytes){
     assert.ok(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=65536);
     const out=Object.create(null);
@@ -122,22 +135,25 @@ async function main(){
         physicalHardware:'NOT RUN',flashing:'DISABLED',rows:[]};
     async function check(id,fn){
         try{report.rows.push(await fn());console.log(id+' PASS');}
-        catch(_){report.rows.push({id,status:'FAIL'});console.log(id+' FAIL');}
+        catch(error){
+            const reason=error.code==='ERR_ASSERTION'?'VALIDATION_ASSERTION':error.name==='TimeoutError'?'TIMEOUT':'DOWNLOAD_OR_VALIDATION_ERROR';
+            report.rows.push({id,status:'FAIL',reason});console.log(id+' FAIL '+reason);
+        }
     }
     for(const p of profiles)await check(p.id+' release',()=>auditRelease(p));
     try{
         const commit=api('commits/main').sha;
         assert.match(commit,/^[a-f0-9]{40}$/);
         report.distributionCommit=commit;
-        const manifest=JSON.parse(raw('TestBuilds/LATEST.json',commit).toString('utf8'));
+        const manifest=JSON.parse((await raw('TestBuilds/LATEST.json',commit)).toString('utf8'));
         assert.strictEqual(manifest.channel,'TEST_ONLY');
         for(const [id,profile] of Object.entries(weekly)){
-            await check(id+' weekly',()=>{
+            await check(id+' weekly',async()=>{
                 const row=manifest.boards[id],relative=profile[0];
                 assert.ok(row);
                 const folder=relative.slice(0,relative.lastIndexOf('/'));
-                return validateWeekly(row,id,profile,raw('TestBuilds/'+folder+'/VERSION.txt',commit),
-                    raw('TestBuilds/'+relative,commit));
+                return validateWeekly(row,id,profile,await raw('TestBuilds/'+folder+'/VERSION.txt',commit),
+                    await raw('TestBuilds/'+relative,commit));
             });
         }
         // Detect newly published C3 evidence, never silently promote its route.

@@ -249,8 +249,15 @@ suite('Firmware workflow fault injection (host only)',()=>{
             const catalog=require('../src/debug_firmware.json');
             const board={...catalog.boards.find(b=>b.id==='picow'),sha256:crypto.createHash('sha256').update(block).digest('hex')};
             const dest=path.join(root,'micropython-studio-picow-debugger-v2.6.0.uf2');
+            // The real production policy must reject a modified release pin.
+            assert.throws(()=>require('../src/firmwareArtifact').approvedArtifact(board),/Invalid approved Pico W release/);
             function downloader(fault){
-                return load('firmwareArtifact.js',{https:{get(_url,cb){
+                // Inject only the release pin policy for the synthetic UF2 fixture.
+                // Downloader, redirect, digest, UF2 and exclusive-write checks remain real.
+                return load('firmwareArtifact.js',{'./firmwareRoutes':{firmwareRoutes(boards,channel){
+                    assert.strictEqual(channel,'debug');
+                    assert.strictEqual(boards[0],board);
+                }},https:{get(_url,cb){
                     const req=new EventEmitter();req.destroy=err=>req.emit('error',err);
                     queueMicrotask(()=>{
                         const res=new EventEmitter();res.statusCode=fault==='redirect'?302:200;
@@ -264,7 +271,8 @@ suite('Firmware workflow fault injection (host only)',()=>{
                 }}});
             }
             for(const fault of ['corrupt','redirect','aborted']){
-                await assert.rejects(downloader(fault).saveVerifiedArtifact(board,dest));
+                await assert.rejects(downloader(fault).saveVerifiedArtifact(board,dest),
+                    {corrupt:/SHA-256 verification failed/,redirect:/Unapproved firmware download host/,aborted:/download interrupted/}[fault]);
                 assert.ok(!fs.existsSync(dest),fault);
             }
             await downloader().saveVerifiedArtifact(board,dest);
