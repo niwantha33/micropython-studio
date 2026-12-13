@@ -95,7 +95,20 @@ suite('Interactive Shell output through the real terminal controller', () => {
             connects++;
             manager.isConnected = true;
         };
-        await module.exports.openDeviceTerminal({}, 'com7');
+        let finishConnect;
+        manager.isConnected = false;
+        manager.connect = port => {
+            assert.strictEqual(port, 'com7');
+            connects++;
+            return new Promise(resolve => { finishConnect = () => { manager.isConnected = true; resolve(); }; });
+        };
+        let ready = false;
+        const opening = module.exports.openDeviceTerminal({}, 'com7').then(() => { ready = true; });
+        await Promise.resolve();
+        assert.strictEqual(ready,false);
+        finishConnect();
+        await opening;
+        assert.strictEqual(ready,true);
         assert.strictEqual(connects, 1);
         await module.exports.openDeviceTerminal({}, 'com7');
         assert.strictEqual(connects, 1, 'already connected shell must not reconnect');

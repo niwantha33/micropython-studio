@@ -54,7 +54,7 @@ let gRemoteDevicePort = null;
 let gDeviceCodeDir = null;
 let gDeviceConfigPath = null;
 let gDeviceFirmware = 'MicroPython'; // 'MicroPython' | 'CircuitPython'
-let currentTarget = 'Host';
+let currentTarget = 'MCU';
 
 // ─── Status Bar Items (stored for cleanup) ───────────────────────────────────
 
@@ -515,6 +515,7 @@ function currentDeviceStatus() {
 
 let lastDeviceStatusKey = '';
 function updateDeviceStatusBar() {
+    updateRunTargetButton();
     if (!deviceStatusBarItem) return;
     const state = currentDeviceStatus();
     const key = JSON.stringify(state);
@@ -830,12 +831,9 @@ function activate(context) {
                     }
 
                     if (gRemoteDevicePort && !isCp) {
-                        // Open the shell which connects and sends Ctrl-C / soft reset to stop running program
-                        await vscode.commands.executeCommand('micropython-ide.openShell');
-                        await new Promise(resolve => setTimeout(resolve, 1500));
-                        if (deviceFileExplorer) {
-                            deviceFileExplorer.refresh();
-                        }
+                        // Wait for the real Shell/daemon handshake; never guess with a delay.
+                        const opened = await vscode.commands.executeCommand('micropython-ide.openShell');
+                        if (opened && deviceFileExplorer) deviceFileExplorer.refresh();
                     }
 
                     console.log('Device port:', redactDevicePort(gRemoteDevicePort), 'Code dir:', gDeviceCodeDir, 'Firmware:', gDeviceFirmware);
@@ -847,19 +845,30 @@ function activate(context) {
     // Open Shell (Advanced REPL on device)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.openShell', async () => {
-            if (!gRemoteDevicePort) {
-                vscode.window.showWarningMessage('No device port set. Run "Refresh Device Files" first.');
-                return;
+            const policy = currentRunPolicy();
+            if (!policy.shell) {
+                vscode.window.showWarningMessage(policy.reason || 'Shell is unavailable for this device.');
+                return false;
             }
-
-            // Launch the advanced unified Device Terminal
-            await openDeviceTerminal(context, gRemoteDevicePort);
+            try {
+                // Never open a second COM owner during an exclusive operation.
+                if (wsQueue.pending && (!connectionManager.isConnected ||
+                    !samePort(connectionManager.portName, gRemoteDevicePort))) {
+                    throw new Error('Device busy. Try Shell again after the operation.');
+                }
+                await openDeviceTerminal(context, gRemoteDevicePort);
+                return true;
+            } catch (error) {
+                vscode.window.showErrorMessage('Shell: ' + error.message);
+                return false;
+            }
         })
     );
 
     // Run on Host (mpremote mount) or Run on MCU (using direct com)
     context.subscriptions.push(
-        vscode.commands.registerCommand('micropython-ide.mountMainFolder', async (uri) => {
+        vscode.commands.registerCommand('micropython-ide.mountMainFolder', async (uri, requestedTarget) => {
+            try {
             if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('Run requires a local file. Save device edits with Ctrl+S and download a local copy first.');
                 return;
@@ -886,11 +895,14 @@ function activate(context) {
 
             const runPort = gRemoteDevicePort;
             if (!runPort) return;
+            const policy = currentRunPolicy();
+            if (!policy.run) throw new Error(policy.reason || 'Select a device first.');
+            const target = require('./runTargetPolicy').effectiveTarget(requestedTarget || currentTarget, policy);
 
             outputChannel.appendLine(`─`.repeat(50));
             outputChannel.appendLine(`[Run Command] Initiating execution process...`);
             outputChannel.appendLine(`[Run Command] Target File: ${filePath}`);
-            outputChannel.appendLine(`[Run Command] Selected Target: ${currentTarget}`);
+            outputChannel.appendLine(`[Run Command] Selected Target: ${target}`);
             outputChannel.appendLine(`[Run Command] Selected Port: ${redactDevicePort(runPort)}`);
             outputChannel.appendLine(`[Run Command] Firmware Mode: ${gDeviceFirmware}`);
 
@@ -900,46 +912,29 @@ function activate(context) {
             const isCpDrive = gDeviceCodeDir && /^[A-Za-z]:[/\\]?$/.test(gDeviceCodeDir.replace(/[/\\]+$/, '') + '\\');
             const isCircuitPython = gDeviceFirmware === 'CircuitPython' || isCpDrive;
 
-            if (currentTarget !== 'Host' && !isCircuitPython && !/^wss?:/i.test(runPort)) {
-                // Run on MCU (MicroPython) uses the daemon.
-                if ((!connectionManager.isConnected || connectionManager.portName !== gRemoteDevicePort) &&
-                    gRemoteDevicePort) {
-                    if (connectionManager.isScriptRunning) {
-                        throw new Error('Stop the running MCU script before changing serial ports.');
-                    }
-                    outputChannel.appendLine(`[Run Command] Connecting daemon to selected port ${redactDevicePort(gRemoteDevicePort)}...`);
-                    await connectionManager.connect(gRemoteDevicePort);
-                } else if (connectionManager.isConnected &&
-                           (connectionManager.isSuspended || connectionManager.isReconnecting)) {
-                    throw new Error('Selected REPL is temporarily busy with a serial transfer or USB reconnect.');
-                }
-            }
-
-            if (connectionManager.isConnected && connectionManager.portName === runPort &&
-                currentTarget === 'MCU' && !isCircuitPython) {
-                // If using the daemon for MCU run, get the code from the editor (or file) and run it!
-                let code = '';
+            // Stream Python source through the same daemon as Shell. Subscribe
+            // before Run so even immediate print() output is visible.
+            const isPythonSource = /\.py$/i.test(filePath);
+            if (target === 'MCU' && policy.direct && isPythonSource && !isXBeeDevice()) {
                 const editor = vscode.window.activeTextEditor;
-                if (editor && editor.document.fileName === filePath) {
-                    code = editor.document.getText();
-                } else {
-                    code = fs.readFileSync(filePath, 'utf8');
+                const code = editor && editor.document.fileName === filePath
+                    ? editor.document.getText() : fs.readFileSync(filePath, 'utf8');
+                if (wsQueue.pending && (!connectionManager.isConnected ||
+                    !samePort(connectionManager.portName, runPort))) {
+                    throw new Error('Device busy. Try Run again after the operation.');
                 }
-                
-                outputChannel.appendLine(`[Run Command] Streaming editor script to MCU via daemon's raw paste...`);
-                try {
-                    await wsQueue.run(() => connectionManager.runInTerminal(code), 'Run MCU Script', true);
-                    outputChannel.appendLine(`[Run Command] MCU script acknowledged; live output streaming to Shell.`);
-                } catch (error) {
-                    outputChannel.appendLine('[Run Command] MCU Run rejected: ' + error.message);
-                    vscode.window.showErrorMessage('Cannot run MCU script: ' + error.message);
-                    return;
-                }
-                
-                // Show the terminal if it's hidden
-                await vscode.commands.executeCommand('micropython-ide.openShell');
+                await openDeviceTerminal(context, runPort);
+                await wsQueue.run(async () => {
+                    if (!samePort(gRemoteDevicePort, runPort) || !samePort(connectionManager.portName, runPort) ||
+                        !connectionManager.isConnected || connectionManager.isSuspended ||
+                        connectionManager.isReconnecting) throw new Error('Device connection changed or is busy. Try Run again.');
+                    await connectionManager.runInTerminal(code);
+                }, 'Run MCU Script', true, runPort);
+                outputChannel.appendLine('[Run Command] MCU script acknowledged; live output streaming to Shell.');
                 return;
             }
+            if (connectionManager.sharedSerial && samePort(connectionManager.portName, runPort))
+                throw new Error('Shared debugging supports Python source Run only. Disconnect before running other file types.');
 
             if (isCircuitPython) {
                 const scriptPath2 = path.join(context.extensionPath, 'src', 'mps_backend.py');
@@ -957,12 +952,12 @@ function activate(context) {
             }
 
             const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
-            const isMpy = filePath.endsWith('.mpy');
+            const isMpy = /\.mpy$/i.test(filePath);
             const isWireless = /^wss?:/i.test(runPort);
             let runArgs;
 
             const isSimulator = runPort.startsWith('tcp:');
-            if (!isMpy && !isWireless && !isSimulator && !isXBeeDevice() && currentTarget === 'Host') {
+            if (!isMpy && !isWireless && !isSimulator && !isXBeeDevice() && target === 'Host') {
                 // Run on Host — mount project folder to device via USB, then run from host FS
                 // .mpy files, XBee, and wireless (ws:) connections cannot use mount+run; always run_mcu
                 if (gDeviceCodeDir && !isFileInProjectFolder(filePath, gDeviceCodeDir)) {
@@ -995,14 +990,17 @@ function activate(context) {
             }
             // Do not log raw backend arguments: wireless ports contain WebREPL passwords.
 
-            await wsQueue.run(() => _spawnAsync(venvPython, runArgs, { queueOwnsHandoff: true }), `Run ${currentTarget} Script`, false, runPort);
+            await wsQueue.run(() => _spawnAsync(venvPython, runArgs, { queueOwnsHandoff: true }), `Run ${target} Script`, false, runPort);
+            } catch (error) {
+                vscode.window.showErrorMessage('Run: ' + error.message);
+            }
         })
     );
 
     // Run This Script on MCU Console (alias for mountMainFolder)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.runThisScriptOnMcuConsole', async (uri) => {
-            await vscode.commands.executeCommand('micropython-ide.mountMainFolder', uri);
+            await vscode.commands.executeCommand('micropython-ide.mountMainFolder', uri, 'MCU');
         })
     );
 
@@ -1337,19 +1335,26 @@ function activate(context) {
     // Choose Run Target (Host / MCU)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.chooseRunTarget', () => {
-            const options = [
-                { label: '$(device-desktop) Run on Host', target: 'Host' },
-                { label: '$(circuit-board) Run on MCU', target: 'MCU' }
-            ];
+            const policy = currentRunPolicy();
+            if (!policy.run) { vscode.window.showWarningMessage(policy.reason); return; }
+            const options = [];
+            if (policy.host) options.push({ label: '$(device-desktop) Run from PC files', target: 'Host' });
+            options.push({ label: '$(circuit-board) Run on device', target: 'MCU' });
 
             const qp = vscode.window.createQuickPick();
             qp.items = options;
             qp.placeholder = `Current: Run on ${currentTarget}`;
 
-            qp.activeItems = [options.find(item => item.target === currentTarget) || options[1]];
+            qp.activeItems = [options.find(item => item.target === currentTarget) || options[0]];
             qp.onDidAccept(() => {
                 const selected = qp.selectedItems[0];
                 if (!selected) return;
+                const latest = currentRunPolicy();
+                if (!latest.run || (selected.target === 'Host' && !latest.host)) {
+                    qp.hide();
+                    vscode.window.showWarningMessage('Run mode is no longer available for this device.');
+                    return;
+                }
                 currentTarget = /** @type {any} */ (selected).target;
                 updateRunTargetButton();
                 console.log(`Run target changed to: ${currentTarget}`);
@@ -2297,13 +2302,27 @@ function activate(context) {
 
 /** Reference to the Run Target button for updates */
 let runTargetButton = null;
-
+let shellButton = null;
+let scriptRunButton = null;
+function currentRunPolicy() {
+    return require('./runTargetPolicy').runTargetPolicy({
+        port: gRemoteDevicePort, firmware: gDeviceFirmware, codeDir: gDeviceCodeDir,
+        shared: connectionManager.sharedSerial
+    });
+}
 function updateRunTargetButton() {
+    const policy = currentRunPolicy();
+    if (!policy.host) currentTarget = 'MCU';
     if (runTargetButton) {
-        const icon = currentTarget === 'Host' ? '$(device-desktop)' : '$(circuit-board)';
-        runTargetButton.text = `${icon} ${currentTarget}`;
-        runTargetButton.tooltip = `Run target: ${currentTarget}. Click to switch.`;
+        const host = currentTarget === 'Host';
+        runTargetButton.text = host ? '$(device-desktop) PC files' : '$(circuit-board) MCU';
+        runTargetButton.tooltip = host ? 'Run from PC files. Click to switch.' :
+            'Run on device. Click to switch.';
+        // Hide a selector with no alternative mode.
+        if (policy.host) runTargetButton.show(); else runTargetButton.hide();
     }
+    if (shellButton) { if (policy.shell) shellButton.show(); else shellButton.hide(); }
+    if (scriptRunButton) { if (policy.run) scriptRunButton.show(); else scriptRunButton.hide(); }
 }
 
 
@@ -2356,27 +2375,25 @@ function createStatusBar(context) {
     );
 
     // 2. Open Shell button
-    const shellButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 104);
+    shellButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 104);
     shellButton.text = '$(terminal) Shell';
     shellButton.tooltip = 'Open MicroPython shell (REPL)';
     shellButton.command = 'micropython-ide.openShell';
-    shellButton.show();
     context.subscriptions.push(shellButton);
 
     // 3. Run Target selector
     runTargetButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 103);
     runTargetButton.command = 'micropython-ide.chooseRunTarget';
     updateRunTargetButton();
-    runTargetButton.show();
     context.subscriptions.push(runTargetButton);
 
     // 4. Run button (green accent)
-    const runButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 102);
+    const runButton = scriptRunButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 102);
     runButton.text = '$(play) Run';
     runButton.tooltip = 'Run current script';
     runButton.command = 'micropython-ide.mountMainFolder';
     runButton.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
-    runButton.show();
+    updateRunTargetButton();
     context.subscriptions.push(runButton);
 
     // 5. Stop button (warning accent)
