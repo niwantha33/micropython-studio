@@ -158,8 +158,8 @@ async function getValidDevicePort(resource) {
         const ip = await getConfigValue(configPath, 'remote', 'webrepl_ip');
         const password = await getDeviceSecret(configPath, 'webrepl_password');
         if (enabled === 'true' && ip && password && await checkWebReplReachable(ip)) {
-            gRemoteDevicePort = require('./wirelessCredentials').bindEndpoint(configPath,ip,password);
-            logMsg('[Port Detection] Using configured WebREPL transport ' + ip);
+            gRemoteDevicePort = await require('./deviceSecrets').authorizeWebReplEndpoint(configPath,ip,password);
+            if(gRemoteDevicePort)logMsg('[Port Detection] Using configured WebREPL transport ' + ip);
         } else if (preferWifi) {
             // Do not silently select USB when the user explicitly chose Wi-Fi.
             gRemoteDevicePort = null;
