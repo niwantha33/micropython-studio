@@ -2575,7 +2575,8 @@ print('OK')
           });
           return;
         }
-        const wsPort = require('./wirelessCredentials').bindEndpoint(cfgPath,savedIp,savedSecret);
+        const wsPort = await require('./deviceSecrets').authorizeWebReplEndpoint(cfgPath,savedIp,savedSecret);
+        if(!wsPort)return;
         activePort = wsPort;
         pinoutGeneration++;
         pinoutState={key:null,machine:"",platform:"",confirmed:false};
