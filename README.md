@@ -115,7 +115,7 @@ without silently omitting entries. This is a visible-filesystem backup only,
 not a raw flash, partition, frozen-module or firmware image backup. Hardware
 qualification remains separate. The existing Firmware Manager recovery action
 can export compatible manifests into a new local directory; full device restore
-is not introduced here.
+is provided by the separately guarded REG-04D workflow below.
 
 **Browse MCU Backups (REG-04C):** Open the VS Code Command Palette or the
 Device Files toolbar and select **MicroPython: Browse MCU Backups**.
@@ -130,6 +130,29 @@ first. The browser works offline, checks integrity before use, excludes
 invalid/incomplete records and reports its 200-folder scan limit. Export
 creates a separate local directory and never writes to the MCU. Text
 previews are limited to 128 KiB and require explicit privacy consent.
+
+**Restore MCU Filesystem (REG-04D):** In Browse MCU Backups, choose
+**Restore selected files to original MCU** or **Restore full snapshot to
+original MCU (preserve extras)**. Select the original physical board over
+USB with idle Shell and no active debugger. The first consent stops auto
+file sync and creates a fresh verified pre-restore backup. The second
+consent approves the planned changed or missing files and directories.
+Selective folder restore includes descendants and required parents; full
+restore copies all snapshot entries but never deletes unrelated files.
+Identical files are skipped, type/case conflicts are blocked, and boot/main
+files are restored last without resetting the board. Device SHA-256
+support is required. Writes use bounded sibling staging files, baseline
+and identity checks, readback and final whole-filesystem comparison.
+
+Restore is not a whole-filesystem atomic transaction: a disconnect, full
+filesystem or interruption can leave partially applied entries. Inspect
+the pre-restore backup's restore-started/restore-entry/restore-uncertain
+journals and any .mps-*.tmp/.bak files before manually retrying. Existing
+unresolved staging files block restore. Never enable auto-sync, use the
+Shell or start debugging while restoring. No flash/erase, automatic
+rollback, raw flash restore, cross-board migration or automatic reset.
+Physical restore qualification is still required.
+
 
 
 ## Native VS Code debugging and memory diagnostics

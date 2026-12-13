@@ -40,7 +40,7 @@ function assertTransferReady(scope, connection, { disposed, trusted, debugActive
 }
 
 function registerFileRecovery(context, { connection, queue, getSelection, refresh, output }) {
-    require('./backupBrowser').registerBackupBrowser(context);
+    require('./backupBrowser').registerBackupBrowser(context, { restore: restoreFilesystem });
     const store = new BackupStore(path.join(context.globalStorageUri.fsPath, 'mcu-file-backups-v1'));
     const writer = createGuardedWriter(connection, store);
     let generation = 0, disposed = false, busy = false;
@@ -183,13 +183,99 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
                 'Verified MCU backup: ' + count + ' files, ' + bytes + ' bytes; backup.json saved on this PC.',
                 'Browse Backups', 'Open Backup Folder');
             if (action === 'Browse Backups') {
-                await vscode.commands.executeCommand('micropython-ide.browseMcuFilesystemBackups');
+                // Do not retain the recovery busy flag while the browser is open.
+                void vscode.commands.executeCommand('micropython-ide.browseMcuFilesystemBackups').then(undefined, () => {
+                    void vscode.window.showErrorMessage('Could not open MCU backup browser.');
+                });
             }
             if (action === 'Open Backup Folder') {
                 await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(backup.file));
             }
         } catch (error) {
             if (!disposed) void vscode.window.showErrorMessage('MCU filesystem backup: ' + error.message);
+        } finally { busy = false; }
+    }
+    async function restoreFilesystem(summary, mode) {
+        if (busy) throw new Error('Another backup or recovery operation is active');
+        busy = true;
+        let attempted = false;
+        try {
+            const session = capture();
+            if (session.scope.deviceRoot !== '/') throw new Error('Restore requires the root MicroPython filesystem.');
+            const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+            const { loadBackup } = require('./backupBrowserCore');
+            const source = await loadBackup(root, summary.id, summary.digest);
+            assertSession(session);
+            let selected = null;
+            if (mode === 'selective') {
+                const items = await vscode.window.showQuickPick(source.entries.map(entry => ({
+                    label: entry.path, description: entry.type === 'directory' ? 'Directory and all descendants' : entry.size + ' bytes',
+                    remote: entry.path
+                })), { canPickMany: true, placeHolder: 'Select files or folders to restore (parents included)' });
+                if (!items?.length) return;
+                selected = items.map(item => item.remote);
+            } else if (mode !== 'full') throw new Error('Unknown filesystem restore mode');
+            const inspect = await vscode.window.showWarningMessage(
+                'Inspect the selected idle USB MCU and create a fresh verified pre-restore backup? ' +
+                'Only the original physical MCU is supported. Raw REPL may interrupt code. Do not use Shell, disconnect, reset or debug during restore. ' +
+                'Auto file sync will be stopped. The next step will show a write plan for separate approval.',
+                { modal: true }, 'Inspect and Back Up');
+            if (inspect !== 'Inspect and Back Up') return;
+            assertSession(session);
+            await vscode.commands.executeCommand('micropython-ide.stopAllFileAutoSync');
+            assertSession(session);
+            const pinned = await loadBackup(root, summary.id, summary.digest);
+            assertSession(session);
+            const result = await vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification, title: 'MCU filesystem restore', cancellable: true
+            }, async (progress, token) => {
+                const guard = () => {
+                    if (token.isCancellationRequested) throw new Error('Restore cancelled');
+                    assertSession(session);
+                };
+                return run(session, 'Verified MCU filesystem restore', () =>
+                    require('./fullMcuRestore').restoreConnectedMcu({
+                        connection, root, source: pinned, selected, guard,
+                        confirm: async (plan, backup) => {
+                            guard();
+                            const files = plan.operations.filter(op => op.entry.type === 'file').length;
+                            const dirs = plan.operations.length - files;
+                            const boot = plan.operations.some(op => /^\/(?:boot|main)\.py$/.test(op.entry.path));
+                            const choice = await vscode.window.showWarningMessage(
+                                'Restore ' + files + ' changed or missing files and create ' + dirs + ' directories on the original MCU? ' +
+                                plan.preserved + ' non-selected or extra entries will be preserved. ' +
+                                (boot ? 'Boot entry files will be replaced; changes apply on the next restart. ' : '') +
+                                'Verified pre-restore backup: ' + path.basename(backup.folder) + '. ' +
+                                'This is not an atomic whole-filesystem transaction. An interruption can leave a partial restore and recovery files. No automatic reset or retry.',
+                                { modal: true }, 'Restore Files');
+                            guard();
+                            if (choice !== 'Restore Files') return false;
+                            attempted = true;
+                            progress.report({ message: 'Restoring and verifying selected files' });
+                            return true;
+                        }
+                    }));
+            });
+            if (result.status === 'cancelled') return;
+            if (result.status === 'unchanged') {
+                void vscode.window.showInformationMessage('Selected backup entries already match the MCU. No files changed.');
+                return;
+            }
+            refresh();
+            const action = await vscode.window.showInformationMessage(
+                'Verified MCU restore: ' + result.restored + ' entries updated; extra files preserved. No reset performed.',
+                'Open Pre-Restore Backup');
+            if (action === 'Open Pre-Restore Backup') await vscode.commands.executeCommand(
+                'revealFileInOS', vscode.Uri.file(result.backup.file));
+        } catch (error) {
+            if (!disposed) {
+                if (attempted) refresh();
+                // Only authored restore errors may be shown; never dump REPL output or backup bytes.
+                const message = /^Restore interrupted or unconfirmed\. \d+ entries acknowledged\./.test(error.message) ||
+                    /^(Restore requires|Unresolved MCU staging|Case-colliding|File\/directory conflict|Result exceeds|MCU changed after|MCU SHA-256|Selected entry|Restore cancelled|Open Device Shell|Stop the active debugger|Stop MCU execution|Trust this workspace|Select the USB device|Selected device|Full snapshot)/.test(error.message)
+                    ? error.message : 'Restore blocked or failed. Check the selected USB MCU and verified backup.';
+                void vscode.window.showErrorMessage('MCU restore: ' + message);
+            }
         } finally { busy = false; }
     }
     async function openFilesystemBackups() {
