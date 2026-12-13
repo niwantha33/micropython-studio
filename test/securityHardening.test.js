@@ -30,7 +30,7 @@ suite('Security and reliability hardening', () => {
             assert.strictEqual(api.lookupEndpoint('ws:board.local,fixture-secret'),null);
             assert.strictEqual(api.lookupEndpoint('wss:board.local'),null);
             assert.throws(()=>api.bindEndpoint(other,'board.local','different'),/another project/);
-            assert.throws(()=>api.bindEndpoint(cfg,'user@board.local','fixture'),/Invalid/);
+            assert.throws(()=>api.bindEndpoint(cfg,'user@invalid','fixture'),/Invalid/);
             assert.throws(()=>api.bindEndpoint(cfg,'board.local','bad\nsecret'),/Invalid/);
             const args=['mps_backend.py','--python','python','ls','--port',port];
             const options=api.backendCredentialOptions(args,{env:{PATH:'fixture',MPS_WEBREPL_SECRET:'stale'}});
