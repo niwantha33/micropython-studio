@@ -223,7 +223,7 @@ async function downloadFirmware(outputChannel) {
     const pick = await vscode.window.showQuickPick([
         ...STANDARD_BOARD_IDS.map(board => ({label: board, board})),
         {label: 'Other board — official MicroPython catalog', board: null}
-    ], {placeHolder: 'Select exact board — standard MicroPython, not debugger firmware'});
+    ], {title: 'Standard MicroPython • Step 1 of 2', placeHolder: 'Choose the exact model printed on your board.'});
     if (!pick) return;
     if (pick.board !== null && !STANDARD_BOARD_IDS.includes(pick.board)) {
         vscode.window.showErrorMessage('Unknown standard firmware board.');
@@ -231,9 +231,9 @@ async function downloadFirmware(outputChannel) {
     }
     const url = 'https://micropython.org/download/' + (pick.board ? pick.board + '/' : '');
     const confirmed = await vscode.window.showWarningMessage(
-        'Open official MicroPython firmware page for ' + (pick.board || 'other boards') +
-        '? Choose the exact board and stable release. Standard firmware does not include Studio debugging. Studio will not download or flash the image automatically.',
-        {modal:true}, 'Open Official Firmware Page');
+        'Step 2 of 2 • Open the official page for ' + (pick.board || 'other boards') + '?',
+        {modal:true, detail: '[1] Back up your files.\n[2] Choose the stable release for your exact board.\n[3] Follow the installation steps on the page.\nStandard firmware does not include Studio debugging. Studio will not flash the board.'},
+        'Open Official Firmware Page');
     if (confirmed !== 'Open Official Firmware Page') return;
     const opened = await vscode.env.openExternal(vscode.Uri.parse(url));
     if (opened) outputChannel.appendLine('Opened official firmware page: ' + url);

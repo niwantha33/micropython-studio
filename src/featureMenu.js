@@ -4,7 +4,11 @@ const vscode = require('vscode');
 const manifest = require('../package.json');
 const { prefix, groups, groupIcons, contextual, buildCatalog, quickCatalog } = require('./featureMenuModel');
 
-function registerFeatureMenu(context) {
+function registerFeatureMenu(context, actionState = () => ({})) {
+    const changed = new vscode.EventEmitter();
+    context.subscriptions.push(changed);
+    const refresh = () => changed.fire(undefined);
+    const availability = id => actionState(id).reason || '';
     const entries = buildCatalog(manifest.contributes.commands);
     const quick = quickCatalog(entries);
     const byId = new Map(entries.map(entry => [entry.id, entry]));
@@ -20,11 +24,18 @@ function registerFeatureMenu(context) {
         item.iconPath = iconFor(entry);
         item.description = entry.scope || undefined;
         item.tooltip = entry.hint;
-        item.command = { command: entry.target, title: entry.title, arguments: [] };
-        item.accessibilityInformation = { label: entry.title + (entry.scope ? ', ' + entry.scope : '') };
+        const { reason, status } = actionState(entry.id);
+        if (status) item.description = status;
+        if (reason) {
+            item.description = reason;
+            item.tooltip = reason;
+            item.iconPath = new vscode.ThemeIcon('circle-slash');
+        } else item.command = { command: entry.target, title: entry.title, arguments: [] };
+        item.accessibilityInformation = { label: entry.title + (item.description ? ', ' + item.description : '') };
         return item;
     }
     const featureProvider = {
+        onDidChangeTreeData: changed.event,
         getChildren(node) {
             if (!node) return Object.keys(groups).map(group => ({ group }));
             return node.group ? groups[node.group].map(id => ({ id })) : [];
@@ -40,6 +51,7 @@ function registerFeatureMenu(context) {
         }
     };
     const quickProvider = {
+        onDidChangeTreeData: changed.event,
         getChildren(node) { return node ? [] : quick; },
         getTreeItem(entry) { return itemFor(entry, true); }
     };
@@ -49,7 +61,7 @@ function registerFeatureMenu(context) {
             items.push({ label: group, kind: vscode.QuickPickItemKind.Separator });
             for (const entry of entries.filter(value => value.group === group)) {
                 items.push({ label: entry.title, description: group + (entry.scope ? ' · ' + entry.scope : ''),
-                    detail: entry.scope ? entry.hint : entry.id, entry });
+                    detail: availability(entry.id) || entry.hint, entry });
             }
         }
         const picked = await vscode.window.showQuickPick(items, {
@@ -58,6 +70,8 @@ function registerFeatureMenu(context) {
         });
         if (!picked?.entry) return;
         if (picked.entry.id === 'searchStudioFeatures') return;
+        const reason = availability(picked.entry.id);
+        if (reason) return vscode.window.showInformationMessage(reason);
         if (picked.entry.scope) void vscode.window.showInformationMessage(picked.entry.hint);
         await vscode.commands.executeCommand(picked.entry.target);
     }
@@ -71,6 +85,7 @@ function registerFeatureMenu(context) {
         vscode.commands.registerCommand(prefix + 'openStudioHelp', () =>
             vscode.commands.executeCommand('vscode.open', vscode.Uri.joinPath(context.extensionUri, 'README.md')))
     );
+    return refresh;
 }
 
 module.exports = { groups, contextual, registerFeatureMenu };

@@ -152,15 +152,17 @@ async function offerDebugAdapterSetupOnDetection() {
         const saved = await getConfigValue(configPath, 'debug', 'adapter_port') ||
             await getConfigValue(configPath, 'debug', 'port');
         if (saved) return;
-        const devices = await getConnectedDevices();
-        if (!findPotentialDebugPorts(replPort, devices).length) return;
+        const { devices } = await discoverDebugAdapters();
+        const matches = findPotentialDebugPorts(replPort, devices);
+        if (matches.length !== 1 || !adapterFingerprint(matches[0]) ||
+            configPath !== gDeviceConfigPath || replPort !== gRemoteDevicePort) return;
         promptedDebugProjects.add(configPath);
         const action = await vscode.window.showInformationMessage(
-            'Second USB port found. Set it up for debugging?',
+            'Possible debug port ' + matches[0].port + ' found. Check it now?',
             'Configure Adapter', 'Later'
         );
-        if (action !== 'Configure Adapter') return;
-        const port = await chooseDebugAdapter(configPath, replPort, { devices });
+        if (action !== 'Configure Adapter' || configPath !== gDeviceConfigPath || replPort !== gRemoteDevicePort) return;
+        const port = await chooseDebugAdapter(configPath, replPort, { force: true });
         if (port) await updateDebugAdapterStatusBar();
     } catch (error) {
         outputChannel.appendLine('[Debug Adapter] Setup check failed: ' + error.message);
@@ -513,14 +515,17 @@ function currentDeviceStatus() {
     });
 }
 
+let refreshActions, refreshUsbActions;
 let lastDeviceStatusKey = '';
 function updateDeviceStatusBar() {
     updateRunTargetButton();
     if (!deviceStatusBarItem) return;
     const state = currentDeviceStatus();
-    const key = JSON.stringify(state);
+    const key = JSON.stringify([state, currentRunPolicy()]);
     if (key === lastDeviceStatusKey) return;
     lastDeviceStatusKey = key;
+    refreshActions?.();
+    refreshUsbActions?.();
     deviceStatusBarItem.text = '$(' + state.icon + ') ' + state.text;
     deviceStatusBarItem.tooltip = state.detail + ' Click for connection actions.';
     deviceStatusBarItem.backgroundColor = state.warning
@@ -804,7 +809,7 @@ function activate(context) {
                     cancellable: false
                 },
                 async (progress) => {
-                    progress.report({ message: 'Detecting devices...' });
+                    progress.report({ message: '[1/2] Finding your board…' });
                     const comValues = await getValidDevicePort(resource);
                     gRemoteDevicePort = comValues[0];
                     gDeviceCodeDir = comValues[1];
@@ -832,6 +837,7 @@ function activate(context) {
 
                     if (gRemoteDevicePort && !isCp) {
                         // Wait for the real Shell/daemon handshake; never guess with a delay.
+                        progress.report({ message: '[2/2] Opening Shell…' });
                         const opened = await vscode.commands.executeCommand('micropython-ide.openShell');
                         if (opened && deviceFileExplorer) deviceFileExplorer.refresh();
                     }
@@ -859,7 +865,11 @@ function activate(context) {
                 await openDeviceTerminal(context, gRemoteDevicePort);
                 return true;
             } catch (error) {
-                vscode.window.showErrorMessage('Shell: ' + error.message);
+                if (/busy|access is denied|in use|permissionerror/i.test(error.message)) {
+                    vscode.window.showErrorMessage('[1] Close other serial tools. [2] Wait for transfers to finish. [3] Open Shell again.');
+                } else {
+                    vscode.window.showErrorMessage('Shell: ' + error.message);
+                }
                 return false;
             }
         })
@@ -1134,6 +1144,15 @@ function activate(context) {
             const venvPython = getVenvPythonPath(venvFolder);
             const scriptPath = path.join(context.extensionPath, 'src', 'mps_backend.py');
             const resetPort = require('./devicePortSelection').normalizeSerialPort(gRemoteDevicePort);
+            const project = gDeviceConfigPath;
+            const answer = await vscode.window.showWarningMessage(
+                'Restart ' + redactDevicePort(resetPort) + '?',
+                { modal: true, detail: 'The program will stop. Unsaved changes in memory will be lost.' }, 'Reset Board');
+            if (answer !== 'Reset Board') return;
+            if (project !== gDeviceConfigPath || resetPort !== require('./devicePortSelection').normalizeSerialPort(gRemoteDevicePort)) {
+                vscode.window.showWarningMessage('Board selection changed. Reset cancelled.');
+                return;
+            }
             const hrArgs = [scriptPath, '--python', venvPython, 'hard_reset', '--port', resetPort];
 
             vscode.window.showInformationMessage(`Sending hard reset to ${redactDevicePort(gRemoteDevicePort)}...`);
@@ -1941,13 +1960,13 @@ function activate(context) {
         vscode.commands.registerCommand('micropython-ide.flashFirmware', async () => {
             const pick = await vscode.window.showQuickPick([
                 {
-                    label: '$(cloud-download) Standard MicroPython — download only',
-                    description: 'Open exact official MicroPython board page; manual download',
+                    label: '$(cloud-download) Standard MicroPython — start here',
+                    description: '[1] Choose your board. [2] Download firmware. [3] Follow the board instructions.',
                     type: 'download'
                 },
                 {
                     label: '$(debug) Approved debugger firmware — verified download',
-                    description: 'Exact board and version; pinned SHA-256 and UF2 validation',
+                    description: 'Choose the exact board and version. Studio checks the download.',
                     type: 'debug'
                 },
                 {
@@ -1970,7 +1989,7 @@ function activate(context) {
                     description: 'Use board-specific publisher instructions; FW-09 qualification pending',
                     type: 'blocked'
                 }
-            ], { placeHolder: 'Firmware Manager — choose firmware channel and operation' });
+            ], { title: 'Firmware Manager • Choose what you need', placeHolder: 'Select your board next. Flashing and erasing are disabled.' });
             if (!pick) return;
             if (pick.type === 'download') {
                 await downloadFirmware(outputChannel);
@@ -2191,7 +2210,14 @@ function activate(context) {
         getPython: () => getVenvPythonPath(getVenvPythonPathFolder()),
         output: outputChannel
     });
-    require('./featureMenu').registerFeatureMenu(context);
+    refreshActions = require('./featureMenu').registerFeatureMenu(context, id => {
+        const state = currentDeviceStatus();
+        return {
+            status: id === 'showDeviceConnectionStatus' ? state.text : '',
+            reason: require('./studioActions').unavailable(id, currentRunPolicy(), state)
+        };
+    });
+    context.subscriptions.push({ dispose() { refreshActions = undefined; } });
     context.subscriptions.push(vscode.commands.registerCommand('micropython-ide.openFileManager', async () => {
         await vscode.commands.executeCommand('workbench.view.explorer');
         await vscode.commands.executeCommand('micropython-ide-device-files.focus');
@@ -2352,7 +2378,7 @@ function createStatusBar(context) {
     deviceStatusBarItem.show();
     context.subscriptions.push(deviceStatusBarItem);
     // Local lifecycle sampling only: never opens a port or sends REPL traffic.
-    const statusEvents = ['connected', 'disconnected', 'run-started', 'run-finished'];
+    const statusEvents = ['connected', 'disconnected', 'run-started', 'run-finished', 'reconnecting'];
     for (const event of statusEvents) connectionManager.on(event, updateDeviceStatusBar);
     const statusTimer = setInterval(updateDeviceStatusBar, 300);
     context.subscriptions.push(
@@ -2408,13 +2434,18 @@ function createStatusBar(context) {
     stopButton.tooltip = 'Interrupt running script without resetting the MCU';
     stopButton.command = 'micropython-ide.stopRun';
     stopButton.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
-    stopButton.show();
+    function updateUsbActions() {
+        const { direct } = currentRunPolicy();
+        for (const item of [stopButton, startDebugButton]) {
+            if (direct) item.show(); else item.hide();
+        }
+    }
     context.subscriptions.push(stopButton);
 
     // 6. Flash firmware button
     const flashButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 97);
-    flashButton.text = '$(flame) Flash';
-    flashButton.tooltip = 'Flash MicroPython firmware to device';
+    flashButton.text = '$(flame) Firmware';
+    flashButton.tooltip = 'Choose firmware or recover files. Flashing and erasing are disabled.';
     flashButton.command = 'micropython-ide.flashFirmware';
     flashButton.show();
     context.subscriptions.push(flashButton);
@@ -2433,9 +2464,11 @@ function createStatusBar(context) {
     // 6.5 Start MPy Debugger Button
     const startDebugButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99.5);
     startDebugButton.text = '$(debug-alt) Start Debug';
-    startDebugButton.tooltip = 'Attach native VS Code debugger via dedicated USB CDC (does not auto-run main.py)';
+    startDebugButton.tooltip = 'Attach the debugger without running main.py. For shared USB, choose Connect Shared Serial Debugger.';
     startDebugButton.command = 'micropython-ide.startDebug';
-    startDebugButton.show();
+    updateUsbActions();
+    refreshUsbActions = updateUsbActions;
+    context.subscriptions.push({ dispose: () => { refreshUsbActions = undefined; } });
     context.subscriptions.push(startDebugButton);
 
     debugAdapterStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99.4);

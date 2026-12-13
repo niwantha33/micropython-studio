@@ -50,8 +50,8 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         });
         assertUnique(files.map(file => file.remote));
         const consent = await vscode.window.showWarningMessage(
-            'Inspect MCU destinations for ' + files.length + ' file(s) in ' + folder + '? Confirm the board is idle; raw REPL may interrupt code.',
-            { modal: true }, 'Inspect Destinations');
+            'Check ' + files.length + ' file(s) in ' + folder + ' before uploading?',
+            { modal: true, detail: '[1] Stop your program. Checking files can interrupt it.\n[2] Review the changes before you transfer.' }, 'Inspect Destinations');
         if (consent !== 'Inspect Destinations' || token?.isCancellationRequested) return;
         const plan = await recovery.run(session, 'Inspect dropped files', async () => {
             const result = [];

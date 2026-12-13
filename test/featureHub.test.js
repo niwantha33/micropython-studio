@@ -46,3 +46,64 @@ suite('UI01/UI02 Studio feature hub', () => {
         assert.ok(!isFullToolbar(undefined));
     });
 });
+
+suite('Guided Studio actions', () => {
+    const { unavailable } = require('../src/studioActions');
+    const { runTargetPolicy } = require('../src/runTargetPolicy');
+    const usb = runTargetPolicy({port:'COM29'});
+    test('all shortcuts have user-facing hints and direct command routes', () => {
+        const actions = quickCatalog(buildCatalog(pkg.contributes.commands));
+        for (const id of ['installPackage','hardResetDevice','configureDebugAdapter','openFileManager',
+            'openShell','quickRun','startDebug','stopRun','flashFirmware','showDeviceConnectionStatus']) {
+            const item = actions.find(entry => entry.id === id);
+            assert.strictEqual(item.target, 'micropython-ide.' + id);
+            assert.ok(item.hint.length > 20);
+        }
+    });
+    test('USB-only actions explain unavailable transports', () => {
+        for (const port of [null, 'NOT_SET', 'tcp:localhost:1234', 'ws:host,password']) {
+            for (const id of ['startDebug','stopRun','configureDebugAdapter']) {
+                assert.match(unavailable(id, runTargetPolicy({port}), {}), /USB/);
+            }
+        }
+    });
+    test('busy boards block new runs and installs but allow Stop during execution', () => {
+        for (const state of ['running','busy','suspended','transition','debug']) {
+            for (const id of ['quickRun','hardResetDevice','installPackage']) {
+                assert.ok(unavailable(id, usb, {state}));
+                assert.strictEqual(unavailable(id, usb, {state:'connected'}), '');
+            }
+        }
+        assert.strictEqual(unavailable('stopRun', usb, {state:'running'}), '');
+    });
+});
+
+suite('Quick Actions live view', () => {
+    test('a disabled button explains why, then restores its command on refresh', () => {
+        const fs = require('fs');
+        const vm = require('vm');
+        const providers = {};
+        let changes = 0;
+        const vscode = {
+            EventEmitter: class { fire() { changes++; } },
+            TreeItem: class {}, ThemeIcon: class {}, TreeItemCollapsibleState: {None:0},
+            window: { registerTreeDataProvider(id, provider) { providers[id] = provider; } },
+            commands: { registerCommand() {} }
+        };
+        const mod = {exports:{}};
+        vm.runInNewContext(fs.readFileSync(require.resolve('../src/featureMenu'), 'utf8'), {
+            module:mod, require: name => name === 'vscode' ? vscode :
+                name === '../package.json' ? pkg : require('../src/featureMenuModel')
+        });
+        let reason = 'Select a board first.';
+        const refresh = mod.exports.registerFeatureMenu({subscriptions:[]}, () => ({reason}));
+        const view = providers['micropython-ide-quick-actions'];
+        const run = view.getChildren().find(item => item.id === 'quickRun');
+        assert.strictEqual(view.getTreeItem(run).command, undefined);
+        assert.strictEqual(view.getTreeItem(run).tooltip, reason);
+        reason = '';
+        refresh();
+        assert.strictEqual(changes, 1);
+        assert.strictEqual(view.getTreeItem(run).command.command, 'micropython-ide.quickRun');
+    });
+});

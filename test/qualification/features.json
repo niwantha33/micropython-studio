@@ -480,6 +480,7 @@
       ],
       "paths": [
         "src/featureMenu.js",
+        "src/studioActions.js",
         "src/featureMenuModel.js",
         "package.json"
       ],

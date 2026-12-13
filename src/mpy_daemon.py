@@ -122,11 +122,33 @@ def _native_usb_jtag(port):
         return False
 
 
+def _usb_identity(port):
+    """Only resume the original USB interface on its original port."""
+    try:
+        from serial.tools import list_ports
+        devices = list(list_ports.comports())
+        rows = [row for row in devices if os.path.normcase(row.device) == os.path.normcase(port)]
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        serial_id = (row.serial_number or "").strip()
+        if not row.vid or not row.pid or not serial_id.strip("0") or serial_id.lower() == "none":
+            return None
+        identity = (row.vid, row.pid, serial_id, row.location, row.interface)
+        if any(other is not row and (other.vid, other.pid, (other.serial_number or "").strip(),
+               other.location, other.interface) == identity for other in devices):
+            return None
+        return identity
+    except (ImportError, OSError, AttributeError, ValueError):
+        return None
+
+
 class MpyDaemon:
     def __init__(self, port: str, baudrate: int = 115200, shared_serial=False):
         self.port = port
         self.baudrate = baudrate
         self.shared_serial = shared_serial is True
+        self._connected_identity = None
         self.native_usb_jtag = _native_usb_jtag(port)
         self.mux = None
         self._mux_debug_stop = threading.Event()
@@ -195,20 +217,9 @@ class MpyDaemon:
                         # will fail cleanly and release the port on exit.
                         time.sleep(0.05)
                         continue
-                    is_transient = any(term in err_str for term in [
-                        "device does not recognize",
-                        "handle is invalid",
-                        "PermissionError",
-                        "SerialException",
-                        "OSError",
-                        "Bad command"
-                    ])
-                    if is_transient and self.running and not self.in_raw_repl:
-                        if self._try_reconnect():
-                            # Reconnection is transport recovery, NOT permission
-                            # to interrupt whatever script is now running.
-                            self.send_event("connected", {"port": self.port, "daemon_pid": os.getpid()})
-                            continue
+                    if self.running and not self.in_raw_repl:
+                        self._try_reconnect()
+                        continue
                     time.sleep(0.1)
 
     def _rx_read(self, n: int, timeout: float = 0.0) -> bytes:
@@ -243,32 +254,19 @@ class MpyDaemon:
             chunk = data[i:i + chunk_size]
             try:
                 self.serial.write(chunk)
-            except Exception as e:
-                err_str = str(e)
-                is_transient = any(term in err_str for term in [
-                    "device does not recognize",
-                    "handle is invalid",
-                    "PermissionError",
-                    "SerialException",
-                    "OSError",
-                    "Bad command"
-                ])
-                if is_transient and self.running and not self.in_raw_repl:
-                    if self._try_reconnect():
-                        try:
-                            self.serial.write(chunk)
-                            continue
-                        except:
-                            pass
-                raise e
+            except OSError:
+                # A partial write may already have executed. Never replay it.
+                if self.running and not self.in_raw_repl and not self._foreground_active:
+                    self._try_reconnect()
+                raise
             if len(data) > chunk_size:
                 time.sleep(0.002)
 
     def _flush_terminal_input(self):
         if self._terminal_input_buffer and not self.in_raw_repl and not self.suspended and self.serial and self.serial.is_open:
             try:
-                self._paced_serial_write(self._terminal_input_buffer)
-                self._terminal_input_buffer = b""
+                pending, self._terminal_input_buffer = self._terminal_input_buffer, b""
+                self._paced_serial_write(pending)
             except Exception as e:
                 self.send_event("error", {"message": f"Buffered write error: {e}"})
 
@@ -328,6 +326,7 @@ class MpyDaemon:
             self.serial.write_timeout = 1.0
             self.serial.exclusive = True
             
+            self._connected_identity = _usb_identity(self.port)
             self._open_passive_serial()
             self._initial_idle_repl()
 
@@ -420,31 +419,35 @@ class MpyDaemon:
         with self._lock:
             # RX recovery may have been queued before a suspend took the lock.
             # Never reopen a COM port after handing it to a backend process.
-            if self.suspended or not self.running:
+            if self.suspended or not self.running or self.in_raw_repl or self._foreground_active:
                 return False
-            if self.serial:
+            # Reconnection is transport recovery, NOT permission to send Ctrl+C.
+            self.send_event("usb_recovery_started", {})
+            self._terminal_input_buffer = b""
+            try:
+                self.serial.close()
+            except OSError:
+                pass
+            for _ in range(retries):
+                if not self.running or self.suspended or not self._connected_identity:
+                    break
+                time.sleep(delay)
+                detected = _usb_identity(self.port)
+                if detected is None:
+                    continue
+                if detected != self._connected_identity:
+                    break
                 try:
-                    self.serial.close()
-                except:
-                    pass
-            
-            # Wait a brief moment before we start probing
-            time.sleep(0.2)
-            
-            for attempt in range(retries):
-                if not self.running:
-                    return False
-                try:
-                    self.serial = serial.Serial()
-                    self.serial.port = self.port
-                    self.serial.baudrate = self.baudrate
-                    self.serial.timeout = 0.1
-                    self.serial.write_timeout = 1.0
-                    self.serial.exclusive = True
                     self._open_passive_serial()
+                except (serial.SerialException, OSError):
+                    continue
+                if _usb_identity(self.port) == self._connected_identity:
+                    self.send_event("connected", {"port": self.port, "daemon_pid": os.getpid()})
                     return True
-                except (serial.SerialException, OSError, PermissionError):
-                    time.sleep(delay)
+                self.serial.close()
+                break
+            self.send_event("error", {"message": "[1] Check the USB cable. [2] Select your board. [3] Open Shell again."})
+            self.running = False
             return False
 
     def _read_loop(self):
