@@ -187,7 +187,8 @@ async function _buildRunPortOptions() {
     if (isSavedUsbPort(savedCom)) {
         items.push({ label: `[OK] USB — ${savedCom}`, port: savedCom });
     }
-    items.push({ label: `[OK] Wi-Fi — ${ip}`, port: require('./wirelessCredentials').bindEndpoint(cfgPath,ip,password) });
+    const wirelessPort=await require('./deviceSecrets').authorizeWebReplEndpoint(cfgPath,ip,password);
+    if(wirelessPort)items.push({label:`[OK] Wi-Fi — ${ip}`,port:wirelessPort});
     return items;
 }
 
