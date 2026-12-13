@@ -318,8 +318,13 @@ During the installed qualification:
 
 The local verifier checks installed VSIX files, actual dependency metadata,
 pip check, pinned tool versions, ready journal and the preserved legacy
-configuration/distribution metadata digest. It does not prove every backup
-byte is unchanged, automate UI interaction, prove historical package origin,
+configuration/distribution metadata digest and a complete relative tree fingerprint
+of regular files and directories, including file bytes and empty directories.
+Schema-2 receipts are required; record a fresh baseline before upgrading. The
+verifier refuses links/junctions, active or interrupted leases, and a dirty or
+mismatched candidate checkout. It rechecks the installed package, active
+pinned environment and preserved tree after the owner scenarios. It does not
+automate UI interaction, prove historical package origin,
 or independently attest manual scenario execution. It writes a private
 candidate-bound acceptance receipt only after explicit owner responses.
 Use its SHA-256 for environment_upgrade_evidence_sha256 after review. Do not
@@ -327,3 +332,15 @@ commit receipts. REL14_IMPLEMENTATION_READY stays false until regression
 results and installed recovery evidence are reviewed in a separate hold-removal
 PR; a source revision change requires requalification against the final VSIX.
 
+
+### FINAL-01C qualification scope
+
+The full automated suite now tests complete preserved-tree fingerprints,
+changed bytes, missing directories, extra files, invalid receipts, idle lease
+checks and exact clean-candidate binding. These are synthetic host tests,
+not an installed 2.7.1 upgrade. The owner-local Windows exercise above
+remains required. Use a genuine disposable legacy environment (not a daily
+installation); close all Studio windows and Python tools before taking each
+receipt. Do not manually rename the environment, activate preserved backups,
+or manufacture retired packages to satisfy acceptance. Keep both VSIX files
+and all receipts private. The release hold remains unchanged.

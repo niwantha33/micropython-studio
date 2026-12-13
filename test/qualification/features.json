@@ -117,7 +117,8 @@
         ".github/workflows/ci.yml",
         "src/host_tool_versions.py",
         "src/packageManager.js",
-        "test/qualification/host_tool_audit.py"
+        "test/qualification/host_tool_audit.py",
+        "test/qualification/installed_upgrade.py"
       ],
       "critical": true
     },
