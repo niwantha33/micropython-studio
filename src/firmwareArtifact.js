@@ -15,6 +15,8 @@ function approvedArtifact(board) {
         !/^v\d+\.\d+\.\d+$/.test(board.version || '') ||
         !/^[a-f0-9]{64}$/.test(board.sha256 || '') ||
         !/^[a-f0-9]{40}$/.test(board.source_commit || '')) throw new Error('No approved pinned debugger image for this board');
+    // Enforce the same reviewed pin even when called outside the picker.
+    require('./firmwareRoutes').firmwareRoutes([board, ...require('./debug_firmware.json').boards.filter(item => item.id !== board.id)], 'debug');
     const filename = 'micropython-studio-picow-debugger-' + board.version + '.uf2';
     if (board.download_url !== RELEASE_ROOT + board.version + '/' + filename) throw new Error('Unexpected firmware release URL');
     return { filename, url: board.download_url, sha256: board.sha256 };
@@ -86,4 +88,4 @@ async function saveVerifiedArtifact(board, destination) {
     }
     return artifact;
 }
-module.exports = { approvedArtifact, verifyBytes, saveVerifiedArtifact };
+module.exports = { approvedArtifact, verifyBytes, saveVerifiedArtifact, downloadBytes };
