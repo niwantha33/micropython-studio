@@ -282,3 +282,49 @@ rewrites history, approves a release or bypasses the privacy gate. Real
 historical inspection is local-only; CI runs synthetic regression tests.
 Exit 1 means review required, 2 means inspection failed.
 
+
+
+## FINAL-01B — Credential security acceptance
+
+The current-source and range privacy scanners must both pass on the exact
+candidate; the historical owner review is separate. Do not weaken default
+secret-scanner rules or publish original findings. Use the existing
+SEC-PRIV-05/06 and REL-10A steps above for private inspection and owner
+acceptance, including binary review. Do not mark historical review complete
+on the basis of a green current-source scan.
+
+Run from a clean candidate checkout with the pinned Gitleaks tool:
+
+```powershell
+python -m unittest discover -s scripts -p test_privacy_gate.py
+python scripts/privacy_gate.py --snapshot --with-secrets
+npm run qualify -- --require-clean
+```
+
+### Physical credential acceptance (dedicated board, trusted network)
+
+| ID | Check | Required result |
+| --- | --- | --- |
+| CRED-01 | Configure WebREPL via idle USB Shell | Password input is masked; no plaintext setup script remains in project |
+| CRED-02 | Inspect project configuration after legacy migration | Passwords stored separately; no plaintext in device.cfg |
+| CRED-03 | Approve the correct board address, open wireless Shell | Only the approved endpoint receives the credential |
+| CRED-04 | Reject a changed address without connecting | No connection to the changed address; no automatic credential redirect |
+| CRED-05 | Wrong password / server unavailable | Bounded failure; no credential in status or error |
+| CRED-06 | Rotate test-board password via normal workflow | Old console closes; a stale reconnect is rejected; reconfigure the approved endpoint |
+| CRED-07 | Wireless diagnostics and file-list operation | Endpoint-only metadata; no credential in command arguments or lock filenames |
+| CRED-08 | Disable WebREPL or deactivate Studio | Cached binding revoked; old console cannot reconnect |
+| CRED-09 | Restart Studio and reopen project | Secure storage survives; approved address retained; no plaintext fallback |
+
+Use a disposable test credential, not a real account password. Inspect
+locally; do not capture passwords or the child process environment in
+screenshots, shared logs or public artifacts. Record only candidate commit,
+board/profile, test IDs, PASS/FAIL and the scope of review. Keep device
+backups private outside the repository. Record failures without raw
+credentials, then rotate the test-board password. Stock WebREPL is
+unencrypted, and same-user/privileged processes can inspect memory and
+environment; this is not a transport-encryption certification.
+
+The automated suite covers synthetic credentials, migration, endpoint
+approval, project isolation, child argument validation, environment
+consumption, revoked console reconnect and queue ownership. It does not
+substitute for physical acceptance or historical owner review.
