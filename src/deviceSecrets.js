@@ -46,7 +46,7 @@ async function getDeviceSecret(cfgPath, key) {
     let embedded = null;
     if (key === 'webrepl_password') {
         const oldPort = await getConfigValue(cfgPath, 'device', 'port');
-        const match = typeof oldPort === 'string' && /^ws:[^,]+,(.*)$/.exec(oldPort);
+        const match = typeof oldPort === 'string' && /^wss?:[^,]+,(.*)$/i.exec(oldPort);
         if (match) {
             embedded = match[1];
             // Scrub only after the credential has been securely stored.
@@ -68,6 +68,7 @@ async function setDeviceSecret(cfgPath, key, value) {
     const storage = getStorage();
     const id = secretKey(cfgPath, key);
     if (typeof value !== 'string') throw new TypeError('Credential must be a string.');
+    if (key === 'webrepl_password') require('./wirelessCredentials').revokeProject(cfgPath);
     if (value) await storage.store(id, value);
     else await storage.delete(id);
     // Clean up previously saved plaintext on successful secure storage.
@@ -75,10 +76,33 @@ async function setDeviceSecret(cfgPath, key, value) {
     if (legacy) await updateCfgComponent(cfgPath, 'remote', key, '');
     if (key === 'webrepl_password') {
         const oldPort = await getConfigValue(cfgPath, 'device', 'port');
-        if (typeof oldPort === 'string' && /^ws:[^,]+,/.test(oldPort)) {
+        if (typeof oldPort === 'string' && /^wss?:[^,]+,/i.test(oldPort)) {
             await updateCfgComponent(cfgPath, 'device', 'port', 'NOT_SET');
         }
     }
 }
 
-module.exports = { initializeSecretStorage, getDeviceSecret, setDeviceSecret };
+// Persist the approved endpoint separately from the password. A changed
+// device.cfg IP must not silently redirect a previously saved credential.
+async function authorizeWebReplEndpoint(cfgPath, ip, password, options = {}) {
+    const api=require('./wirelessCredentials');
+    const host=api.hostOf('ws:'+ip);
+    if(!host)throw new Error('Invalid WebREPL endpoint.');
+    const vscode=require('vscode');
+    const trusted=options.trusted ?? vscode.workspace.isTrusted;
+    if(!trusted)throw new Error('Trust the workspace before using a wireless MCU.');
+    const storage=getStorage();
+    const key=secretKey(cfgPath,'webrepl_password')+'.approved_host';
+    const previous=await storage.get(key);
+    if(previous!==host){
+        const show=options.showWarningMessage||vscode.window.showWarningMessage;
+        const answer=await show('Allow this project to send its WebREPL credential to '+host+
+            '? '+(previous?'The previously approved address differs. ':'')+
+            'Confirm the address belongs to your board. WebREPL is unencrypted; use a trusted network.',
+            {modal:true},'Approve WebREPL Address');
+        if(answer!=='Approve WebREPL Address')return null;
+        await storage.store(key,host);
+    }
+    return api.bindEndpoint(cfgPath,host,password);
+}
+module.exports = { initializeSecretStorage, getDeviceSecret, setDeviceSecret, authorizeWebReplEndpoint };

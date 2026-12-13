@@ -167,7 +167,7 @@ class WebReplClient {
             }
         } else if (this._state === 'authenticating') {
             if (/Access denied|invalid password|authentication failed/i.test(this._authText)) {
-                this._fail('WebREPL password rejected. Check device.cfg and the board WebREPL configuration.');
+                this._fail('WebREPL password rejected. Check Wi-Fi Manager and the board WebREPL configuration.');
                 return;
             }
             if (/WebREPL connected/.test(this._authText)) {

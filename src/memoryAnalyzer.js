@@ -244,8 +244,13 @@ class MemoryAnalyzer {
         guard();
         this.status('Connecting to WebREPL for '+(diagnostics?'diagnostics':collect?'manual GC':'heap snapshot')+'...',false);
         const result=await queue.run(async()=>{
-            guard();
-            return wirelessMemoryProbe({host:creds.ip,password:creds.password},{collect,diagnostics,guard});
+            const credentialGuard=()=>{
+                guard();
+                const current=require('./wirelessCredentials').lookupEndpoint(port);
+                if(!current||current.password!==creds.password)throw new Error('Wireless credential changed; refresh and retry.');
+            };
+            credentialGuard();
+            return wirelessMemoryProbe({host:creds.ip,password:creds.password},{collect,diagnostics,guard:credentialGuard});
         },'Wireless memory / diagnostics',true,port);
         guard();
         if(diagnostics){

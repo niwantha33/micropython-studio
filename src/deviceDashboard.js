@@ -326,7 +326,7 @@ except:
       fs.rmSync(metricsTempDir, { recursive: true, force: true });
     }
     return metrics;
-  }, "Gather Metrics", true);
+  }, "Gather Metrics", true, devicePort);
 }
 
 /**
@@ -1488,7 +1488,7 @@ function getWebviewContent(metrics) {
                         </div>
                         <div>
                             <div class="wlabel" style="margin-bottom:4px">API Password</div>
-                            <input class="wifi-input" id="cpApiPass" type="text" placeholder="webworkflow password" />
+                            <input class="wifi-input" id="cpApiPass" type="password" placeholder="webworkflow password" />
                         </div>
                         <div>
                             <div class="wlabel" style="margin-bottom:4px">API Port</div>
@@ -1605,7 +1605,7 @@ function getWebviewContent(metrics) {
                     document.getElementById('webReplInfoBox').innerHTML =
                         '<div style="display:flex;align-items:center;gap:10px;color:#94a3b8"><div class="spinner"></div> Checking WebREPL…</div>';
                     document.getElementById('webReplInfoBox').style.display = 'block';
-                    vscode.postMessage({ command: 'enableWebrepl', ssid: window._mpsLastSsid || '', password: window._mpsLastPassword || '' });
+                    vscode.postMessage({ command: 'enableWebrepl' });
                 } else {
                     document.getElementById('webReplInfoBox').style.display = 'none';
                 }
@@ -1769,6 +1769,8 @@ function getWebviewContent(metrics) {
             }
             if (statusEl) statusEl.innerHTML = '<span style="color:#94a3b8">Saving…</span>';
             vscode.postMessage({ command: 'saveWebWorkflow', ssid, wifiPassword: wifiPass, apiPassword: apiPass, apiPort });
+            document.getElementById('cpWifiPass').value='';
+            document.getElementById('cpApiPass').value='';
         }
 
         // ── Message receiver ────────────────────────────────────────────────
@@ -1827,7 +1829,7 @@ function getWebviewContent(metrics) {
                     const password = document.getElementById('wifiPassword').value;
                     // Wi-Fi credentials remain in memory for existing Wi-Fi connect flow. Do not embed them in boot.py.
                     window._mpsLastSsid = ssid;
-                    window._mpsLastPassword = password;
+                    document.getElementById('wifiPassword').value = '';
                     document.getElementById('connectStatus').innerHTML =
                         '<div style="display:flex;align-items:center;gap:10px;color:#94a3b8"><div class="spinner"></div> Connecting… (up to 15 s)</div>';
                     document.getElementById('connectBtn').disabled = true;
@@ -1887,7 +1889,7 @@ function getWebviewContent(metrics) {
                                 document.getElementById('webReplInfoBox').innerHTML =
                                     '<div style="display:flex;align-items:center;gap:10px;color:#94a3b8"><div class="spinner"></div> Checking WebREPL…</div>';
                                 document.getElementById('webReplInfoBox').style.display = 'block';
-                                vscode.postMessage({ command: 'enableWebrepl', ssid: window._mpsLastSsid || '', password: window._mpsLastPassword || '' });
+                                vscode.postMessage({ command: 'enableWebrepl' });
                             } else {
                                 document.getElementById('webReplInfoBox').style.display = 'none';
                             }
@@ -2114,7 +2116,7 @@ async function runDeviceScript(
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
-  }, "Dashboard " + tempName, true);
+  }, "Dashboard " + tempName, true, devicePort);
 }
 
 /**
@@ -2145,13 +2147,13 @@ async function runWebReplSessionCode(code, selectedPort) {
         }),
       ]);
       if (result.stderr && result.stderr.trim()) {
-        throw new Error("Device WebREPL startup error: " + result.stderr.trim().slice(0, 400));
+        throw new Error("Device WebREPL startup failed. Check the idle USB REPL and firmware support.");
       }
       return result.stdout || "";
     } finally {
       clearTimeout(timer);
     }
-  }, "WebREPL session", true);
+  }, "WebREPL session", true, selectedPort);
 }
 
 /**
@@ -2287,18 +2289,14 @@ except ImportError:
         wifi.radio.connect('${ssid}', '${pwd}')
         print('OK|' + str(wifi.radio.ipv4_address))
     except Exception as e:
-        print('FAIL|' + str(e))
+        print('FAIL|')
 except Exception as e:
-    print('FAIL|' + str(e))
+    print('FAIL|')
 `;
         try {
-          const raw = await runDeviceScript(
-            script,
-            "_wifi_connect.py",
-            workspaceRoot,
-            activePort,
-            outputChannel,
-          );
+          const usbPort=resolveUsbReplPort(activePort,require("./connectionManager"));
+          if(!usbPort)throw new Error("Connect idle USB Shell before entering Wi-Fi credentials.");
+          const raw = await runWebReplSessionCode(script,usbPort);
           const line =
             raw
               .split("\n")
@@ -2516,6 +2514,7 @@ print('OK')
           }
           const cfgPath = path.join(workspaceRoot, "device.cfg");
           await updateCfgComponent(cfgPath, "remote", "webrepl_enabled", "false");
+          require("./wirelessCredentials").revokeProject(cfgPath);
           panel.webview.postMessage({ command: "remoteAccessDisabled" });
           outputChannel.appendLine("[WebREPL] Session stopped. Existing boot.py and device files preserved.");
         } catch (err) {
@@ -2576,7 +2575,14 @@ print('OK')
           });
           return;
         }
-        const wsPort = `ws:${savedIp},${savedSecret}`;
+        let wsPort;
+        try {
+          wsPort = await require('./deviceSecrets').authorizeWebReplEndpoint(cfgPath,savedIp,savedSecret);
+        } catch (_) {
+          panel.webview.postMessage({command:"webReplError",message:"Wireless address approval failed. Check the workspace and Wi-Fi Manager."});
+          return;
+        }
+        if(!wsPort)return;
         activePort = wsPort;
         pinoutGeneration++;
         pinoutState={key:null,machine:"",platform:"",confirmed:false};
