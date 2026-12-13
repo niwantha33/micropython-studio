@@ -10,7 +10,7 @@ const SCHEME='mps-backup-preview';
 const MAX_OPEN=32;
 const icons={added:'$(diff-added)',removed:'$(diff-removed)',changed:'$(diff-modified)',unchanged:'$(check)'};
 
-function registerBackupBrowser(context) {
+function registerBackupBrowser(context, { restore } = {}) {
     const root=path.join(context.globalStorageUri.fsPath,'firmware-backups');
     const documents=new Map();
     let disposed=false,busy=false;
@@ -195,6 +195,9 @@ function registerBackupBrowser(context) {
                 {label:'$(desktop-download) Export entire snapshot locally',value:'export'},
                 {label:'$(folder-opened) Reveal backup.json',value:'folder'}
             ];
+            if (typeof restore==='function') actions.push(
+                {label:'$(history) Restore selected files to original MCU',value:'restore-selective'},
+                {label:'$(warning) Restore full snapshot to original MCU (preserve extras)',value:'restore-full'});
             const action=await vscode.window.showQuickPick(actions,{placeHolder:first.board+' · '+first.createdAt});
             guard();
             if (!action) return;
@@ -206,6 +209,10 @@ function registerBackupBrowser(context) {
                 }
                 const second=await chooseSnapshot(same,'Select second snapshot — changes are first → second');
                 if (second) await compare(first,second);
+                return;
+            }
+            if (action.value==='restore-selective'||action.value==='restore-full') {
+                await restore(first,action.value==='restore-full'?'full':'selective');
                 return;
             }
             const record=await loadBackup(root,first.id,first.digest);
