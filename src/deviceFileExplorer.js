@@ -416,6 +416,8 @@ class DeviceFileExplorerProvider {
                 vscode.window.showErrorMessage(
                     `Failed to move ${srcPath} → ${destPath}: ${err.message}`
                 );
+                // An uncertain write must not trigger further moves in this batch.
+                break;
             }
         }
 
