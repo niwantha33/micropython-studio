@@ -50,8 +50,9 @@ When switching to the separate classic debugger view, close the native session f
 
 ## Memory & Garbage Collection Analyzer
 
-Open **MicroPython: Memory & Garbage Collection Analyzer** from the Command Palette, or use the **Memory & GC** status-bar item. First connect the **USB REPL** through the normal Studio connection path and make sure it is idle.
+Open **MicroPython: Memory & Garbage Collection Analyzer** from the Command Palette, or use the **Memory & GC** status-bar item. For USB, connect the **USB REPL** through the normal Studio connection path and make sure it is idle. For wireless, select the configured MicroPython WebREPL endpoint, disconnect USB Shell, close other WebREPL consoles and stop debugging and running scripts.
 
+- **WebREPL diagnostics**: explicitly authenticate, enter raw REPL, verify a fresh runtime response and return to the friendly prompt. Show elapsed time and phase-specific failure guidance; does not request GC. Available only with a selected WebREPL endpoint on a trusted network/workspace.
 - **Sample heap**: retrieves allocated/free heap counters without calling `gc.collect()`.
 - **Collect GC + compare**: explicit, potentially disruptive collection with before/after counters. The collection duration uses `time.ticks_us()/ticks_diff()` where supported.
 - **History**: up to 500 manual snapshots, observed peak, approximate growth, chart of free/allocated heap.
@@ -74,3 +75,7 @@ Sampling requires the REPL to execute a short script, which can interrupt runnin
 7. Perform board-specific validation before claiming Pico/Pico W/Pico 2/ESP32-S3 compatibility; keep ESP32-C3 unapproved.
 
 Only after these checks should a release tag and Marketplace publication be considered.
+
+### REG-05 wireless acceptance
+
+On a dedicated idle Wi-Fi-capable board, select its configured WebREPL connection. Close other serial and wireless consoles. Run WebREPL diagnostics, Sample heap and Collect GC + compare; check the returned counters, CSV and friendly REPL reconnect. Repeat with a stopped WebREPL server and an already-open console; verify no false PASS or duplicate client. An explicit GC request may have executed even if its reply was lost; inspect the board before retrying. No automatic reset, retry or polling. Use stock unencrypted ws only, on trusted isolated networks. Endpoint exclusion applies to queued operations and the console within this extension host, not other applications or hostname aliases. Physical acceptance is separate from host CI.
