@@ -1522,6 +1522,18 @@ def _push_protected_package(port, source, dest, expected_device_id):
     files = sorted(f for f in source.rglob('*') if f.is_file())
     if not files or len(files) > 512 or sum(f.stat().st_size for f in files) > 4 * 1024 * 1024:
         raise RuntimeError("Protected package exceeds backup limits")
+    targets = []
+    seen = set()
+    for f in files:
+        remote = dest.rstrip('/') + '/' + f.relative_to(source).as_posix()
+        parts = remote[1:].split('/')
+        if not remote.startswith('/') or len(remote) > 240 or len(parts) > 13 or any(
+                not re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", part) or part in ('.', '..') or
+                part.endswith(('.', ' ')) or re.match(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", part, re.I)
+                for part in parts) or remote.lower() in seen:
+            raise RuntimeError("Unsafe protected package path")
+        seen.add(remote.lower())
+        targets.append((f, remote))
     conn = SerialConnection(port)
     def execute(code):
         rc, stdout, stderr = conn._exec_raw_no_exit(prefix + code + "\nprint('<<MPS_PACKAGE_WRITE_OK>>')",
@@ -1534,12 +1546,7 @@ def _push_protected_package(port, source, dest, expected_device_id):
         if not conn.enter_raw_repl(soft_reset=False):
             raise RuntimeError("Protected package raw REPL unavailable; no reset attempted")
         try:
-            for f in files:
-                remote = dest.rstrip('/') + '/' + f.relative_to(source).as_posix()
-                if not remote.startswith('/') or any(
-                    not re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", part) or part in ('.', '..')
-                    for part in remote[1:].split('/')):
-                    raise RuntimeError("Unsafe protected package path")
+            for f, remote in targets:
                 data = f.read_bytes()
                 if len(data) > 4 * 1024 * 1024:
                     raise RuntimeError("Protected package file exceeds backup limits")
@@ -3415,7 +3422,11 @@ def main():
     elif args.command == 'hard_reset':
         cmd_hard_reset(args.python, args.port)
     elif args.command == 'mip':
-        cmd_mip(args.python, args.port, args.package, args.index, args.dest, args.expected_device_id)
+        try:
+            cmd_mip(args.python, args.port, args.package, args.index, args.dest, args.expected_device_id)
+        except KeyboardInterrupt:
+            print("Package installation interrupted; inspect device files before retrying.", file=sys.stderr)
+            sys.exit(1)
     elif args.command == 'mkdir':
         cmd_mkdir(args.python, args.port, args.path)
     elif args.command == 'rename':
