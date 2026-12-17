@@ -125,6 +125,13 @@ async function updateDebugAdapterStatusBar() {
         debugAdapterStatusBarItem.tooltip = 'Active shared serial debugger; no dedicated adapter is used.';
         return;
     }
+    const target = await require('./debugProjectConfig').resolveStartDebugTransport(
+        vscode.workspace.workspaceFolders?.[0], gRemoteDevicePort);
+    if (target.shared) {
+        debugAdapterStatusBarItem.text = '$(debug-alt) Shared: ' + target.replPort;
+        debugAdapterStatusBarItem.tooltip = 'ESP32-C3 native USB: Start Debug uses this same COM port. Firmware compatibility has not been verified yet.';
+        return;
+    }
     debugAdapterStatusBarItem.text = saved
         ? '$(debug-alt) Debug: ' + saved : '$(debug-alt) Adapter';
     debugAdapterStatusBarItem.tooltip = saved
@@ -1533,6 +1540,7 @@ function activate(context) {
             }
         }),
         vscode.commands.registerCommand('micropython-ide.connectSharedSerial', async () => {
+            let activating = false;
             try {
                 const folder = vscode.workspace.workspaceFolders?.[0];
                 const port = await resolveReplPort('', gRemoteDevicePort, folder);
@@ -1559,17 +1567,25 @@ function activate(context) {
                     'ESP32 shared serial debug — test only',
                     { modal: true, detail: '[1] Install shared serial debug firmware (revision 2).\n[2] Disconnect Shell and other serial tools.\n[3] Check that the board is idle at >>> with no text typed.\n[4] Use the same USB port: ' + redactDevicePort(port) + '.\n[5] Click Connect Shared Serial.\nReset the board after disconnecting.' }, 'Connect Shared Serial');
                 if (consent !== 'Connect Shared Serial') return;
+                const selected = await resolveReplPort('', gRemoteDevicePort, folder);
+                if (!samePort(selected, port) || vscode.debug.activeDebugSession ||
+                    connectionManager.isConnected || connectionManager.daemonProcess ||
+                    connectionManager._connectPromise || wsQueue.pending) {
+                    throw new Error('Board selection or USB ownership changed. Click Start Debug again.');
+                }
+                activating = true;
                 await connectionManager.connect(port, 115200, { sharedSerial: true, confirmIdle: true });
                 const result = await connectionManager.runCodeSilently('import mpy_studio_mux_start; mpy_studio_mux_start.start()');
                 if (result.stderr && result.stderr.trim()) throw new Error(result.stderr);
                 await openDeviceTerminal(context, port);
-                await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], {
+                const attached = await vscode.debug.startDebugging(folder, {
                     type: 'micropython-studio', request: 'attach',
                     name: 'MicroPython Studio: Shared Serial (Experimental)',
                     replPort: port, debugPort: port, sharedSerial: true
                 });
+                if (!attached) throw new Error('Debugger attach did not start.');
             } catch (error) {
-                if (connectionManager.sharedSerial) {
+                if (activating && connectionManager.sharedSerial) {
                     try { await connectionManager.disconnect(); } catch (_) {}
                 }
                 vscode.window.showErrorMessage('Shared serial: ' + error.message);
