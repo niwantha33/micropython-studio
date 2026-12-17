@@ -62,7 +62,7 @@ function pico(failure) {
     return {events,warnings,run:()=>load('flashFirmware.js',mock).flashFirmware(output(),{globalStorageUri:{fsPath:'/host'}})};
 }
 
-function esp(root,failure,chip='esp32s3') {
+function esp(root,failure,chip='esp32s3',backupFirst=true) {
     const events=[];
     let handler, dispose, done;
     const completion=new Promise(resolve=>{done=resolve;});
@@ -87,14 +87,15 @@ function esp(root,failure,chip='esp32s3') {
         './firmwareReleasePolicy':require('../src/firmwareReleasePolicy'),
         './wsQueue':{pending:failure==='queued'?1:0},
         vscode:{ViewColumn:{One:1},debug:{activeDebugSession:null},window:{createWebviewPanel:()=>panel,
-            showWarningMessage:async(_m,_o,button)=>{if(failure==='changed-owner')shell.daemonProcess={};return ['consent','idle-consent-cancel'].includes(failure)?undefined:button;}}},
+            showWarningMessage:async(_m,_o,button,protectedButton)=>{if(failure==='changed-owner')shell.daemonProcess={};return ['consent','idle-consent-cancel'].includes(failure)?undefined:backupFirst?protectedButton:button;}}},
         './environmentUse':{
             execFile(_exe,_args,_opts,cb){cb(null,JSON.stringify([{port:'COM22',desc:'Fixture'}]));},
             spawn(_exe,args){
-                const stage=['flash_id','write_flash','verify_flash','erase_flash'].find(x=>args.includes(x));
-                assert.ok(stage);events.push(stage);
+                const command=['flash-id','write-flash','verify-flash','erase-flash'].find(x=>args.includes(x));
+                assert.ok(command);assert.ok(!args.includes('--force'));
+                const stage=command.replaceAll('-','_');events.push(stage);
                 if(stage==='write_flash'||stage==='verify_flash') {
-                    assert.strictEqual(args[args.indexOf('--flash_size')+1],'keep');
+                    assert.strictEqual(args[args.indexOf('--flash-size')+1],'keep');
                     assert.strictEqual(args[args.indexOf('--chip')+1],chip);
                 }
                 const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();
@@ -116,7 +117,7 @@ function esp(root,failure,chip='esp32s3') {
             sameUsbIdentity:(a,b)=>Boolean(a&&b&&a.serial===b.serial)
         },
         './firmwareRuntime':{
-            probeRuntime:async()=>{events.push('probe'+(++probes));return before;},
+            probeRuntime:async()=>{events.push('probe'+(++probes));if(failure==='blank'||failure==='probe')throw Error('No MicroPython runtime');return before;},
             runtimeMatchesBoard:()=>true,
             verifyRuntime:()=>{events.push('runtime');if(failure==='runtime')throw Error('runtime mismatch');return {sameMcuObserved:true};}
         },
@@ -131,6 +132,8 @@ function esp(root,failure,chip='esp32s3') {
         try{
             assert.ok(!/id="btn-start"[^>]*disabled/.test(panel.webview.html));
             assert.ok(!/id="btn-erase"[^>]*disabled/.test(panel.webview.html));
+            assert.ok(!panel.webview.html.includes('>ESP32-C6</option>'));
+            assert.ok(/id="advanced-toggle" hidden disabled/.test(panel.webview.html));
             await handler({command:action,settings:{port:'COM22',chipType:chip,baudRate:'115200',advanced:failure==='advanced',rows:[{path:bin,offset:failure==='wrong-offset'?(offset==='0x0'?'0x1000':'0x0'):offset,enabled:true}]}});
             if(!['busy','consent','advanced','script','other-port','queued','idle-consent-cancel'].includes(failure)) await completion;
         }finally{dispose();}
@@ -344,7 +347,30 @@ suite('Firmware workflow fault injection (host only)',()=>{
             }
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
-    test('ESP erase is also gated on mandatory backup and journal',async()=>{
+    test('ESP bootloader-only START and erase work with no readable MicroPython runtime',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-blank-'));
+        try{
+            for(const chip of ['esp32','esp32s2','esp32s3','esp32c3']){
+                const f=esp(root,'blank',chip,false);await f.run();
+                assert.deepStrictEqual(f.events,['flash_id','write_flash','verify_flash']);
+                const logs=f.messages.filter(x=>x.type==='log').map(x=>x.text).join('\n');
+                assert.ok(logs.includes('[SUCCESS] Firmware written and flash bytes verified'));
+                assert.ok(logs.includes('"runtimeObserved":false'));
+            }
+            const erase=esp(root,'blank','esp32c3',false);await erase.run('eraseFlash');
+            assert.deepStrictEqual(erase.events,['flash_id','erase_flash']);
+            const protect=esp(root,'blank','esp32c3',true);await protect.run();
+            assert.deepStrictEqual(protect.events,['probe1']);
+            for(const fault of ['flash_id','write_flash','verify_flash','usb','cancel','consent','wrong-chip','wrong-offset']){
+                const f=esp(root,fault,'esp32c3',false);await f.run();
+                const logs=f.messages.filter(x=>x.type==='log').map(x=>x.text).join('\n');
+                assert.ok(!logs.includes('[SUCCESS] Firmware written'),fault);
+                if(['flash_id','consent','wrong-chip','wrong-offset'].includes(fault))assert.ok(!f.events.includes('write_flash'),fault);
+                assert.ok(!f.events.includes('probe1'),fault);
+            }
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('ESP backup-selected erase is gated on mandatory backup and journal',async()=>{
         const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-workflow-'));
         try{
             const blocked=esp(root,'backup');await blocked.run('eraseFlash');

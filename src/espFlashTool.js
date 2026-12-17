@@ -30,7 +30,7 @@ const wsQueue = require('./wsQueue');
 
 // The old panel was hidden while firmware writes were frozen. Reopening it
 // must not weaken the host write policy or render untrusted USB/file text as HTML.
-const CHIPS = ['esp32','esp32s2','esp32s3','esp32c3','esp32c6','esp32c2','esp32c5','esp32p4','esp32h2','esp8266'];
+const CHIPS = ['esp32','esp32s2','esp32s3','esp32c3'];
 const BAUDS = ['115200','230400','460800','921600','1500000','2000000'];
 function serialPort(value) {
     return typeof value === 'string' && value.length <= 256 && !value.includes('..') &&
@@ -64,7 +64,7 @@ function safeSettings(value = {}) {
         flashSize: oneOf(value.flashSize, ['detect','1MB','2MB','4MB','8MB','16MB','32MB'], 'detect'),
         spiSpeed: oneOf(value.spiSpeed, ['40m','26m','20m','80m'], '40m'),
         spiMode: oneOf(value.spiMode, ['dio','dout','qio','qout'], 'dio'),
-        advanced: value.advanced === true };
+        advanced: false }; // Only single-image writes are implemented.
 }
 function safePorts(value) {
     const seen = new Set();
@@ -177,7 +177,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
 
     // Prevent overlapping modal confirmations and a second destructive action.
     let pendingConsent = false;
-    const supportedChip = value => ['esp32','esp32s2','esp32s3','esp32c3'].includes(value);
+    const supportedChip = value => CHIPS.includes(value);
     const debugActive = () => !!vscode.debug.activeDebugSession;
     const shellOwned = () => !!(connectionManager.isConnected || connectionManager.daemonProcess);
     function checkHandoff(port) {
@@ -259,17 +259,18 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 }
                 pendingConsent = true;
                 try {
-                    const action = erase ? 'Erase Now' : 'Flash Unverified Binary';
+                    const action = erase ? 'Erase without backup' : 'Flash without backup';
+                    const protectedAction = erase ? 'Back up and erase' : 'Back up and flash';
                     const detail = erase
-                        ? 'This deletes all firmware and files. Studio cannot flash a blank board using this backup-protected workflow. Have a separate bootloader recovery method ready. A readable MicroPython runtime and verified host filesystem backup are required. The old firmware image is not backed up.'
-                        : 'Check the exact board, firmware checksum and flash address against the publisher instructions. Use an idle board. Studio will back up device files, check the chip, write the BIN and verify the result. The host backup is unencrypted and may contain credentials. Physical qualification is incomplete.';
+                        ? 'This deletes ALL firmware and files. Choose Back up and erase if you need to save readable MicroPython files first. You can install a BIN again after erasing.'
+                        : 'Use a BIN for this exact board and check its publisher checksum. Flashing can overwrite device files. Choose Back up and flash to save readable MicroPython files first. Choose Flash without backup for a blank board or when you do not need its files.';
                     const title = erase ? 'Erase all flash on ' + settings.port + ' (' + settings.chipType + ')?'
                         : 'Install firmware on ' + settings.port + ' (' + settings.chipType + ')?';
                     const layout = erase ? '' : settings.rows[0].offset + ' : ' + path.basename(settings.rows[0].path) + '\n';
                     const answer = await vscode.window.showWarningMessage(title,
-                        {modal:true,detail:layout+(shellOwner ? 'Studio will disconnect the idle Device Shell on this port before continuing.\n' : '')+detail}, action);
-                    if (answer === action && activePanel === panel) {
-                        await runEsptool(settings, erase ? 'erase' : 'flash', shellOwner);
+                        {modal:true,detail:layout+(shellOwner ? 'Studio will disconnect the idle Device Shell on this port before continuing.\n' : '')+detail}, action, protectedAction);
+                    if ((answer === action || answer === protectedAction) && activePanel === panel) {
+                        await runEsptool(settings, erase ? 'erase' : 'flash', shellOwner, answer === protectedAction);
                     }
                 } finally {
                     pendingConsent = false;
@@ -291,7 +292,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         }
     });
 
-    async function runEsptool(settings, action, approvedShellOwner) {
+    async function runEsptool(settings, action, approvedShellOwner, backupFirst) {
         if (!espExpertFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); return; }
         if (activePanel !== panel) return;
         if (activeOperation) {
@@ -309,6 +310,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         let staged;
         let writeStarted = false;
         let backup;
+        let readbackVerified = false;
         const guardCancelled = () => {
             if (operation.cancelled || activePanel !== panel) throw new Error('Firmware operation cancelled');
         };
@@ -382,19 +384,27 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             const base = ['-m', 'esptool', '--chip', settings.chipType, '--port', settings.port];
             if (settings.baudRate && /^\d{4,7}$/.test(String(settings.baudRate))) base.push('--baud', String(settings.baudRate));
             if (action === 'erase') {
-                progress(5, 'Checking MicroPython runtime');
-                const before = await probeRuntime(settings.port, original, guard, true);
-                await preserve(before,{action:'erase'});
+                if (backupFirst) {
+                    progress(5, 'Checking MicroPython runtime for backup');
+                    const before = await probeRuntime(settings.port, original, guard, true);
+                    await preserve(before,{action:'erase'});
+                } else {
+                    log('[NOTICE] Erase without filesystem backup explicitly confirmed.\n');
+                }
                 await checkUsb();
-                await phase([...base, 'flash_id'], 90000);
+                progress(10, 'Identifying ESP chip');
+                await phase([...base, 'flash-id'], 90000);
                 await checkUsb();
-                await journal(backup,'write-started');
+                if (backup) await journal(backup,'write-started');
                 await checkUsb();
                 requireEspExpertFirmwareAllowed();
                 writeStarted = true;
-                await phase([...base, 'erase_flash'], 300000);
-                await journal(backup,'write-observed');
-                progress(100, 'Erase complete — firmware absent/unverified');
+                progress(25, 'Erasing flash');
+                await phase([...base, 'erase-flash'], 300000);
+                await checkUsb();
+                if (backup) await journal(backup,'write-observed');
+                progress(100, 'Erase complete — ready to install firmware');
+                log('[SUCCESS] Flash erased. Select a matching BIN and click START to install firmware.\n');
                 return;
             }
             if (settings.advanced) throw new Error('Advanced multi-file layouts require a verified manifest');
@@ -408,43 +418,57 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             staged = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-esp-'));
             const file = path.join(staged, 'firmware.bin');
             fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
-            progress(5, 'Checking runtime and chip');
-            const before = await probeRuntime(settings.port, original, guard, true);
-            await preserve(before,{action:'esp-flash',localImageSha256:digest,offset:row.offset});
+            let before;
+            if (backupFirst) {
+                progress(5, 'Checking MicroPython runtime for backup');
+                before = await probeRuntime(settings.port, original, guard, true);
+                await preserve(before,{action:'esp-flash',localImageSha256:digest,offset:row.offset});
+            } else {
+                log('[NOTICE] Flash without filesystem backup explicitly confirmed.\n');
+            }
+            progress(10, 'Identifying ESP chip');
             await checkUsb();
-            await phase([...base, 'flash_id'], 90000);
+            await phase([...base, 'flash-id'], 90000);
             await checkUsb();
             if (crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest) throw new Error('Staged image changed');
             progress(20, 'Writing firmware');
-            await journal(backup,'write-started');
+            if (backup) await journal(backup,'write-started');
             await checkUsb();
             requireEspExpertFirmwareAllowed();
             writeStarted = true;
             // Preserve the publisher image header rather than rewriting it.
             // Use the same flash-size policy for write and independent verify.
-            await phase([...base, 'write_flash', '-z', '--flash_size', 'keep', row.offset, file], 600000);
+            await phase([...base, 'write-flash', '--flash-size', 'keep', row.offset, file], 600000);
             await checkUsb();
             progress(75, 'Verifying flash bytes');
             if (crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest) throw new Error('Staged image changed');
-            await phase([...base, 'verify_flash', '--flash_size', 'keep', row.offset, file], 600000);
+            await phase([...base, 'verify-flash', '--flash-size', 'keep', row.offset, file], 600000);
             await checkUsb();
-            progress(90, 'Checking runtime identity');
-            const after = await probeRuntime(settings.port, original, guard, true);
-            const receipt = verifyRuntime({ before, after, board: settings.chipType });
-            guard();
-            const filesystem = await compareAfter(backup,settings.port,original,guard);
-            await journal(backup,'write-observed');
-            log('Filesystem comparison: ' + JSON.stringify(filesystem) + '\n');
-            if (!filesystem.unchanged) vscode.window.showWarningMessage('Device filesystem changed. Review the saved backup before restoring files.');
-            log('Flash observation: ' + JSON.stringify({ ...receipt, writeReadbackVerified: true,
-                localImageSha256: digest, approvedImage: false, offset: row.offset }) + '\n');
-            progress(100, 'Readback and runtime observed — image approval unverified');
-            log('[NOTICE] Same MCU and flash readback observed. Exact board/module, firmware channel and approved image remain UNVERIFIED.\n');
+            readbackVerified = true;
+            if (backup) {
+                progress(90, 'Checking runtime and saved files');
+                const after = await probeRuntime(settings.port, original, guard, true);
+                const receipt = verifyRuntime({ before, after, board: settings.chipType });
+                guard();
+                const filesystem = await compareAfter(backup,settings.port,original,guard);
+                await journal(backup,'write-observed');
+                log('Filesystem comparison: ' + JSON.stringify(filesystem) + '\n');
+                if (!filesystem.unchanged) vscode.window.showWarningMessage('Device filesystem changed. Review the saved backup before restoring files.');
+                log('Flash observation: ' + JSON.stringify({ ...receipt, writeReadbackVerified: true,
+                    localImageSha256: digest, approvedImage: false, offset: row.offset }) + '\n');
+            } else {
+                log('Flash observation: ' + JSON.stringify({writeReadbackVerified:true,runtimeObserved:false,
+                    localImageSha256:digest,approvedImage:false,offset:row.offset}) + '\n');
+            }
+            progress(100, 'Firmware written and verified');
+            log('[SUCCESS] Firmware written and flash bytes verified. Open Shell to test MicroPython.\n');
         } catch (error) {
             if (backup && writeStarted) await journal(backup,'write-unknown').catch(() => {});
             if (backup) log('Recovery backup retained: ' + backup.file + '\n');
-            progress(0, writeStarted ? 'Failed — device state unknown' : 'Blocked');
-            log('[ERROR] ' + error.message + (writeStarted ? '; device state unknown, use recovery instructions' : '; no write started') + '\n');
+            progress(readbackVerified ? 100 : 0, readbackVerified ? 'Flash verified — runtime check failed' :
+                writeStarted ? 'Failed — device state unknown' : 'Blocked');
+            log('[ERROR] ' + error.message + (readbackVerified ? '; flash bytes verified, runtime or backup comparison not confirmed' :
+                writeStarted ? '; device state unknown, use recovery instructions' : '; no write started') + '\n');
         } finally {
             if (staged) {
                 try { fs.rmSync(staged, { recursive: true, force: true }); }
@@ -864,22 +888,17 @@ function getWebviewContent(ports, initialSettings, writesAllowed) {
             <h1>ESP Flash Download Tool</h1>
             <div class="header-subtitle">Choose your ESP chip, firmware file and USB port</div>
         </div>
-        <div class="checkbox-container">
-            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.85rem; user-select: none;">
-                <input type="checkbox" id="advanced-toggle" ${initialSettings.advanced ? 'checked' : ''} data-change="toggleAdvancedMode" style="width: 16px; height: 16px; accent-color: var(--accent-purple); cursor: pointer;">
-                Advanced Mode
-            </label>
-        </div>
+        <input type="checkbox" id="advanced-toggle" hidden disabled>
     </header>
 
-    ${writesAllowed ? '<div class="policy-notice" role="status"><strong>Manual ESP firmware installation — hardware testing incomplete.</strong> Stop running code and debugging first. Studio disconnects an idle Shell on the selected port after confirmation. Select the exact chip, USB port and matching BIN. START installs firmware; erase is not required first. Erase removes all firmware and files and requires a separate recovery method.</div>' : '<div class="policy-notice" role="status"><strong>Flashing and erasing are disabled.</strong> You can prepare settings and choose a firmware file. Follow your board instructions to install firmware. Hardware safety testing is not complete.</div>'}
+    ${writesAllowed ? '<div class="policy-notice" role="status"><strong>1. Choose chip and COM port. 2. Select the BIN. 3. Click START.</strong> Erase Flash deletes all firmware and files. Back up first if needed.</div>' : '<div class="policy-notice" role="status"><strong>Flashing and erasing are disabled.</strong> You can prepare settings and choose a firmware file. Follow your board instructions to install firmware. Hardware safety testing is not complete.</div>'}
 
     <div class="container">
         <!-- Binary Files table -->
         <div class="card full-width">
             <h2>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/></svg>
-                Download Path Config
+                Firmware file
             </h2>
             <div class="binary-row-grid">
                 <!-- Row 1 -->
@@ -917,7 +936,7 @@ function getWebviewContent(ports, initialSettings, writesAllowed) {
         <div class="card">
             <h2>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="M12 6v6l4 2"/></svg>
-                Device &amp; Port Config
+                Chip and USB port
             </h2>
             <div class="form-grid">
                 <div class="form-item" style="grid-column: span 2;">
@@ -927,12 +946,6 @@ function getWebviewContent(ports, initialSettings, writesAllowed) {
                         <option value="esp32s2" ${initialSettings.chipType === 'esp32s2' ? 'selected' : ''}>ESP32-S2</option>
                         <option value="esp32s3" ${initialSettings.chipType === 'esp32s3' ? 'selected' : ''}>ESP32-S3</option>
                         <option value="esp32c3" ${initialSettings.chipType === 'esp32c3' ? 'selected' : ''}>ESP32-C3</option>
-                        <option value="esp32c6" ${initialSettings.chipType === 'esp32c6' ? 'selected' : ''}>ESP32-C6</option>
-                        <option value="esp32c2" ${initialSettings.chipType === 'esp32c2' ? 'selected' : ''}>ESP32-C2</option>
-                        <option value="esp32c5" ${initialSettings.chipType === 'esp32c5' ? 'selected' : ''}>ESP32-C5</option>
-                        <option value="esp32p4" ${initialSettings.chipType === 'esp32p4' ? 'selected' : ''}>ESP32-P4</option>
-                        <option value="esp32h2" ${initialSettings.chipType === 'esp32h2' ? 'selected' : ''}>ESP32-H2</option>
-                        <option value="esp8266" ${initialSettings.chipType === 'esp8266' ? 'selected' : ''}>ESP8266</option>
                     </select>
                 </div>
                 <div class="form-item">

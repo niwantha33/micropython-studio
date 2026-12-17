@@ -37,6 +37,7 @@ suite('Firmware selection safety', () => {
         assert.ok(!src('flashFirmware.js').includes('terminal.sendText'));
         assert.ok(src('flashFirmware.js').includes('runtime identity is UNVERIFIED'));
         assert.ok(!src('extension.js').includes("'last_flashed_version', result.version"));
-        assert.ok(src('espFlashTool.js').includes('Flash Unverified Binary'));
+        assert.ok(src('espFlashTool.js').includes('Flash without backup'));
+        assert.ok(src('espFlashTool.js').includes('Back up and flash'));
     });
 });
