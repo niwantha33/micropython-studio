@@ -38,6 +38,7 @@ async function interruptAndConfirm(replPort) {
             }
         }
         await confirmation.wait;
+        await connectionManager.verifyStopped();
     } finally {
         confirmation.cancel();
     }
