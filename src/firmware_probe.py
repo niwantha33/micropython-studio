@@ -29,7 +29,11 @@ def read_probe(port, kind, code, connection_factory):
                 status = "MPS_FW_PORT_BUSY"
             try:
                 if not status:
-                    if not connection.enter_raw_repl(soft_reset=False):
+                    try:
+                        entered = connection.enter_raw_repl(soft_reset=False)
+                    except Exception:
+                        entered = False
+                    if not entered:
                         status = "MPS_FW_RAW_ENTRY"
                     else:
                         try:
@@ -46,10 +50,20 @@ def read_probe(port, kind, code, connection_factory):
                 status = status or "MPS_FW_RAW_EXEC"
             finally:
                 if connection is not None:
+                    # Upstream mpremote explicitly clears RTS before DTR on
+                    # Windows to avoid an unintended ESP reset on close.
                     try:
-                        connection.close()
+                        serial = getattr(connection, "serial", None)
+                        if serial is not None and serial.is_open:
+                            serial.rts = False
+                            serial.dtr = False
                     except Exception:
                         status = "MPS_FW_CLOSE"
+                    finally:
+                        try:
+                            connection.close()
+                        except Exception:
+                            status = "MPS_FW_CLOSE"
     return status, b"" if status else output
 
 

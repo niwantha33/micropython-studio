@@ -97,6 +97,7 @@ async function runFirmwareRead(port, code, kind, direct = false) {
             maxBuffer:kind==='backup'?16*1024*1024:128*1024,windowsHide:true},
         (error,out,stderr) => {
             if(error) reject(firmwareReadError(error,stderr,direct,kind));
+            else if (direct && String(stderr || '').trim()) reject(firmwareReadError({},stderr,direct,kind));
             else resolve(out);
         });
     });

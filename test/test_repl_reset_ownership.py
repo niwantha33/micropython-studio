@@ -45,12 +45,21 @@ class SerialResetOwnershipTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("firmware_probe", SRC / "firmware_probe.py")
         probe = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(probe)
-        for fault in ("", "connect", "entry", "execute", "stderr", "exit", "close"):
+        for fault in ("", "connect", "entry", "entry-exception", "execute", "stderr", "exit", "lines", "close"):
             calls = []
+
+            class Lines:
+                is_open = True
+
+                def __setattr__(self, name, value):
+                    calls.append((name, value))
+                    if fault == "lines":
+                        raise OSError("private line error")
 
             class Serial:
                 def __init__(self, port, baudrate, debug):
                     self.assert_args = (port, baudrate, debug)
+                    self.serial = Lines()
                     calls.append(("open", self.assert_args))
 
                 def connect(self):
@@ -60,6 +69,8 @@ class SerialResetOwnershipTests(unittest.TestCase):
 
                 def enter_raw_repl(self, soft_reset):
                     calls.append(("raw", soft_reset))
+                    if fault == "entry-exception":
+                        raise OSError("private raw entry error")
                     return fault != "entry"
 
                 def _exec_raw_no_exit(self, code, timeout, stream_stdout):
@@ -81,14 +92,17 @@ class SerialResetOwnershipTests(unittest.TestCase):
 
             status, data = probe.read_probe("COM29", "runtime", "print(1)", Serial)
             expected = {"": "", "connect": "MPS_FW_PORT_BUSY", "entry": "MPS_FW_RAW_ENTRY",
+                        "entry-exception": "MPS_FW_RAW_ENTRY",
                         "execute": "MPS_FW_RAW_EXEC", "stderr": "MPS_FW_RAW_EXEC",
-                        "exit": "MPS_FW_RAW_EXEC", "close": "MPS_FW_CLOSE"}
+                        "exit": "MPS_FW_RAW_EXEC", "lines": "MPS_FW_CLOSE", "close": "MPS_FW_CLOSE"}
             self.assertEqual(status, expected[fault])
             self.assertEqual(data, b"" if fault else b"private bytes")
             self.assertEqual(calls[-1], "close")
             if fault != "connect":
                 self.assertIn(("raw", False), calls)
-            if fault not in ("connect", "entry"):
+            if fault != "lines":
+                self.assertEqual(calls[-3:-1], [("rts", False), ("dtr", False)])
+            if fault not in ("connect", "entry", "entry-exception"):
                 self.assertIn(("exec", "print(1)", 15, False), calls)
                 self.assertIn("exit", calls)
         self.assertEqual(probe.read_probe("ws:secret", "runtime", "print(1)", None),
