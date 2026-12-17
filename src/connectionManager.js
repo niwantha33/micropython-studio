@@ -92,6 +92,7 @@ class ConnectionManager extends EventEmitter {
 
     async connect(portName, baudRate = 115200, options = {}) {
         assertAvailable();
+        if (require('./firmwareOperation').isSerialReservedForFirmware()) throw new Error('Wait for ESP firmware operation to finish.');
         if (/^wss?:/i.test(String(portName || '').trim())) {
             throw new Error('WebREPL is not a serial port. Open the WebREPL console instead.');
         }
@@ -106,6 +107,7 @@ class ConnectionManager extends EventEmitter {
             }
             try { await this._connectPromise; } catch (_) { /* retry the requested port */ }
         }
+        if (require('./firmwareOperation').isSerialReservedForFirmware()) throw new Error('Wait for ESP firmware operation to finish.');
         this._connectingPort = portName;
         const task = this._connectInternal(portName, baudRate, options);
         this._connectPromise = task;
@@ -503,7 +505,8 @@ class ConnectionManager extends EventEmitter {
         this.stopAutoResumeCheck();
         if (!this.daemonProcess) return;
         const daemon = this.daemonProcess;
-        if (daemon.exitCode !== null) return;
+        // Even an exited child can have a pending close event. The close
+        // handler releases our ownership state; do not return before it.
         // ChildProcess.killed only means a signal was sent. The Windows COM
         // handle is released on exit, so even a signalled child must be awaited.
         await new Promise((resolve, reject) => {
@@ -514,7 +517,9 @@ class ConnectionManager extends EventEmitter {
                 resolve();
             };
             const deadline = setTimeout(() => {
-                try { daemon.kill('SIGKILL'); } catch (_) {}
+                if (daemon.exitCode === null && daemon.signalCode == null) {
+                    try { daemon.kill('SIGKILL'); } catch (_) {}
+                }
                 forcedDeadline = setTimeout(() => {
                     daemon.removeListener('close', closed);
                     reject(new Error('Serial daemon did not exit; its COM handle may still be open.'));
@@ -522,8 +527,10 @@ class ConnectionManager extends EventEmitter {
             }, this.sharedSerial ? 5500 : 2500);
             daemon.once('close', closed);
             try {
-                if (this.sharedSerial && !daemon.stdin.destroyed) daemon.stdin.end();
-                else if (!daemon.killed) daemon.kill();
+                if (daemon.exitCode === null && daemon.signalCode == null) {
+                    if (this.sharedSerial && !daemon.stdin.destroyed) daemon.stdin.end();
+                    else if (!daemon.killed) daemon.kill();
+                }
             } catch (error) {
                 clearTimeout(deadline);
                 daemon.removeListener('close', closed);

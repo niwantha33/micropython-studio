@@ -2,10 +2,13 @@
 // Extension-host local lease across firmware entry points. Not a serial
 // driver lock and cannot prevent external tools from opening a port.
 let owner = null;
-function acquireFirmwareOperation() {
+let exclusiveSerial = false;
+function acquireFirmwareOperation(options = {}) {
     if (owner) return null;
     const token = Symbol('firmware-operation');
     owner = token;
-    return () => { if (owner === token) owner = null; };
+    exclusiveSerial = options.exclusiveSerial === true;
+    return () => { if (owner === token) { owner = null; exclusiveSerial = false; } };
 }
-module.exports = { acquireFirmwareOperation };
+function isSerialReservedForFirmware() { return exclusiveSerial; }
+module.exports = { acquireFirmwareOperation, isSerialReservedForFirmware };

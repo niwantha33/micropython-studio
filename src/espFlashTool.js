@@ -24,6 +24,9 @@ let activePanel = null;
 let activeProcess = null;
 let activeOperation = null;
 const { acquireFirmwareOperation } = require('./firmwareOperation');
+const { disconnectIdleShell, assertIdle } = require('./disconnectDeviceShell');
+const { samePort } = require('./devicePortSelection');
+const wsQueue = require('./wsQueue');
 
 // The old panel was hidden while firmware writes were frozen. Reopening it
 // must not weaken the host write policy or render untrusted USB/file text as HTML.
@@ -175,8 +178,19 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
     // Prevent overlapping modal confirmations and a second destructive action.
     let pendingConsent = false;
     const supportedChip = value => ['esp32','esp32s2','esp32s3','esp32c3'].includes(value);
-    const busy = () => connectionManager.isConnected || connectionManager.daemonProcess ||
-        connectionManager._connectPromise || vscode.debug.activeDebugSession;
+    const debugActive = () => !!vscode.debug.activeDebugSession;
+    const shellOwned = () => !!(connectionManager.isConnected || connectionManager.daemonProcess);
+    function checkHandoff(port) {
+        assertIdle(connectionManager, wsQueue, debugActive());
+        if (shellOwned() && !samePort(connectionManager.portName, port)) {
+            throw new Error('Shell owns a different device. Disconnect that device first.');
+        }
+        // A connected flag without a tracked daemon is not verified ownership.
+        if (connectionManager.isConnected && !connectionManager.daemonProcess) {
+            throw new Error('Shell connection state is inconsistent. Reload VS Code before flashing.');
+        }
+        return shellOwned() ? connectionManager.daemonProcess : null;
+    }
     // Message handler
     panel.webview.onDidReceiveMessage(async (message) => {
         if (activePanel !== panel || !message || typeof message.command !== 'string') return;
@@ -232,10 +246,9 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                     vscode.window.showWarningMessage('Choose a supported ESP32 chip and USB port first.');
                     break;
                 }
-                if (busy()) {
-                    vscode.window.showWarningMessage('Disconnect Device Shell and stop debugging before flashing.');
-                    break;
-                }
+                let shellOwner;
+                try { shellOwner = checkHandoff(settings.port); }
+                catch (error) { vscode.window.showWarningMessage(error.message); break; }
                 if (!erase && (settings.advanced || !Array.isArray(settings.rows) ||
                     !cleanText(settings.rows[0]?.path) ||
                     path.extname(settings.rows[0].path).toLowerCase() !== '.bin' ||
@@ -254,9 +267,9 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                         : 'Install firmware on ' + settings.port + ' (' + settings.chipType + ')?';
                     const layout = erase ? '' : settings.rows[0].offset + ' : ' + path.basename(settings.rows[0].path) + '\n';
                     const answer = await vscode.window.showWarningMessage(title,
-                        {modal:true,detail:layout+detail}, action);
+                        {modal:true,detail:layout+(shellOwner ? 'Studio will disconnect the idle Device Shell on this port before continuing.\n' : '')+detail}, action);
                     if (answer === action && activePanel === panel) {
-                        await runEsptool(settings, erase ? 'erase' : 'flash');
+                        await runEsptool(settings, erase ? 'erase' : 'flash', shellOwner);
                     }
                 } finally {
                     pendingConsent = false;
@@ -278,14 +291,15 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         }
     });
 
-    async function runEsptool(settings, action) {
+    async function runEsptool(settings, action, approvedShellOwner) {
         if (!espExpertFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); return; }
         if (activePanel !== panel) return;
         if (activeOperation) {
             vscode.window.showWarningMessage('A firmware operation is already in progress.');
             return;
         }
-        const release = acquireFirmwareOperation();
+        // Reserve Studio serial operations across handoff, backup and write.
+        const release = acquireFirmwareOperation({exclusiveSerial:true});
         if (!release) {
             vscode.window.showWarningMessage('Another firmware operation is in progress.');
             return;
@@ -295,9 +309,12 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         let staged;
         let writeStarted = false;
         let backup;
-        const guard = () => {
+        const guardCancelled = () => {
             if (operation.cancelled || activePanel !== panel) throw new Error('Firmware operation cancelled');
-            if (busy()) throw new Error('Studio Shell or debugger owns the port; disconnect first');
+        };
+        const guard = () => {
+            guardCancelled();
+            if (checkHandoff(settings.port)) throw new Error('Device Shell reopened during firmware operation.');
         };
         const setRunning = running => {
             if (activePanel === panel) panel.webview.postMessage({ type: 'processState', running });
@@ -328,6 +345,16 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         }
         setRunning(true);
         try {
+            guardCancelled();
+            const owner = checkHandoff(settings.port);
+            if (owner && owner !== approvedShellOwner) throw new Error('Shell connection changed after confirmation. Retry the firmware operation.');
+            if (owner) {
+                progress(0, 'Disconnecting Device Shell');
+                const result = await disconnectIdleShell(connectionManager, wsQueue, debugActive,
+                    async port => !operation.cancelled && activePanel === panel &&
+                        samePort(port, settings.port) && connectionManager.daemonProcess === owner);
+                if (result !== 'disconnected') throw new Error('Device Shell disconnect cancelled.');
+            }
             guard();
             python = getVenvPythonPath(getVenvPythonPathFolder());
             if (!fs.existsSync(python)) throw new Error('Run Setup Environment first');
@@ -844,7 +871,7 @@ function getWebviewContent(ports, initialSettings, writesAllowed) {
         </div>
     </header>
 
-    ${writesAllowed ? '<div class="policy-notice" role="status"><strong>Manual ESP firmware installation — hardware testing incomplete.</strong> Disconnect Shell and Debugger first. Select the exact chip, USB port and matching BIN. START installs firmware; erase is not required first. Erase removes all firmware and files and requires a separate recovery method.</div>' : '<div class="policy-notice" role="status"><strong>Flashing and erasing are disabled.</strong> You can prepare settings and choose a firmware file. Follow your board instructions to install firmware. Hardware safety testing is not complete.</div>'}
+    ${writesAllowed ? '<div class="policy-notice" role="status"><strong>Manual ESP firmware installation — hardware testing incomplete.</strong> Stop running code and debugging first. Studio disconnects an idle Shell on the selected port after confirmation. Select the exact chip, USB port and matching BIN. START installs firmware; erase is not required first. Erase removes all firmware and files and requires a separate recovery method.</div>' : '<div class="policy-notice" role="status"><strong>Flashing and erasing are disabled.</strong> You can prepare settings and choose a firmware file. Follow your board instructions to install firmware. Hardware safety testing is not complete.</div>'}
 
     <div class="container">
         <!-- Binary Files table -->

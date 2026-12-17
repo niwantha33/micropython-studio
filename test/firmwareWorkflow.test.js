@@ -78,10 +78,16 @@ function esp(root,failure,chip='esp32s3') {
     bytes.writeUInt16LE(failure==='wrong-chip' ? (ids[chip]===5?9:5) : ids[chip],12);fs.writeFileSync(bin,bytes);
     const offset=['esp32','esp32s2'].includes(chip)?'0x1000':'0x0';
     const context={extensionPath:root,globalStorageUri:{fsPath:root},globalState:{get:(_k,v)=>v}};
+    const shell={isConnected:['idle-shell','idle-erase','disconnect-failed','changed-owner','script','other-port'].includes(failure),
+        portName:failure==='other-port'?'COM23':failure==='busy'?null:'COM22',
+        daemonProcess:['busy','idle-shell','idle-erase','disconnect-failed','changed-owner','script','other-port'].includes(failure)?{}:null,
+        isScriptRunning:failure==='script',
+        async disconnect(){events.push('disconnect');if(failure!=='disconnect-failed'){this.daemonProcess=null;this.isConnected=false;}}};
     const mock={
         './firmwareReleasePolicy':require('../src/firmwareReleasePolicy'),
+        './wsQueue':{pending:failure==='queued'?1:0},
         vscode:{ViewColumn:{One:1},debug:{activeDebugSession:null},window:{createWebviewPanel:()=>panel,
-            showWarningMessage:async(_m,_o,button)=>failure==='consent'?undefined:button}},
+            showWarningMessage:async(_m,_o,button)=>{if(failure==='changed-owner')shell.daemonProcess={};return failure==='consent'?undefined:button;}}},
         './environmentUse':{
             execFile(_exe,_args,_opts,cb){cb(null,JSON.stringify([{port:'COM22',desc:'Fixture'}]));},
             spawn(_exe,args){
@@ -103,7 +109,7 @@ function esp(root,failure,chip='esp32s3') {
             }
         },
         './commonFxn':{getVenvPythonPathFolder:()=>root,getVenvPythonPath:()=>bin},
-        './connectionManager':{isConnected:false,daemonProcess:failure==='busy'?{}:null},
+        './connectionManager':shell,
         './firmwareIdentity':{
             scanUsb:async()=>failure==='usb'&&events.includes('write_flash')?[]:[device],
             usbIdentity:(_p,rows)=>rows[0]||null,
@@ -126,7 +132,7 @@ function esp(root,failure,chip='esp32s3') {
             assert.ok(!/id="btn-start"[^>]*disabled/.test(panel.webview.html));
             assert.ok(!/id="btn-erase"[^>]*disabled/.test(panel.webview.html));
             await handler({command:action,settings:{port:'COM22',chipType:chip,baudRate:'115200',advanced:failure==='advanced',rows:[{path:bin,offset:failure==='wrong-offset'?(offset==='0x0'?'0x1000':'0x0'):offset,enabled:true}]}});
-            if(!['busy','consent','advanced'].includes(failure)) await completion;
+            if(!['busy','consent','advanced','script','other-port','queued'].includes(failure)) await completion;
         }finally{dispose();}
     }};
 }
@@ -307,6 +313,22 @@ suite('Firmware workflow fault injection (host only)',()=>{
             }
             const erased=esp(root,undefined,'esp32c3');await erased.run('eraseFlash');
             assert.deepStrictEqual(erased.events,['probe1','backup','probe2','flash_id','write-started','erase_flash','write-observed']);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('ESP idle Shell handoff releases ownership before START or erase; active or changed owners block',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-handoff-'));
+        try{
+            for(const [fault,action] of [['idle-shell','startFlash'],['idle-erase','eraseFlash']]){
+                const f=esp(root,fault,'esp32c3');await f.run(action);
+                assert.strictEqual(f.events[0],'disconnect');
+                assert.ok(f.events.includes(action==='startFlash'?'write_flash':'erase_flash'));
+                assert.ok(f.events.includes('write-observed'));
+            }
+            for(const fault of ['disconnect-failed','changed-owner','script','other-port','queued']){
+                const f=esp(root,fault,'esp32c3');await f.run();
+                assert.ok(!f.events.includes('flash_id'),fault);
+                assert.ok(!f.events.includes('write_flash'),fault);
+            }
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
     test('ESP faults never become successful observations',async()=>{

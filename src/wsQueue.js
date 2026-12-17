@@ -96,6 +96,9 @@ class DeviceOperationQueue {
    * @returns {Promise<T>}
    */
   run(fn, label = '', runDirectIfConnected = false, targetPort) {
+    if (require('./firmwareOperation').isSerialReservedForFirmware()) {
+      return Promise.reject(new Error('Wait for ESP firmware operation to finish.'));
+    }
     let release;
     try { release = require('./environmentUse').beginUse(); }
     catch (error) { return Promise.reject(error); }

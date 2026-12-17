@@ -31,4 +31,4 @@ async function disconnectIdleShell(connection, queue, isDebugActive, confirm) {
     return 'disconnected';
 }
 
-module.exports = { disconnectIdleShell };
+module.exports = { disconnectIdleShell, assertIdle };
