@@ -11,10 +11,48 @@ const { writeNewLocal } = require('./fileRecovery');
 const URI_LIST = 'text/uri-list';
 const DEVICE_MIME = 'application/vnd.mps-guarded-transfer';
 const LEGACY_MIME = 'application/vnd.mps-device-file';
+const DRAG_TTL_MS = 5 * 60 * 1000;
+const MAX_DRAG_TICKETS = 32;
 
 function registerFileTransfers(context, { recovery, legacy, refresh }) {
-    let ticket = null;
+    const tickets = new Map();
     let busy = false;
+    function pruneTickets() {
+        const now = Date.now();
+        for (const [id, entry] of tickets) {
+            if (entry.expires <= now) tickets.delete(id);
+        }
+    }
+    function issueTicket(source, dataTransfer) {
+        pruneTickets();
+        while (tickets.size >= MAX_DRAG_TICKETS) tickets.delete(tickets.keys().next().value);
+        const id = randomBytes(16).toString('hex');
+        const entry = { expires: Date.now() + DRAG_TTL_MS };
+        try {
+            if (!source.length) throw new Error('Select at least one MCU file.');
+            entry.paths = source.map(item => {
+                if (item.isDirectory) throw new Error('Select MCU files, not folders, for download.');
+                return validatePath(item.devicePath);
+            });
+            assertUnique(entry.paths);
+            entry.session = recovery.capture();
+        } catch (error) {
+            // Preserve the precise readiness/selection error for the matching
+            // local drop without weakening the guarded transfer requirements.
+            entry.error = error.message;
+        }
+        tickets.set(id, entry);
+        dataTransfer.set(DEVICE_MIME, new vscode.DataTransferItem(id));
+    }
+    async function takeTicket(item) {
+        if (!item) throw new Error('Drag files from Device Files to the MCU download area.');
+        const id = await item.asString();
+        pruneTickets();
+        const entry = tickets.get(id);
+        if (!entry) throw new Error('Invalid or expired device drag. Drag again from Device Files.');
+        tickets.delete(id);
+        return entry;
+    }
     function notifyError(error) { void vscode.window.showErrorMessage('MCU transfer: ' + error.message); }
     async function exclusive(operation) {
         if (busy) { notifyError(new Error('Another transfer is active.')); return; }
@@ -151,25 +189,19 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
     const deviceController = {
         dragMimeTypes: [...legacy.dragMimeTypes, DEVICE_MIME],
         dropMimeTypes: [...legacy.dropMimeTypes, URI_LIST],
-        handleDrag(source, dataTransfer) {
-            // Keep legacy intra-device move behavior. The guarded local
-            // download path uses a separate, one-use in-memory ticket.
+        handleDrag(source, dataTransfer, token) {
+            if (token?.isCancellationRequested) return;
+            // Keep legacy moves independent from guarded download tickets.
             legacy.handleDrag(source, dataTransfer);
-            ticket = null;
-            try {
-                const paths = source.map(item => {
-                    if (item.isDirectory) throw new Error('Folder drag is not supported by guarded transfers.');
-                    return validatePath(item.devicePath);
-                });
-                assertUnique(paths);
-                ticket = { id: randomBytes(16).toString('hex'), paths, session: recovery.capture() };
-                dataTransfer.set(DEVICE_MIME, new vscode.DataTransferItem(ticket.id));
-            } catch (_) { /* legacy intra-device drag remains available */ }
+            issueTicket(source, dataTransfer);
         },
         async handleDrop(target, dataTransfer, token) {
             // Do not interpret a drag from the device tree as a host upload.
-            if (dataTransfer.get(LEGACY_MIME) || dataTransfer.get(DEVICE_MIME)) {
-                ticket = null;
+            if (token?.isCancellationRequested) return;
+            const guarded = dataTransfer.get(DEVICE_MIME);
+            if (dataTransfer.get(LEGACY_MIME) || guarded) {
+                if (guarded) tickets.delete(await guarded.asString());
+                if (token?.isCancellationRequested) return;
                 return legacy.handleDrop(target, dataTransfer, token);
             }
             const item = dataTransfer.get(URI_LIST);
@@ -187,10 +219,11 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         dropMimeTypes: [DEVICE_MIME],
         async handleDrop(_target, dataTransfer, token) {
             await exclusive(async () => {
-                const item = dataTransfer.get(DEVICE_MIME);
-                const captured = ticket;
-                ticket = null;
-                if (!item || !captured || await item.asString() !== captured.id) throw new Error('Invalid or expired device drag. Drag again from Device Files.');
+                if (token?.isCancellationRequested) return;
+                const captured = await takeTicket(dataTransfer.get(DEVICE_MIME));
+                if (token?.isCancellationRequested) return;
+                if (captured.error) throw new Error(captured.error);
+                recovery.assertSession(captured.session);
                 await download(captured.paths, captured.session, token);
             });
         }
@@ -208,7 +241,7 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         },
         dragAndDropController: localController
     });
-    context.subscriptions.push(localView,
+    context.subscriptions.push(localView, { dispose() { tickets.clear(); } },
         vscode.commands.registerCommand('micropython-ide.uploadFileCopies', item => exclusive(async () => {
             const session = recovery.capture();
             const folder = item?.devicePath ? targetFolder(item) :
