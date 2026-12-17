@@ -38,6 +38,28 @@ function assertRecoveryClear(record,action){
             ' and rename it by appending .recovered after reviewing the backup. Other writes are blocked.');
 }
 
+// A lone .tmp contains uncommitted staged bytes. Preserve it using the
+// existing guarded rename, never discard it. A .bak can be the sole copy
+// of a previous destination: its intended path is unknown, so stop.
+function planPackageRecovery(record){
+    const pending=record.entries.filter(e=>recoveryName.test(e.path));
+    if(!pending.length)return {operations:[],expected:record.entries};
+    if(pending.some(e=>e.type!=='file'||!/\.tmp$/i.test(e.path)))
+        throw Error('Unresolved MCU staging files: backup or non-file recovery artifact requires inspection. No package writes performed.');
+    let entries=record.entries;
+    const operations=[];
+    for(const entry of pending){
+        const to=entry.path+'.recovered';
+        if(!isRecoveryRename({kind:'rename',from:entry.path,to},entry)||
+            entries.some(e=>e.path.toLowerCase()===to.toLowerCase()))
+            throw Error('Unresolved MCU staging files: recovery destination conflicts. No package writes performed.');
+        operations.push({kind:'rename',entry,to});
+        entries=ordered(entries.map(e=>e.path===entry.path?{...e,path:to}:e));
+    }
+    validateEntries(entries);
+    return {operations,expected:entries};
+}
+
 function localFile(local,remote){
     assertPath(remote);
     const stat=fs.lstatSync(local);
@@ -178,7 +200,8 @@ async function protectMutation({connection,root,action,guard,backupFn=backupConn
     const sealed=await readRecord(backup.file);
     if(sealed.recordSha256!==backup.record.recordSha256)throw Error('Pre-operation backup changed');
     const deviceId=sealed.deviceId;
-    assertRecoveryClear(sealed,action);
+    const recovery=external?planPackageRecovery(sealed):null;
+    if(!external)assertRecoveryClear(sealed,action);
     const snapshot=snapshotFn||(()=>readSnapshot((op,p,offset)=>request(connection,op,p,offset,deviceId,guard),guard));
     const plan=external?null:planMutation(sealed,action);
     if(plan&&!plan.operations.length)return {status:'unchanged',backup};
@@ -187,11 +210,25 @@ async function protectMutation({connection,root,action,guard,backupFn=backupConn
     await journal(backup,'write-started');
     try{
         guard();
-        if(external)await external(deviceId);
-        else for(const op of plan.operations)await apply(connection,op,deviceId,guard);
+        if(external){
+            for(const op of recovery.operations){
+                guard();
+                await apply(connection,op,deviceId,guard);
+            }
+            if(recovery.operations.length){
+                guard();
+                if(!diffEntries(recovery.expected,await snapshot()).unchanged)
+                    throw Error('MCU staging recovery verification failed');
+                guard();
+            }
+            await external(deviceId);
+        }else for(const op of plan.operations)await apply(connection,op,deviceId,guard);
         guard();
         const final=await snapshot();
         if(plan&&!diffEntries(plan.expected,final).unchanged)throw Error('Filesystem verification failed');
+        if(external&&(final.some(e=>recoveryName.test(e.path))||
+            recovery.operations.some(op=>!same({...op.entry,path:op.to},final.find(e=>e.path===op.to)))))
+            throw Error('Package recovery artifacts not verified');
         const report=await fs.promises.open(path.join(backup.folder,'filesystem-after.json'),'wx',0o600);
         try{
             await report.writeFile(JSON.stringify({at:new Date().toISOString(),kind:action.kind,

@@ -542,6 +542,65 @@ suite('REG-04E automatic pre-mutation backup gate',()=>{
             assert.ok(!fs.existsSync(path.join(backup.folder,'write-observed.json')));
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
+    test('package installation automatically preserves orphan staging bytes before the runner',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-stage-'));
+        const tmp='/lib/.mps-'+'a'.repeat(24)+'.tmp';
+        const before=[...baseline,file(tmp,'interrupted package')];
+        const preserved=before.map(e=>e.path===tmp?{...e,path:tmp+'.recovered'}:e);
+        try{
+            const backup=await makeBackup(root,before);
+            let actual=before, calls=0, writes=0;
+            const result=await protectMutation({connection:{},root,guard,action:{kind:'package'},
+                backupFn:async()=>backup,snapshotFn:async()=>actual,
+                apply:async(_,op,id)=>{
+                    assert.strictEqual(id,deviceId);
+                    assert.strictEqual(op.entry.path,tmp);
+                    assert.strictEqual(op.to,tmp+'.recovered');
+                    assert.ok(fs.existsSync(path.join(backup.folder,'write-started.json')));
+                    actual=preserved;
+                    writes++;
+                },external:async id=>{
+                    assert.strictEqual(id,deviceId);
+                    assert.strictEqual(writes,1);
+                    assert.ok(actual.some(e=>e.path===tmp+'.recovered'));
+                    calls++;
+                }});
+            assert.strictEqual(result.status,'observed');
+            assert.strictEqual(calls,1);
+            assert.ok((await readRecord(backup.file)).entries.some(e=>e.path===tmp));
+            assert.ok(fs.existsSync(path.join(backup.folder,'write-observed.json')));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('automatic package recovery blocks backup artifacts, collisions and unverified renames',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-stage-fail-'));
+        const tmp='/lib/.mps-'+'a'.repeat(24)+'.tmp';
+        const before=[...baseline,file(tmp,'partial')];
+        try{
+            for(const entries of [
+                [...before,file(tmp.slice(0,-4)+'.bak','original')],
+                [...before,file(tmp+'.recovered','collision')],
+                [...baseline,dir(tmp)]
+            ]){
+                const backup=await makeBackup(root,entries);
+                await assert.rejects(protectMutation({connection:{},root,guard,action:{kind:'package'},
+                    backupFn:async()=>backup,snapshotFn:async()=>entries,
+                    apply:async()=>assert.fail('must not rename'),
+                    external:async()=>assert.fail('must not install')}),/Unresolved MCU staging/);
+                assert.ok(!fs.existsSync(path.join(backup.folder,'write-started.json')));
+            }
+            for(const scenario of ['lost','changed']){
+                const backup=await makeBackup(root,before);
+                let writes=0,calls=0;
+                await assert.rejects(protectMutation({connection:{},root,guard,action:{kind:'package'},
+                    backupFn:async()=>backup,snapshotFn:async()=>before,
+                    apply:async()=>{writes++;if(scenario==='lost')throw Error('lost');},
+                    external:async()=>{calls++;}}),/interrupted or unconfirmed/);
+                assert.strictEqual(writes,1);
+                assert.strictEqual(calls,0);
+                assert.ok(fs.existsSync(path.join(backup.folder,'write-unknown.json')));
+            }
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
     test('package runner receives pinned MCU identity only after durable backup and records observed result',async()=>{
         const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-backup-'));
         try{
