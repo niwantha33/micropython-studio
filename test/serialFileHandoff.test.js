@@ -32,6 +32,7 @@ function fixture() {
     };
     const queue = load('wsQueue.js', {
         './connectionManager': manager, './devicePortSelection': ports,
+        './firmwareOperation': require('../src/firmwareOperation'),
         './environmentUse': { beginUse: () => () => {} },
         fs: { existsSync() { return lock !== null; }, readFileSync() { return lock; } }
     }, {
@@ -83,6 +84,23 @@ suite('Serial file access and queued port handoff', () => {
         assert.throws(() => backendLaunchOptions(args, {}, { ...manager, suspendedReservation: null }, io, 123), /No acknowledged/);
         assert.throws(() => backendLaunchOptions(args, {}, { ...manager, sharedSerial: true }, io, 123), /No acknowledged/);
         assert.strictEqual(backendLaunchOptions(args, opts, { ...manager, isSuspended: false }, io, 123).env.MPS_SERIAL_HANDOFF, undefined);
+    });
+
+    test('ESP firmware reservation blocks queued serial work and releases it after completion', async () => {
+        const f = fixture();
+        const { acquireFirmwareOperation, isSerialReservedForFirmware } = require('../src/firmwareOperation');
+        const release = acquireFirmwareOperation({exclusiveSerial:true});
+        assert.ok(release);
+        try {
+            assert.strictEqual(isSerialReservedForFirmware(), true);
+            await assert.rejects(f.queue.run(async () => f.calls.push('unsafe'), 'Read File', false, 'COM7'), /ESP firmware operation/);
+            assert.deepStrictEqual(f.calls, []);
+            assert.strictEqual(f.queue.pending, 0);
+        } finally { release(); }
+        assert.strictEqual(isSerialReservedForFirmware(), false);
+        assert.strictEqual(await f.queue.run(async () => 'recovered', 'Read File', false, 'COM7'), 'recovered');
+        assert.deepStrictEqual(f.calls, ['suspend', 'resume']);
+        assert.strictEqual(f.queue.pending, 0);
     });
 
     test('same host PID cannot authorize a different suspension reservation', async () => {
