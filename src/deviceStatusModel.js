@@ -25,7 +25,8 @@ function deriveDeviceStatus({ port, firmware, connection = {}, queuePending = 0,
         'unverified', 'question', label + ' · Unverified', 'Selected transport only; no persistent connection evidence.');
     if (connecting && !owns) return result('connecting', 'sync~spin', label + ' · Connecting', 'Waiting for serial daemon acknowledgement.');
     if (!owns) return result('offline', 'debug-disconnect', label + ' · Shell closed', 'No matching active serial REPL. Cable presence is unknown.', true);
-    if (connection.isReconnecting || connection._resumePending || connection._suspendPending) return result(
+    if (connection.isReconnecting) return result('transition', 'sync~spin', label + ' · Reconnecting', 'Waiting for the same USB board. Keep it plugged in.');
+    if (connection._resumePending || connection._suspendPending) return result(
         'transition', 'sync~spin', label + ' · Transition', 'Waiting for serial ownership transition.');
     if (connection.isSuspended) return result('suspended', 'clock', label + ' · Suspended', 'REPL is suspended for another owner.', true);
     if (debugActive) return result('debug', 'debug-alt', label + ' · Debug session', 'Studio debug session active; debugger transport/paused state not verified.');

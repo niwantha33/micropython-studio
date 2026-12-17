@@ -396,6 +396,41 @@ class NativeUsbLifecycleTests(unittest.TestCase):
             ("dtr", False), ("rts", False), ("open", False, False)])
         self.assertFalse(daemon.suspended)
 
+    def test_usb_recovery_requires_original_identity_before_and_after_open(self):
+        mod = load_daemon()
+        for samples, expected, opened in [
+            ([None, "original", "original"], True, True),
+            (["changed"], False, False),
+            (["original", "changed"], False, True),
+            ([None, None], False, False)
+        ]:
+            with self.subTest(samples=samples):
+                daemon = mod.MpyDaemon("COM29")
+                daemon.native_usb_jtag = True
+                daemon.serial = self.RecordingPort()
+                daemon.running = True
+                daemon._connected_identity = "original"
+                events = []
+                daemon.send_event = lambda event, payload: events.append(event)
+                with patch.object(mod, "_usb_identity", side_effect=samples):
+                    self.assertEqual(daemon._try_reconnect(retries=2, delay=0), expected)
+                self.assertEqual(daemon.running, expected)
+                self.assertEqual(daemon.serial.is_open, expected)
+                self.assertEqual(("open", False, False) in daemon.serial.events, opened)
+                self.assertEqual(events, ["usb_recovery_started", "connected" if expected else "error"])
+
+    def test_usb_recovery_never_replays_partial_input(self):
+        mod = load_daemon()
+        daemon = mod.MpyDaemon("COM29")
+        daemon.serial = FakeSerial(daemon)
+        daemon.running = True
+        with patch.object(daemon.serial, "write", side_effect=OSError("lost")) as write, \
+                patch.object(daemon, "_try_reconnect", return_value=True) as recover:
+            with self.assertRaises(OSError):
+                daemon._paced_serial_write(b"main()")
+            write.assert_called_once_with(b"main()")
+            recover.assert_called_once()
+
     def test_reconnect_cannot_reclaim_suspended_port(self):
         mod = load_daemon()
         daemon = mod.MpyDaemon("COM29")

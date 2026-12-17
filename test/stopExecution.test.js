@@ -46,6 +46,29 @@ suite('Explicit Stop ordering', () => {
         await assert.rejects(existing.ensureStopped('COM8'), /Another REPL/);
         await assert.rejects(existing.ensureStopped('COM7',{sharedSerial:true}), /shared serial/);
     });
+    test('invalid selections never open a serial port', async () => {
+        const c = controller({status:'detached'}, null, {isConnected:false});
+        for (const port of ['  ', 'NOT_SET', ' ws://board', null]) {
+            await assert.rejects(c.ensureStopped(port), /USB/);
+        }
+        assert.deepStrictEqual(c.actions, []);
+    });
+    test('double Stop sends one interrupt and one Continue, then allows another Stop', async () => {
+        const c = controller({status:'paused', replPort:'COM7'});
+        await Promise.all([c.ensureStopped('COM7'), c.ensureStopped('com7')]);
+        assert.deepStrictEqual(c.actions, ['interrupt', 'continue']);
+        await c.ensureStopped('COM7');
+        assert.strictEqual(c.actions.length, 4);
+    });
+    test('failed Stop can be retried', async () => {
+        let attempts = 0;
+        const c = controller({status:'detached'}, () => {
+            if (++attempts === 1) throw new Error('Disconnected');
+        });
+        await assert.rejects(c.ensureStopped('COM7'), /Disconnected/);
+        await c.ensureStopped('COM7');
+        assert.strictEqual(attempts, 2);
+    });
     test('only releases a known debug pause after the REPL interrupt is delivered', async () => {
         let release;
         const c = controller({ status: 'paused', replPort: 'COM7' }, () => new Promise(r => { release = r; }));

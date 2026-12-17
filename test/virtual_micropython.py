@@ -87,15 +87,15 @@ class VirtualMicroPython:
                 self._rx.extend(b"R\x01" + self.window.to_bytes(2, "little"))
             elif data == b"\r\x02":
                 self.mode = "friendly"
-                self._rx.extend(b">>>")
+                self._rx.extend(b">>> ")
             elif b"\x03" in data and self.running:
                 self.running = False
                 if self.mode == "raw":
                     self._rx.extend(b"\x04KeyboardInterrupt\r\n\x04>")
                 else:
-                    self._rx.extend(b"KeyboardInterrupt\r\n>>>")
+                    self._rx.extend(b"KeyboardInterrupt\r\n>>> ")
             elif data == b"main.fxn()\r" and self.mode == "friendly":
                 self.running = True
             elif data == b"\r" and self.mode == "friendly":
-                self._rx.extend(b">>>")
+                self._rx.extend(b">>> ")
             return len(data)

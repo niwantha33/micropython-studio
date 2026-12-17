@@ -14,9 +14,28 @@ suite('Firmware-first debugger workflow', () => {
         assert.ok(!dbg.includes("id: 'upload'"));
         assert.ok(dbg.includes("micropython-ide.flashDebugFirmware"));
     });
-    test('REPL port and debugger port must be different', () => {
+    test('REPL port and debugger port must be different', async () => {
         assert.ok(dbg.includes("candidate.toUpperCase() === replPort.toUpperCase()"));
-        assert.ok(dbg.includes("debugger requires the OTHER COM port"));
+        const errors = [];
+        const window = {
+            showQuickPick: async () => ({id: 'connect'}),
+            showInputBox: async options => {
+                assert.match(options.validateInput(' com5 '), /Shell port.*other USB port/);
+                assert.strictEqual(options.validateInput('COM6'), null);
+                return ' com5 ';
+            },
+            showErrorMessage: message => errors.push(message)
+        };
+        const source = dbg.slice(dbg.indexOf('async function startDebugger('), dbg.indexOf('function getHtml(buildInfo)'));
+        const start = require('vm').runInNewContext(source + '\nstartDebugger', {
+            vscode: {window},
+            require() { throw new Error('Rejected port must not reach the board'); },
+            openDebuggerPanel() { throw new Error('Rejected port must not open the debugger'); }
+        });
+        await start({}, 'COM5', 'python');
+        await start({}, 'COM5', 'python', async () => 'com5');
+        assert.strictEqual(errors.length, 2);
+        for (const message of errors) assert.match(message, /different USB port/);
     });
     test('firmware command uses validated download routes, never flashes or overwrites boot.py', () => {
         const start = ext.indexOf("registerCommand('micropython-ide.flashDebugFirmware'");

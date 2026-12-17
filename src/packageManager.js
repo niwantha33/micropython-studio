@@ -1,4 +1,11 @@
 const vscode = require('vscode');
+function installing(task) {
+    return vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification,
+        title: 'Installing package on the board… Keep it connected.',
+        cancellable: false
+    }, task);
+}
 const https = require('https');
 const path = require('path');
 const { execFile } = require('./environmentUse');
@@ -61,7 +68,7 @@ async function fetchXBeePackageIndex() {
  */
 async function openPackageManager(context, currentDevicePort, runProcess, isXBee = false, outputChannel, protect) {
     if (!currentDevicePort) {
-        vscode.window.showWarningMessage('No device connected. Please connect a device and run "Refresh Device Files" first.');
+        vscode.window.showWarningMessage('[1] Plug in your board. [2] Click Detect & Connect Board. [3] Choose Install Package.');
         return;
     }
 
@@ -118,7 +125,7 @@ async function openPackageManager(context, currentDevicePort, runProcess, isXBee
             const venvPython = getVenvPythonPath(venvFolder);
 
             const answer = await vscode.window.showWarningMessage(
-                `Ready to install "${selected.pkgName}" on device? A verified pre-install backup is required.`,
+                `Ready to install "${selected.pkgName}" on ${redactDevicePort(currentDevicePort)}? Studio must verify a backup first.`,
                 { modal: true },
                 'Install Now',
                 'Cancel'
@@ -141,7 +148,7 @@ async function openPackageManager(context, currentDevicePort, runProcess, isXBee
             try {
                 if (typeof protect !== 'function') throw new Error('Verified backup gate unavailable; package installation blocked.');
                 const result=await protect(currentDevicePort,{kind:'package'},async deviceId=>{
-                    const code=await waitForProcess(runProcess,venvPython,[...mipArgs,'--expected-device-id',deviceId]);
+                    const code=await installing(() => waitForProcess(runProcess,venvPython,[...mipArgs,'--expected-device-id',deviceId]));
                     assertSuccessfulExit(code, 'Package ' + selected.pkgName);
                 });
                 if (result.status==='cancelled') {
@@ -149,6 +156,7 @@ async function openPackageManager(context, currentDevicePort, runProcess, isXBee
                     return;
                 }
                 operation.success('Installed ' + selected.pkgName + ' on ' + redactDevicePort(currentDevicePort));
+                void vscode.window.showInformationMessage('Installed ' + selected.pkgName + '.');
             } catch (error) {
                 operation.fail(error);
                 vscode.window.showErrorMessage('Package installation failed: ' + error.message);
@@ -346,11 +354,12 @@ async function openCircuitPythonPackageManager(deviceCodeDir, runProcess, findDr
         'Package install', selected.pkgName + ' → ' + targetLabel);
     try {
         const code = await wsQueue.run(
-            () => waitForProcess(runProcess, circup, circupArgs),
+            () => installing(() => waitForProcess(runProcess, circup, circupArgs)),
             'Install CircuitPython Package'
         );
         assertSuccessfulExit(code, 'Package ' + selected.pkgName);
         operation.success('Installed ' + selected.pkgName + ' on ' + targetLabel);
+        void vscode.window.showInformationMessage('Installed ' + selected.pkgName + '.');
         // Post-install sync or refresh is only allowed after an actual exit 0.
         if (typeof onAfterInstall === 'function') {
             try { await onAfterInstall(code); }

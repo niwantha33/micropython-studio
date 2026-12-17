@@ -113,6 +113,7 @@ async function openDeviceTerminal(_context, devicePort) {
 
     const listeners = [
         ['data', onData], ['connected', onConnected],
+        ['reconnecting', () => emit(terminalNotice('Reconnecting… Plug the same board back in.'))],
         ['disconnected', onDisconnected], ['error', onError],
         ['run-started', onRunStarted], ['run-finished', onRunFinished],
     ];

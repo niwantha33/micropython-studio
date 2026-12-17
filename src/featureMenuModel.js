@@ -1,5 +1,6 @@
 'use strict';
 
+const { hints } = require('./studioActions');
 const prefix = 'micropython-ide.';
 const groups = {
     "Project": [
@@ -97,6 +98,7 @@ const groupIcons = {
     "AI & Help": "hubot"
 };
 const quickActions = [
+    { id: 'showDeviceConnectionStatus', label: 'Connection Status', icon: 'radio-tower' },
     {
         "id": "createNewProject",
         "label": "New Project",
@@ -109,7 +111,7 @@ const quickActions = [
     },
     {
         "id": "refreshMcuFolder",
-        "label": "Detect / Select Device",
+        "label": "Detect & Connect Board",
         "icon": "plug"
     },
     {
@@ -119,7 +121,7 @@ const quickActions = [
     },
     {
         "id": "openShell",
-        "label": "Shell / REPL",
+        "label": "Open Shell / REPL",
         "icon": "terminal"
     },
     {
@@ -137,6 +139,12 @@ const quickActions = [
         "label": "Stop Script",
         "icon": "debug-stop"
     },
+    {
+        id: 'hardResetDevice', label: 'Reset Board…', icon: 'debug-restart'
+    },
+    { id: 'installPackage', label: 'Install Package…', icon: 'package' },
+    { id: 'configureDebugAdapter', label: 'Choose Debug Port…', icon: 'plug' },
+    { id: 'disconnectDeviceShell', label: 'Disconnect Shell', icon: 'debug-disconnect' },
     {
         "id": "openDeviceDashboard",
         "label": "Device Dashboard",
@@ -206,7 +214,7 @@ function buildCatalog(commands) {
             entries.push({
                 id, group, title: command.title.replace(/^MicroPython: /, ''),
                 icon: command.icon, scope: route?.label || '',
-                hint: route?.hint || command.title,
+                hint: route?.hint || hints[id] || command.title,
                 target: route?.command || command.command
             });
         }

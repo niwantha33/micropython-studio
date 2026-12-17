@@ -67,6 +67,7 @@ class ConnectionManager extends EventEmitter {
         this.portName = null;
         this.sharedSerial = false;
         this._sharedResetRequired = new Set();
+        this.isReconnecting = false;
         this.isConnected = false;
         
         this.daemonProcess = null;
@@ -243,6 +244,12 @@ class ConnectionManager extends EventEmitter {
 
     _handleDaemonMessage(msg, resolve, reject, connected) {
         switch (msg.type) {
+            case 'usb_recovery_started':
+                if (connected && !this.sharedSerial) {
+                    this.isReconnecting = true;
+                    this.emit('reconnecting');
+                }
+                break;
             case 'connected':
                 // Windows venv redirectors can have a different PID from the
                 // actual Python interpreter that owns the serial lock.
@@ -255,6 +262,7 @@ class ConnectionManager extends EventEmitter {
                 }
                 this.daemonOwnerPid = msg.daemon_pid;
                 logMsg(`[ConnectionManager] Received 'connected' event from daemon`);
+                this.isReconnecting = false;
                 this.isConnected = true;
                 this.isSuspended = false;
                 this.emit('connected', msg.port);
@@ -479,6 +487,7 @@ class ConnectionManager extends EventEmitter {
         }
         this.isScriptRunning = false;
         this._rejectForegroundStart(error);
+        this.isReconnecting = false;
         this.isConnected = false;
         this.isSuspended = false;
         this._rejectPendingTransitions(error);
@@ -761,6 +770,7 @@ except Exception as e:
      * Writes user terminal input to the device
      */
     async write(data) {
+        if (this.isReconnecting) throw new Error('USB reconnecting. Wait for Shell and try again.');
         if (!this.isConnected || !this.daemonProcess) return;
         
         const b64 = Buffer.isBuffer(data) ? data.toString('base64') : Buffer.from(data).toString('base64');
@@ -772,6 +782,7 @@ except Exception as e:
     }
 
     async interrupt() {
+        if (this.isReconnecting) throw new Error('USB reconnecting. Wait for Shell and try again.');
         if (!this.isConnected || !this.daemonProcess || this.isSuspended)
             throw new Error('USB REPL is not available for Stop.');
         const id = this._nextReqId++;
@@ -830,6 +841,7 @@ except Exception as e:
      * Executes code programmatically via raw paste in the background daemon.
      */
     async runCodeSilently(codeString, executionTimeout) {
+        if (this.isReconnecting) throw new Error('USB reconnecting. Wait for Shell and try again.');
         if (!this.isConnected || !this.daemonProcess) throw new Error('Not connected');
         if (this.isScriptRunning || this._foregroundPending) {
             throw new Error('MCU program is running. Press Ctrl+C in Shell before probing or transferring files.');
@@ -865,6 +877,7 @@ except Exception as e:
      * Executes code in the foreground terminal (streams output, supports infinite loops).
      */
     async runInTerminal(codeString) {
+        if (this.isReconnecting) throw new Error('USB reconnecting. Wait for Shell and try again.');
         if (!this.isConnected || !this.daemonProcess || this.isSuspended)
             throw new Error('USB REPL is not connected or is busy.');
         if (this.isScriptRunning || this._foregroundPending)
