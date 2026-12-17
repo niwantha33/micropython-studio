@@ -16,10 +16,12 @@ function writeNewLocal(file, bytes) {
     } finally { fs.closeSync(fd); }
 }
 
-function assertTransferReady(scope, connection, { disposed, trusted, debugActive }) {
+function assertTransferReady(scope, connection, { disposed, trusted, debugActive }, { deviceOnlyPackage = false } = {}) {
     if (disposed) throw new Error('File recovery is closed. Reload the project.');
     if (!trusted) throw new Error('Trust this workspace before MCU transfers.');
-    if (scope.firmware !== 'MicroPython' || !scope.configPath) {
+    // Package installs target the verified connected MCU, not local project files.
+    // All project-bound transfers retain the configured-project requirement.
+    if (scope.firmware !== 'MicroPython' || (!scope.configPath && !deviceOnlyPackage)) {
         throw new Error('Open a configured MicroPython project before MCU transfers.');
     }
     if (!scope.port || /^(ws:|wss:|tcp:)/i.test(scope.port)) {
@@ -47,9 +49,9 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
     let observedScope = { ...getSelection() };
     const invalidate = () => { generation++; };
     for (const event of ['connected', 'disconnected', 'run-started']) connection.on(event, invalidate);
-    function assertSession(session) {
+    function assertSession(session, deviceOnlyPackage = session?.deviceOnlyPackage === true) {
         const scope = getSelection();
-        assertTransferReady(scope, connection, { disposed, trusted: vscode.workspace.isTrusted, debugActive: !!vscode.debug.activeDebugSession });
+        assertTransferReady(scope, connection, { disposed, trusted: vscode.workspace.isTrusted, debugActive: !!vscode.debug.activeDebugSession }, { deviceOnlyPackage });
         if (session && (session.generation !== generation || session.daemon !== connection.daemonProcess ||
             !sameScope(session.scope, scope))) throw new Error('Selected device or project changed.');
         return scope;
@@ -59,10 +61,10 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
         if (!sameScope(observedScope, next)) invalidate();
         observedScope = next;
     }
-    function capture() {
-        const scope = assertSession();
+    function capture(deviceOnlyPackage = false) {
+        const scope = assertSession(undefined, deviceOnlyPackage);
         observedScope = { ...scope };
-        return { scope: { ...scope }, generation, daemon: connection.daemonProcess };
+        return { scope: { ...scope }, generation, daemon: connection.daemonProcess, deviceOnlyPackage };
     }
     function run(session, label, operation) {
         return queue.run(async () => {
@@ -282,7 +284,8 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
         if (busy) throw new Error('Another backup or recovery operation is active');
         busy = true;
         try {
-            const session = capture();
+            const deviceOnlyPackage = action?.kind === 'package' && typeof external === 'function';
+            const session = capture(deviceOnlyPackage);
             const { assertProtectedTarget, protectMutation } = require('./protectedFileMutation');
             assertProtectedTarget(session.scope, port);
             if (external && connection.sharedSerial) throw new Error('Package installation requires the normal USB Shell; disconnect shared debugger first.');
