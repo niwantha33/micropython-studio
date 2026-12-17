@@ -160,6 +160,7 @@ class SerialPackageHandshakeTests(unittest.TestCase):
         import contextlib
         import hashlib
         import io
+        import os
 
         uid = b"synthetic-c3"
         expected = hashlib.sha256(uid).hexdigest()
@@ -177,8 +178,18 @@ class SerialPackageHandshakeTests(unittest.TestCase):
             destination = root / "lib"
             target = destination / "hashlib"
             native_imports = []
+            def local(remote):
+                return root / remote.lstrip("/")
+            # Simulate the board filesystem; test works on Windows as well.
+            device_os = types.SimpleNamespace(
+                stat=lambda p: os.stat(local(p)),
+                mkdir=lambda p: os.mkdir(local(p)),
+                rename=lambda a, b: os.rename(local(a), local(b)),
+                remove=lambda p: os.remove(local(p)))
 
             def import_module(name, *args, **kwargs):
+                if name == "os":
+                    return device_os
                 if name == "machine":
                     return machine
                 if name == "hashlib":
@@ -187,7 +198,8 @@ class SerialPackageHandshakeTests(unittest.TestCase):
                     return hashlib if not sys.path or not (target / "__init__.py").exists() else shadow
                 return real_import(name, *args, **kwargs)
 
-            namespace = {"__builtins__": dict(vars(builtins), __import__=import_module)}
+            namespace = {"__builtins__": dict(vars(builtins), __import__=import_module,
+                                              open=lambda p, *a, **kw: builtins.open(local(p), *a, **kw))}
             conn = Mock()
             conn.enter_raw_repl.return_value = True
             def execute(code, **kwargs):
@@ -199,7 +211,7 @@ class SerialPackageHandshakeTests(unittest.TestCase):
             conn._exec_raw_no_exit.side_effect = execute
             try:
                 with patch.object(self.backend, "SerialConnection", return_value=conn):
-                    self.backend._push_protected_package("COM29", source, str(destination), expected)
+                    self.backend._push_protected_package("COM29", source, "/lib", expected)
                 for name in ("__init__.py", "_sha256.py"):
                     self.assertEqual((target / name).read_bytes(), (source / "hashlib" / name).read_bytes())
                 self.assertTrue(native_imports)
