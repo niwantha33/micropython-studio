@@ -175,7 +175,12 @@ async function getValidDevicePort(resource) {
     }
 
     const configuredCodeDir = await getConfigValue(configPath, 'filePath', 'deviceCodeDir');
-    const deviceFirmware = await getConfigValue(configPath, 'device', 'device_firmware');
+    const savedFirmware = await getConfigValue(configPath, 'device', 'device_firmware');
+    // Legacy project files use "Micropython". Normalize known spellings
+    // before strict runtime and guarded-transfer checks; preserve unknowns.
+    const firmwareKey = String(savedFirmware || '').trim().toLowerCase();
+    const deviceFirmware = firmwareKey === 'micropython' ? 'MicroPython' :
+        firmwareKey === 'circuitpython' ? 'CircuitPython' : savedFirmware;
     // CircuitPython uses a real USB drive path. Never reinterpret E:\\ as
     // a MicroPython project main/ folder during source-path recovery.
     if (deviceFirmware === 'CircuitPython') {
