@@ -291,6 +291,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             if (external && connection.sharedSerial) throw new Error('Package installation requires the normal USB Shell; disconnect shared debugger first.');
             const answer = await vscode.window.showWarningMessage(
                 'Before ' + action.kind + ', Studio must save a verified full MCU filesystem backup on this PC. ' +
+                (action.kind === 'package' ? 'Interrupted staging .tmp files will be preserved as .recovered before installation. ' : '') +
                 'Confirm the selected USB MCU is idle. Auto file sync will stop. Do not use Shell, reset or disconnect. ' +
                 'Backups may contain credentials and are not encrypted. If backup fails, the operation is blocked.',
                 { modal: true }, 'Back Up and Continue');
