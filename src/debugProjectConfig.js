@@ -5,7 +5,7 @@ const path = require('path');
 const { findProjectRoot } = require('./refreshSettings');
 const { getConfigValue } = require('./commonFxn');
 const { normalizeSerialPort, isSavedUsbPort } = require('./devicePortSelection');
-const { chooseDebugAdapter } = require('./debugAdapterConfig');
+const { chooseDebugAdapter, isEsp32C3Board } = require('./debugAdapterConfig');
 
 const DEBUG_TYPE = 'micropython-studio';
 
@@ -55,4 +55,19 @@ async function resolveDebugPort(folder, replPort, explicitPort = '', forcePicker
     });
 }
 
-module.exports = { defaultAttachConfiguration, findDebugCfgPath, resolveReplPort, resolveDebugPort };
+// The project board and saved native USB identity select the default route,
+// not a stale dedicated COM setting. Actual shared firmware support is
+// checked by the shared transport handshake before attaching.
+async function resolveStartDebugTransport(folder, runtimePort) {
+    const replPort = await resolveReplPort('', runtimePort, folder);
+    const cfg = await findDebugCfgPath(folder);
+    const board = cfg ? await getConfigValue(cfg, 'device', 'mcu') : '';
+    const identity = cfg ? await getConfigValue(cfg, 'device', 'deviceId') : '';
+    return {
+        replPort,
+        shared: Boolean(replPort && isEsp32C3Board(board) &&
+            String(identity || '').trim().toLowerCase() === '303a:1001')
+    };
+}
+
+module.exports = { defaultAttachConfiguration, findDebugCfgPath, resolveReplPort, resolveDebugPort, resolveStartDebugTransport };
