@@ -2083,15 +2083,15 @@ function activate(context) {
                 },
                 {
                     label: '$(tools) ESP Flash Download Tool',
-                    description: 'Choose ESP32 chip, COM port and binary — writing is disabled',
+                    description: 'Install or erase ESP32 firmware manually',
                     type: 'esp-flash'
                 },
                 {
-                    label: '$(shield) Install or erase firmware',
-                    description: 'Not available — use the board instructions',
+                    label: '$(shield) Install other firmware',
+                    description: 'Use the board instructions',
                     type: 'blocked'
                 }
-            ], { title: 'Firmware Manager • Choose what you need', placeHolder: 'Select your board next. Flashing and erasing are disabled.' });
+            ], { title: 'Firmware Manager • Choose what you need', placeHolder: 'Download firmware, open ESP Flash Tool or recover files.' });
             if (!pick) return;
             if (pick.type === 'recovery') {
                 try {

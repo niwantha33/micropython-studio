@@ -174,7 +174,8 @@ disconnected targets rather than fall back to unprotected writes; package
 installation needs normal USB Shell, not an active shared-serial debugger.
 Direct Shell/user scripts, external CLI, CircuitPython drive/Web Workflow and
 independent WebREPL console transfers are outside this automatic-backup
-guarantee. Firmware flash/erase remain disabled. Hardware qualification is
+guarantee. The manual ESP Flash Tool is enabled in main for hardware testing;
+Pico writes and public release approval remain blocked. Hardware qualification is
 still required; interrupted operations may leave partial changes and staging
 files. Review the retained backup and journal before retrying.
 

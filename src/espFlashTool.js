@@ -7,7 +7,7 @@
  */
 
 const vscode = require('vscode');
-const { destructiveFirmwareAllowed, requireDestructiveFirmwareAllowed, BLOCKED_MESSAGE } = require('./firmwareReleasePolicy');
+const { espExpertFirmwareAllowed, requireEspExpertFirmwareAllowed, BLOCKED_MESSAGE } = require('./firmwareReleasePolicy');
 const { execFile, spawn } = require('./environmentUse');
 const path = require('path');
 const fs = require('fs');
@@ -114,7 +114,7 @@ function scanComPorts(context) {
  * @param {string|null} currentDevicePort
  */
 async function openEspFlashTool(context, outputChannel, currentDevicePort) {
-    // Opening a configuration panel is not a flash operation. The shipped
+    // Opening a configuration panel is not a flash operation. The ESP-specific
     // policy is still enforced at every host mutation entry and writer.
     if (activePanel) {
         activePanel.reveal(vscode.ViewColumn.One);
@@ -157,7 +157,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
     let portsList = [];
     try { portsList = await scanComPorts(context); } catch (_) { /* Environment not ready. */ }
     if (activePanel !== panel) return;
-    panel.webview.html = getWebviewContent(portsList, settings, destructiveFirmwareAllowed());
+    panel.webview.html = getWebviewContent(portsList, settings, espExpertFirmwareAllowed());
 
     // Helper functions to communicate with the webview
     function sendLog(text) {
@@ -172,6 +172,11 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         }
     }
 
+    // Prevent overlapping modal confirmations and a second destructive action.
+    let pendingConsent = false;
+    const supportedChip = value => ['esp32','esp32s2','esp32s3','esp32c3'].includes(value);
+    const busy = () => connectionManager.isConnected || connectionManager.daemonProcess ||
+        connectionManager._connectPromise || vscode.debug.activeDebugSession;
     // Message handler
     panel.webview.onDidReceiveMessage(async (message) => {
         if (activePanel !== panel || !message || typeof message.command !== 'string') return;
@@ -217,34 +222,47 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 break;
             }
 
-            case 'startFlash': {
-                if (!destructiveFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); break; }
-                // This is an explicitly unmanaged expert path, not a verified release installer.
+            case 'startFlash':
+            case 'eraseFlash': {
+                if (!espExpertFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); break; }
+                if (activeOperation || pendingConsent) break;
                 const settings = message.settings;
-                if (activeOperation || !settings || !Array.isArray(settings.rows)) break;
-                const rows = settings.advanced ? settings.rows.filter(row => row.enabled && row.path.trim()) : settings.rows.slice(0, 1);
-                const layout = rows.map(row => row.offset + ' : ' + path.basename(row.path)).join('\n');
-                const confirm = await vscode.window.showWarningMessage(
-                    'Manual UNVERIFIED firmware flash on ' + settings.port + ' (' + settings.chipType + ')\n' +
-                    layout + '\nVerify exact board, firmware type, image checksum and offsets against the publisher instructions. Raw REPL can interrupt running code; use an idle board. ' +
-                    'This can replace debugger firmware and affect device files. Studio requires a verified unencrypted host filesystem backup that may contain credentials.',
-                    { modal: true }, 'Flash Unverified Binary');
-                if (confirm === 'Flash Unverified Binary') await runEsptool(settings, 'flash');
-                break;
-            }
-
-            case 'eraseFlash':
-                if (!destructiveFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); break; }
-                if (!message.settings || !serialPort(message.settings.port)) break;
-                const confirm = await vscode.window.showWarningMessage(
-                    `Erase flash on device at ${message.settings.port}? This will erase all firmware and files on the chip. Studio requires a readable idle runtime and verified unencrypted filesystem backup first; firmware image itself is not backed up.`,
-                    { modal: true },
-                    'Erase Now'
-                );
-                if (confirm === 'Erase Now') {
-                    await runEsptool(message.settings, 'erase');
+                const erase = message.command === 'eraseFlash';
+                if (!settings || !serialPort(settings.port) || !supportedChip(settings.chipType)) {
+                    vscode.window.showWarningMessage('Choose a supported ESP32 chip and USB port first.');
+                    break;
+                }
+                if (busy()) {
+                    vscode.window.showWarningMessage('Disconnect Device Shell and stop debugging before flashing.');
+                    break;
+                }
+                if (!erase && (settings.advanced || !Array.isArray(settings.rows) ||
+                    !cleanText(settings.rows[0]?.path) ||
+                    path.extname(settings.rows[0].path).toLowerCase() !== '.bin' ||
+                    typeof settings.rows[0].offset !== 'string' ||
+                    !/^0x[0-9a-f]{1,8}$/i.test(settings.rows[0].offset))) {
+                    vscode.window.showWarningMessage('Choose one firmware BIN file and the correct flash address in simple mode.');
+                    break;
+                }
+                pendingConsent = true;
+                try {
+                    const action = erase ? 'Erase Now' : 'Flash Unverified Binary';
+                    const detail = erase
+                        ? 'This deletes all firmware and files. Studio cannot flash a blank board using this backup-protected workflow. Have a separate bootloader recovery method ready. A readable MicroPython runtime and verified host filesystem backup are required. The old firmware image is not backed up.'
+                        : 'Check the exact board, firmware checksum and flash address against the publisher instructions. Use an idle board. Studio will back up device files, check the chip, write the BIN and verify the result. The host backup is unencrypted and may contain credentials. Physical qualification is incomplete.';
+                    const title = erase ? 'Erase all flash on ' + settings.port + ' (' + settings.chipType + ')?'
+                        : 'Install firmware on ' + settings.port + ' (' + settings.chipType + ')?';
+                    const layout = erase ? '' : settings.rows[0].offset + ' : ' + path.basename(settings.rows[0].path) + '\n';
+                    const answer = await vscode.window.showWarningMessage(title,
+                        {modal:true,detail:layout+detail}, action);
+                    if (answer === action && activePanel === panel) {
+                        await runEsptool(settings, erase ? 'erase' : 'flash');
+                    }
+                } finally {
+                    pendingConsent = false;
                 }
                 break;
+            }
 
             case 'stopProcess':
                 if (activeOperation) {
@@ -261,7 +279,8 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
     });
 
     async function runEsptool(settings, action) {
-        if (!destructiveFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); return; }
+        if (!espExpertFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); return; }
+        if (activePanel !== panel) return;
         if (activeOperation) {
             vscode.window.showWarningMessage('A firmware operation is already in progress.');
             return;
@@ -278,14 +297,14 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         let backup;
         const guard = () => {
             if (operation.cancelled || activePanel !== panel) throw new Error('Firmware operation cancelled');
-            if (connectionManager.isConnected || vscode.debug.activeDebugSession) throw new Error('Studio REPL or debugger became active');
+            if (busy()) throw new Error('Studio Shell or debugger owns the port; disconnect first');
         };
         const setRunning = running => {
             if (activePanel === panel) panel.webview.postMessage({ type: 'processState', running });
         };
         const log = text => { if (activePanel === panel) sendLog(text); };
         const progress = (percent, status) => { if (activePanel === panel) sendProgress(percent, status); };
-        const python = getVenvPythonPath(getVenvPythonPathFolder());
+        let python;
         function phase(args, timeout) {
             guard();
             return new Promise((resolve, reject) => {
@@ -310,6 +329,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         setRunning(true);
         try {
             guard();
+            python = getVenvPythonPath(getVenvPythonPathFolder());
             if (!fs.existsSync(python)) throw new Error('Run Setup Environment first');
             if (!settings || typeof settings.port !== 'string' ||
                 !/^(COM[1-9][0-9]*|\/dev\/[A-Za-z0-9_./:-]+)$/i.test(settings.port) ||
@@ -341,8 +361,8 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 await phase([...base, 'flash_id'], 90000);
                 await checkUsb();
                 await journal(backup,'write-started');
-                guard();
-                requireDestructiveFirmwareAllowed();
+                await checkUsb();
+                requireEspExpertFirmwareAllowed();
                 writeStarted = true;
                 await phase([...base, 'erase_flash'], 300000);
                 await journal(backup,'write-observed');
@@ -369,14 +389,16 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             if (crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest) throw new Error('Staged image changed');
             progress(20, 'Writing firmware');
             await journal(backup,'write-started');
-            guard();
-            requireDestructiveFirmwareAllowed();
+            await checkUsb();
+            requireEspExpertFirmwareAllowed();
             writeStarted = true;
-            await phase([...base, 'write_flash', '-z', '--flash_size', 'detect', row.offset, file], 600000);
+            // Preserve the publisher image header rather than rewriting it.
+            // Use the same flash-size policy for write and independent verify.
+            await phase([...base, 'write_flash', '-z', '--flash_size', 'keep', row.offset, file], 600000);
             await checkUsb();
             progress(75, 'Verifying flash bytes');
             if (crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest) throw new Error('Staged image changed');
-            await phase([...base, 'verify_flash', '--flash_size', 'detect', row.offset, file], 600000);
+            await phase([...base, 'verify_flash', '--flash_size', 'keep', row.offset, file], 600000);
             await checkUsb();
             progress(90, 'Checking runtime identity');
             const after = await probeRuntime(settings.port, original, guard);
@@ -822,7 +844,7 @@ function getWebviewContent(ports, initialSettings, writesAllowed) {
         </div>
     </header>
 
-    ${writesAllowed ? '' : '<div class="policy-notice" role="status"><strong>Flashing and erasing are disabled.</strong> You can prepare settings and choose a firmware file. Follow your board instructions to install firmware. Hardware safety testing is not complete.</div>'}
+    ${writesAllowed ? '<div class="policy-notice" role="status"><strong>Manual ESP firmware installation — hardware testing incomplete.</strong> Disconnect Shell and Debugger first. Select the exact chip, USB port and matching BIN. START installs firmware; erase is not required first. Erase removes all firmware and files and requires a separate recovery method.</div>' : '<div class="policy-notice" role="status"><strong>Flashing and erasing are disabled.</strong> You can prepare settings and choose a firmware file. Follow your board instructions to install firmware. Hardware safety testing is not complete.</div>'}
 
     <div class="container">
         <!-- Binary Files table -->

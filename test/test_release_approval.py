@@ -10,18 +10,21 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from verify_release_approval import validate_approval, validate_run, validate_evidence, validate_host_evidence, require_environment_upgrade_ready
+from verify_release_approval import validate_approval, validate_run, validate_evidence, validate_host_evidence, require_environment_upgrade_ready, validate_firmware_policy
 
 
 class ReleaseApprovalTests(unittest.TestCase):
     def setUp(self):
         self.commit = "a" * 40
+        self.current_policy = (Path(__file__).resolve().parents[1] / "src" / "firmwareReleasePolicy.js").read_bytes()
+        self.locked_policy = self.current_policy.replace(b"const ESP_EXPERT_FIRMWARE_ENABLED = true;",
+                                                         b"const ESP_EXPERT_FIRMWARE_ENABLED = false;")
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as package:
             package.writestr("extension/package.json", json.dumps({"version": "2.8.0"}))
             package.writestr("extension/src/build_info.json", json.dumps({"version": "2.8.0", "commit": self.commit}))
             package.writestr("extension/src/firmwareReleasePolicy.js",
-                             (Path(__file__).resolve().parents[1] / "src" / "firmwareReleasePolicy.js").read_bytes())
+                             self.locked_policy)
         self.image = buffer.getvalue()
         self.approval = {
             "commit": self.commit, "version": "2.8.0",
@@ -81,8 +84,15 @@ class ReleaseApprovalTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 validate_run({**run, key: value}, self.commit, run["name"], 1)
 
+    def test_esp_enabled_policy_blocks_publication(self):
+        validate_firmware_policy(self.locked_policy, self.locked_policy)
+        with self.assertRaisesRegex(ValueError, "FW-09"):
+            validate_firmware_policy(self.current_policy, self.current_policy)
+        with self.assertRaises(ValueError):
+            validate_firmware_policy(self.locked_policy, self.current_policy)
+
     def test_report_and_package_must_match_approval(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with patch("verify_release_approval.reviewed_firmware_policy", return_value=self.locked_policy), tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             reports = root / "reports"
             vsix = root / "vsix"

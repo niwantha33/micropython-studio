@@ -154,3 +154,8 @@ For 2.8.0, built-in Pico and ESP firmware writes and ESP full-chip erase are dis
 ## REL-06A security change
 
 MPFlash is no longer installed or used by the public download/inspection paths: CI reported an unfixed DiskCache advisory in its dependency graph. Standard MicroPython uses the official board-specific browser page (manual stable firmware selection and download); the pinned verified Pico W debugger download still uses the dedicated firmware repository. Pico inspection uses USB inventory, an explicitly selected REPL interface and exact board, then checks runtime identity. Existing MPFlash/DiskCache environments must be preserved and renamed before setup creates a clean environment. Developer fault-injection fixtures retain the blocked legacy writer for regression testing only. No automatic flash is enabled.
+
+
+## Owner-authorized main ESP tool restoration (FW-09 pending)
+
+The existing manual ESP Flash Download Tool is available in main/local VSIX builds for ESP32, S2, S3 and C3. START and Erase require explicit consent, a readable idle MicroPython runtime, stable USB identity, verified filesystem backup and a journal. START uses exact chip header/offset checks, a staged image digest and readback; publisher image headers are preserved (flash size keep). This is not a qualified managed installation. No automatic erase, unsupported multi-file writes or Pico writer activation. A blank board cannot use the backup-protected workflow: independent bootloader recovery is required after full erase. The public download-only release gate rejects a VSIX with the ESP expert policy enabled until FW-09 is reviewed. Host mocks do not prove physical qualification.

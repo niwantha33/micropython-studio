@@ -70,6 +70,16 @@ def validate_host_evidence(commit, report_dir):
             "Firmware host qualification is not passing for exact candidate")
 
 
+def validate_firmware_policy(policy, source_policy):
+    require(policy == source_policy and b"const DESTRUCTIVE_FIRMWARE_ENABLED = false;" in policy
+            and b"const ESP_EXPERT_FIRMWARE_ENABLED = false;" in policy,
+            "VSIX does not contain the reviewed download-only release policy; FW-09 ESP qualification pending")
+
+
+def reviewed_firmware_policy():
+    return (Path(__file__).resolve().parents[1] / "src" / "firmwareReleasePolicy.js").read_bytes()
+
+
 def validate_evidence(approval, commit, report_dir, vsix_dir):
     validate_host_evidence(commit, report_dir)
     files = list(vsix_dir.glob("*.vsix"))
@@ -82,9 +92,7 @@ def validate_evidence(approval, commit, report_dir, vsix_dir):
         policy = package.read("extension/src/firmwareReleasePolicy.js")
     require(manifest.get("version") == approval["version"] and build.get("version") == approval["version"]
             and build.get("commit") == commit, "VSIX build identity does not match approval")
-    source_policy = (Path(__file__).resolve().parents[1] / "src" / "firmwareReleasePolicy.js").read_bytes()
-    require(policy == source_policy and b"const DESTRUCTIVE_FIRMWARE_ENABLED = false;" in policy,
-            "VSIX does not contain the reviewed download-only release policy")
+    validate_firmware_policy(policy, reviewed_firmware_policy())
 
 
 def main():

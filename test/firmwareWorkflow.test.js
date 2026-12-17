@@ -62,28 +62,35 @@ function pico(failure) {
     return {events,warnings,run:()=>load('flashFirmware.js',mock).flashFirmware(output(),{globalStorageUri:{fsPath:'/host'}})};
 }
 
-function esp(root,failure) {
+function esp(root,failure,chip='esp32s3') {
     const events=[];
     let handler, dispose, done;
     const completion=new Promise(resolve=>{done=resolve;});
     const messages=[];
     const device={...rootUsb,vidpid:'303A:1001'};
-    const before={deviceId:'a'.repeat(64),machine:'ESP32S3 module with ESP32S3',version:[1,27,0]};
+    const before={deviceId:'a'.repeat(64),machine:chip+' module with '+chip,version:[1,27,0]};
     let probes=0;
     const panel={webview:{html:'',postMessage(msg){messages.push(msg);if(msg.type==='processState'&&!msg.running)done();},
         onDidReceiveMessage(fn){handler=fn;}},onDidDispose(fn){dispose=fn;},reveal(){}};
     const bin=path.join(root,'image.bin');
-    const bytes=Buffer.alloc(1024);bytes[0]=0xe9;bytes[1]=1;bytes.writeUInt16LE(9,12);fs.writeFileSync(bin,bytes);
+    const ids={esp32:0,esp32s2:2,esp32s3:9,esp32c3:5};
+    const bytes=Buffer.alloc(1024);bytes[0]=0xe9;bytes[1]=1;
+    bytes.writeUInt16LE(failure==='wrong-chip' ? (ids[chip]===5?9:5) : ids[chip],12);fs.writeFileSync(bin,bytes);
+    const offset=['esp32','esp32s2'].includes(chip)?'0x1000':'0x0';
     const context={extensionPath:root,globalStorageUri:{fsPath:root},globalState:{get:(_k,v)=>v}};
     const mock={
-        './firmwareReleasePolicy':{destructiveFirmwareAllowed:()=>true,requireDestructiveFirmwareAllowed(){}}, // test-only loader injection
+        './firmwareReleasePolicy':require('../src/firmwareReleasePolicy'),
         vscode:{ViewColumn:{One:1},debug:{activeDebugSession:null},window:{createWebviewPanel:()=>panel,
-            showWarningMessage:async(_m,_o,button)=>button}},
+            showWarningMessage:async(_m,_o,button)=>failure==='consent'?undefined:button}},
         './environmentUse':{
             execFile(_exe,_args,_opts,cb){cb(null,JSON.stringify([{port:'COM22',desc:'Fixture'}]));},
             spawn(_exe,args){
                 const stage=['flash_id','write_flash','verify_flash','erase_flash'].find(x=>args.includes(x));
                 assert.ok(stage);events.push(stage);
+                if(stage==='write_flash'||stage==='verify_flash') {
+                    assert.strictEqual(args[args.indexOf('--flash_size')+1],'keep');
+                    assert.strictEqual(args[args.indexOf('--chip')+1],chip);
+                }
                 const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();
                 let closed=false;
                 const finish=code=>{if(!closed){closed=true;child.emit('close',code);}};
@@ -96,7 +103,7 @@ function esp(root,failure) {
             }
         },
         './commonFxn':{getVenvPythonPathFolder:()=>root,getVenvPythonPath:()=>bin},
-        './connectionManager':{isConnected:false},
+        './connectionManager':{isConnected:false,daemonProcess:failure==='busy'?{}:null},
         './firmwareIdentity':{
             scanUsb:async()=>failure==='usb'&&events.includes('write_flash')?[]:[device],
             usbIdentity:(_p,rows)=>rows[0]||null,
@@ -116,8 +123,10 @@ function esp(root,failure) {
     return {events,messages,run:async(action='startFlash')=>{
         await load('espFlashTool.js',mock).openEspFlashTool(context,output(),'COM22');
         try{
-            await handler({command:action,settings:{port:'COM22',chipType:'esp32s3',baudRate:'115200',advanced:false,rows:[{path:bin,offset:'0x0',enabled:true}]}});
-            await completion;
+            assert.ok(!/id="btn-start"[^>]*disabled/.test(panel.webview.html));
+            assert.ok(!/id="btn-erase"[^>]*disabled/.test(panel.webview.html));
+            await handler({command:action,settings:{port:'COM22',chipType:chip,baudRate:'115200',advanced:failure==='advanced',rows:[{path:bin,offset:failure==='wrong-offset'?(offset==='0x0'?'0x1000':'0x0'):offset,enabled:true}]}});
+            if(!['busy','consent','advanced'].includes(failure)) await completion;
         }finally{dispose();}
     }};
 }
@@ -140,7 +149,7 @@ suite('Firmware workflow fault injection (host only)',()=>{
         assert.ok(ext.includes('openEspFlashTool(context, outputChannel, gRemoteDevicePort)'));
     });
 
-    test('ESP configuration panel opens while shipped policy blocks all flash and erase messages', async () => {
+    test('ESP configuration panel retains security and blocks writes when ESP policy is off', async () => {
         const policy = require('../src/firmwareReleasePolicy');
         let handler, dispose, panels = 0, scans = 0, reveals = 0;
         const warnings = [], posted = [], saved = [];
@@ -157,7 +166,9 @@ suite('Firmware workflow fault injection (host only)',()=>{
             },
             async update(key,value){saved.push({key,value});}
         }};
-        const mock = {vscode:{ViewColumn:{One:1},window:{
+        const mock = {'./firmwareReleasePolicy':{...policy,espExpertFirmwareAllowed:()=>false,
+            requireEspExpertFirmwareAllowed(){throw Error(policy.BLOCKED_MESSAGE);}},
+            vscode:{ViewColumn:{One:1},window:{
             createWebviewPanel(){panels++;return panel;},
             showWarningMessage(message){warnings.push(message);},showOpenDialog:deny}},
             './environmentUse':{execFile(_exe,args,_opts,cb){
@@ -206,7 +217,7 @@ suite('Firmware workflow fault injection (host only)',()=>{
         assert.strictEqual(scans,2);
     });
 
-    test('Firmware Manager restores the existing ESP tool without enabling writes', async () => {
+    test('Firmware Manager opens the manual ESP tool without enabling Pico writes', async () => {
         const ext = fs.readFileSync(path.resolve(__dirname,'../src/extension.js'),'utf8');
         const prefix = "vscode.commands.registerCommand('micropython-ide.flashFirmware', ";
         const start=ext.indexOf(prefix);
@@ -217,7 +228,7 @@ suite('Firmware workflow fault injection (host only)',()=>{
             vscode:{window:{showQuickPick:async items=>{
                 const item=items.find(row=>row.type==='esp-flash');
                 assert.ok(item && item.label.includes('ESP Flash Download Tool'));
-                assert.match(item.description,/writing is disabled/);
+                assert.match(item.description,/Install or erase ESP32 firmware manually/);
                 return item;
             },showErrorMessage:message=>{throw Error(message);}}},
             require(name){
@@ -229,6 +240,7 @@ suite('Firmware workflow fault injection (host only)',()=>{
         await manager();
         assert.deepStrictEqual(opened,[[context,outputChannel,'COM29']]);
         assert.strictEqual(require('../src/firmwareReleasePolicy').destructiveFirmwareAllowed(),false);
+        assert.strictEqual(require('../src/firmwareReleasePolicy').espExpertFirmwareAllowed(),true);
     });
 
     test('standard firmware opens only exact official board page, with no serial or subprocess access',async()=>{
@@ -276,6 +288,25 @@ suite('Firmware workflow fault injection (host only)',()=>{
             assert.deepStrictEqual(f.events,['probe1','backup','probe2','flash_id','write-started','write_flash','verify_flash','probe3','runtime','compare','write-observed']);
             const logs=f.messages.filter(x=>x.type==='log').map(x=>x.text).join('\n');
             assert.ok(logs.includes('approvedImage":false'));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('Main policy enables manual ESP32/S2/S3/C3 with chip-specific offsets, but not Pico writes',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw-main-'));
+        try{
+            const policy=require('../src/firmwareReleasePolicy');
+            assert.strictEqual(policy.destructiveFirmwareAllowed(),false);
+            assert.strictEqual(policy.espExpertFirmwareAllowed(),true);
+            for(const chip of ['esp32','esp32s2','esp32s3','esp32c3']){
+                const f=esp(root,undefined,chip);await f.run();
+                assert.deepStrictEqual(f.events,['probe1','backup','probe2','flash_id','write-started','write_flash','verify_flash','probe3','runtime','compare','write-observed']);
+            }
+            for(const failure of ['wrong-chip','wrong-offset','busy','consent','advanced']){
+                const f=esp(root,failure,'esp32c3');await f.run();
+                assert.ok(!f.events.includes('write_flash'),failure);
+                assert.ok(!f.events.includes('flash_id'),failure);
+            }
+            const erased=esp(root,undefined,'esp32c3');await erased.run('eraseFlash');
+            assert.deepStrictEqual(erased.events,['probe1','backup','probe2','flash_id','write-started','erase_flash','write-observed']);
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
     test('ESP faults never become successful observations',async()=>{
