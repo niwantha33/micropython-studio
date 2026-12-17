@@ -101,6 +101,35 @@ suite('Native DAP workflow and real target scopes', () => {
         }
     });
 
+    test('C3 native USB Start Debug uses saved COM29, never stale dedicated COM3', async () => {
+        const { resolveStartDebugTransport } = require('../src/debugProjectConfig');
+        const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-c3-debug-route-'));
+        try {
+            const cfg = path.join(temp, 'device.cfg');
+            const folder = { uri: { fsPath: temp } };
+            fs.writeFileSync(cfg, '[device]\nport = "COM29"\nmcu = esp32c3\ndeviceId = "303a:1001"\n[debug]\nadapter_port = COM3\n');
+            assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM3'),
+                { replPort: 'COM29', shared: true });
+            fs.writeFileSync(cfg, '[device]\nport = COM29\nmcu = esp32c3\ndeviceId = 10c4:ea60\n');
+            assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM3'),
+                { replPort: 'COM29', shared: false });
+            fs.writeFileSync(cfg, '[device]\nport = COM7\nmcu = rp2350\ndeviceId = 2e8a:000a\n');
+            assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM3'),
+                { replPort: 'COM7', shared: false });
+            fs.writeFileSync(cfg, '[device]\nport = COM8\nmcu = esp32s3\ndeviceId = 303a:1001\n');
+            assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM3'),
+                { replPort: 'COM8', shared: false });
+            const extension = source('extension.js');
+            const start = extension.indexOf("registerCommand('micropython-ide.startDebug'");
+            const end = extension.indexOf("registerCommand('micropython-ide.configureNativeDebug'", start);
+            const handler = extension.slice(start, end);
+            assert.ok(handler.includes("executeCommand('micropython-ide.connectSharedSerial')"));
+            assert.ok(handler.includes('debugPort: target.replPort, sharedSerial: true'));
+        } finally {
+            fs.rmSync(temp, { recursive: true, force: true });
+        }
+    });
+
     test('native debug preserves original detailed panel beside VS Code with one COM owner', () => {
         const bridge = source('mpyDebugger.js');
         assert.ok(bridge.includes('openDebuggerPanel(context, debugPort, venvPython, true)'));
