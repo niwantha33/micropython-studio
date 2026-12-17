@@ -52,17 +52,25 @@ def impact(base, features):
 
 def run_job(name, argv, timeout=300, env=None):
     start = time.monotonic()
+    failure_kind = None
     try:
         p = subprocess.run(argv, cwd=ROOT, capture_output=True,
                            text=True, encoding="utf-8", errors="replace",
                            timeout=timeout, env=env)
         status = "PASS" if p.returncode == 0 else "FAIL"
         log = p.stdout + "\n" + p.stderr
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired as error:
+        status = "ERROR"
+        def decoded(value):
+            return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
+        log = decoded(error.stdout) + "\n" + decoded(error.stderr)
+        failure_kind = "TIMEOUT"
+    except OSError as error:
         status, log = "ERROR", str(error)
+        failure_kind = "LAUNCH_ERROR"
     print(f"{name}: {status}", flush=True)
     return {"name": name, "status": status, "seconds": round(time.monotonic()-start, 3),
-            "log": log}
+            "log": log, "failure_kind": failure_kind}
 
 
 def python_job(filename):
@@ -94,7 +102,7 @@ def js_suite_results(files, records):
 
 
 
-def safe_js_diagnostics(files, records, source_dir, commands, job):
+def safe_js_diagnostics(files, records, source_dir, commands, job, progress=None):
     """Public CI diagnostics are a projection of repository-owned test labels.
 
     Never print report-supplied titles, errors, stacks, paths or process output.
@@ -160,6 +168,21 @@ def safe_js_diagnostics(files, records, source_dir, commands, job):
             stage = "EXTENSION_HOST_LAUNCH_OR_EXIT"
         elif "ESLint" in log or "eslint" in log:
             stage = "LINT_OR_PRETEST"
+    # Stage checkpoints contain no user data. Validate against repository
+    # filenames and fixed phase names before publishing any diagnostic.
+    if isinstance(progress, dict):
+        phase = progress.get("stage")
+        phases = {"PREPARE_FIXTURE", "PREPARE_PYTHON", "DOWNLOAD_VSCODE", "LAUNCH_VSCODE",
+                  "LOAD_TESTS", "RUN_TESTS", "COMPLETE", "TEST_FAILURES", "HOST_EXITED"}
+        if isinstance(phase, str) and phase in phases:
+            stage = phase
+            file = progress.get("file")
+            ordinal = progress.get("ordinal")
+            if isinstance(file, str) and file in allowed and type(ordinal) is int and 0 < ordinal <= 100000:
+                print("VS Code last test started:", json.dumps({"suite": file, "ordinal": ordinal}), flush=True)
+    failure_kind = job.get("failure_kind")
+    if failure_kind in ("TIMEOUT", "LAUNCH_ERROR"):
+        print("VS Code termination:", failure_kind, flush=True)
     print("VS Code diagnostic counts:", json.dumps(counts, sort_keys=True), flush=True)
     print("VS Code diagnostic stage:", stage, flush=True)
     for row in failures:
@@ -321,7 +344,11 @@ def main():
         report_dir.mkdir(parents=True, exist_ok=True)
         result_file = report_dir / "js-results.json"
         result_file.unlink(missing_ok=True)
-        env = dict(os.environ, MPS_QUALIFY_JS_RESULTS=str(result_file), MPS_QUALIFY_PYTHON=qualification_python(sys.executable, sys.platform, os.environ))
+        stage_file = report_dir / "js-stage.json"
+        stage_file.unlink(missing_ok=True)
+        env = dict(os.environ, MPS_QUALIFY_JS_RESULTS=str(result_file),
+                   MPS_QUALIFY_JS_STAGE=str(stage_file),
+                   MPS_QUALIFY_PYTHON=qualification_python(sys.executable, sys.platform, os.environ))
         results["VS Code suite"] = run_job("VS Code suite", argv, timeout=600, env=env)
         records = []
         commands = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["contributes"]["commands"]
@@ -347,8 +374,13 @@ def main():
                 results["VS Code suite"]["status"] = "ERROR"
         if results["VS Code suite"]["status"] != "PASS":
             try:
+                progress = None
+                try:
+                    progress = json.loads(stage_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    pass
                 safe_js_diagnostics(js_files, records if isinstance(records, list) else [], TEST,
-                                    commands, results["VS Code suite"])
+                                    commands, results["VS Code suite"], progress)
                 for row in command_rows:
                     if row["registration_status"] != "PASS":
                         print("VS Code command registration:", row["command"], row["registration_status"])
