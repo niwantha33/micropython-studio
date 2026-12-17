@@ -1,7 +1,8 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { runTests } = require('@vscode/test-electron');
+const { runTests, downloadAndUnzipVSCode } = require('@vscode/test-electron');
+const { recordStage } = require('./suite/qualificationProgress');
 const { spawnSync } = require('child_process');
 
 // Build an offline, disposable interpreter at the production Studio path.
@@ -32,10 +33,12 @@ function prepareHostPython(home) {
 }
 
 async function main() {
+    recordStage('PREPARE_FIXTURE');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-ui-'));
     try {
         const home = path.join(root, 'home');
         fs.mkdirSync(home);
+        recordStage('PREPARE_PYTHON');
         prepareHostPython(home);
         const workspace = path.join(root, 'workspace');
         fs.mkdirSync(workspace);
@@ -46,17 +49,26 @@ async function main() {
         fs.writeFileSync(path.join(workspace, '.vscode', 'settings.json'), JSON.stringify({
             'files.autoSave': 'off', 'micropython-ide.liveSyntaxChecking': true
         }));
+        recordStage('DOWNLOAD_VSCODE');
+        const version = process.env.MPS_TEST_VSCODE_VERSION || '1.105.1';
+        const vscodeExecutablePath = await downloadAndUnzipVSCode(version);
+        recordStage('LAUNCH_VSCODE');
+        const qualificationEnv = {};
+        for (const key of ['MPS_QUALIFY_JS_RESULTS', 'MPS_QUALIFY_JS_STAGE']) {
+            if (process.env[key]) qualificationEnv[key] = process.env[key];
+        }
         await runTests({
+            vscodeExecutablePath,
             extensionDevelopmentPath: path.resolve(__dirname, '..'),
             extensionTestsPath: path.resolve(__dirname, 'suite', 'index'),
-            version: process.env.MPS_TEST_VSCODE_VERSION || '1.105.1',
-            extensionTestsEnv: { MPS_UI_FIXTURE: workspace, MPS_UI_HOME: home,
+            extensionTestsEnv: { ...qualificationEnv, MPS_UI_FIXTURE: workspace, MPS_UI_HOME: home,
                 HOME: home, USERPROFILE: home },
             launchArgs: [workspace, '--user-data-dir', path.join(root, 'user-data'),
                 '--extensions-dir', path.join(root, 'extensions'),
                 '--disable-extensions', '--skip-welcome', '--skip-release-notes',
                 '--disable-workspace-trust', '--locale=en'],
         });
+        recordStage('HOST_EXITED');
     } finally {
         fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
