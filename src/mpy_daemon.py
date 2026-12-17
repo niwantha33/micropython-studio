@@ -285,31 +285,64 @@ class MpyDaemon:
                     sys.stderr.write(f"[DAEMON] Failed to configure legacy modem lines: {error}\n")
 
     def _initial_idle_repl(self, timeout=2.0):
-        """First open only: interrupt startup code, prove raw then friendly REPL.
-        No RX worker exists yet; this is the sole serial reader. No reset/EOT.
+        """Interrupt startup code and prove a live friendly REPL without reset.
+
+        The sole reader owns the port until connect completes. A serial read
+        may contain several responses, or only part of one. A prompt by itself
+        is not proof: application output can look exactly like a REPL prompt.
         """
-        def await_marker(marker):
+        def await_marker(marker, stage):
             deadline = time.monotonic() + timeout
             received = b""
+            count = 0
             while time.monotonic() < deadline:
                 chunk = self.serial.read(min(4096, max(1, self.serial.in_waiting)))
                 if chunk:
-                    received = (received + chunk)[-4096:]
-                    if received.endswith(marker):
-                        return
+                    count += len(chunk)
+                    received += chunk
+                    index = received.find(marker)
+                    if index >= 0:
+                        if g_verbose:
+                            sys.stderr.write(f"[REPL] {stage}: confirmed ({count} bytes)\n")
+                        return received[index + len(marker):]
+                    # Keep only enough history to match a split delimiter.
+                    received = received[-max(1, len(marker) - 1):]
                 else:
                     time.sleep(0.005)
-            raise TimeoutError("MCU did not return to idle REPL; check running code or debugger pause")
+            if g_verbose:
+                sys.stderr.write(f"[REPL] {stage}: timeout ({count} bytes)\n")
+            raise TimeoutError(f"MCU did not return to idle REPL ({stage}); check running code or debugger pause")
+
+        def interrupt_and_enter_raw():
+            self.serial.write(b'\x03')
+            time.sleep(0.05)
+            self.serial.write(b'\x03')
+            time.sleep(0.05)
+            self.serial.write(b'\r\x01')
+            await_marker(b'raw REPL; CTRL-B to exit\r\n>', 'raw entry')
 
         self.serial.reset_input_buffer()
-        self.serial.write(b'\x03')
-        time.sleep(0.05)
-        self.serial.write(b'\x03')
-        time.sleep(0.05)
-        self.serial.write(b'\r\x01')
-        await_marker(b'raw REPL; CTRL-B to exit\r\n>')
+        try:
+            interrupt_and_enter_raw()
+        except TimeoutError:
+            if not self.native_usb_jtag or self.shared_serial:
+                raise
+            # USB Serial/JTAG can already be in raw mode after an interrupted
+            # session. Try the friendly-mode transition once; never send EOT
+            # or reset the board. Keep the original COM owner throughout.
+            self.serial.write(b'\r\x02')
+            interrupt_and_enter_raw()
+
         self.serial.write(b'\r\x02')
-        await_marker(b'>>> ')
+        await_marker(b'>>> ', 'friendly entry')
+        # The random token is split in the input expression, so even an echoed
+        # command cannot match the expected output line. No imports, writes,
+        # soft resets, or changes to persistent MCU state are needed.
+        token = "MPS_" + os.urandom(12).hex()
+        mid = len(token) // 2
+        command = ("print(" + repr(token[:mid]) + "+" + repr(token[mid:]) + ")\r").encode("ascii")
+        self.serial.write(command)
+        return await_marker(b'\r\n' + token.encode("ascii") + b'\r\n>>> ', 'live REPL proof')
 
     def connect(self):
         self._read_buf = b""
@@ -328,7 +361,7 @@ class MpyDaemon:
             
             self._connected_identity = _usb_identity(self.port)
             self._open_passive_serial()
-            self._initial_idle_repl()
+            initial_tail = self._initial_idle_repl() or b""
 
             if self.shared_serial:
                 from serial_mux_manager import SharedSerial
@@ -345,7 +378,7 @@ class MpyDaemon:
             
             # Expose the already observed prompt after the connection event.
             import base64
-            self.send_event("terminal_data", {"data": base64.b64encode(b"\r\n>>> ").decode("ascii")})
+            self.send_event("terminal_data", {"data": base64.b64encode(b"\r\n>>> " + initial_tail).decode("ascii")})
             # Start background RX thread and read loop
             threading.Thread(target=self._rx_loop, daemon=True).start()
             threading.Thread(target=self._read_loop, daemon=True).start()
@@ -446,7 +479,7 @@ class MpyDaemon:
                     return True
                 self.serial.close()
                 break
-            self.send_event("error", {"message": "[1] Check the USB cable. [2] Select your board. [3] Open Shell again."})
+            self.send_event("error", {"message": f"Lost the USB connection to {self.port}. Check that the same board is still available, then reopen Shell."})
             self.running = False
             return False
 

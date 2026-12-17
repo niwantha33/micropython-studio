@@ -134,8 +134,14 @@ async function updateDebugAdapterStatusBar() {
     const inventory=await discoverDebugAdapters();
     if(connectionManager.sharedSerial&&connectionManager.isConnected)return;
     const row=inventory.devices.find(d=>require('./devicePortSelection').samePort(d.port,saved));
+    const kind=classifyAdapter(row);
+    if (inventory.available && kind==='excluded') {
+        debugAdapterStatusBarItem.text='$(warning) Invalid debug port: '+saved;
+        debugAdapterStatusBarItem.tooltip='Virtual or Bluetooth COM port is not a supported debug adapter. For ESP32-C3 native USB, use the shared serial debugger on the Shell port.';
+        return;
+    }
     const fingerprint=adapterFingerprint(row);
-    const ready=inventory.available&&classifyAdapter(row)==='usb'&&fingerprint&&fingerprint===pinned;
+    const ready=inventory.available&&kind==='usb'&&fingerprint&&fingerprint===pinned;
     debugAdapterStatusBarItem.text=(ready?'$(debug-alt) Debug: ':'$(warning) Debug: ')+saved;
     debugAdapterStatusBarItem.tooltip=ready?'Saved USB identity matches inventory; firmware handshake still required.':
         'Saved debugger adapter missing, changed or unverified. Click to configure; no automatic COM substitution.';

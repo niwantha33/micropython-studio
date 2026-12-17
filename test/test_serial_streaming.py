@@ -68,11 +68,16 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         self.daemon.send_event = lambda name, data: self.events.append((name, data))
 
     def test_first_connection_interrupts_boot_loop_and_proves_idle(self):
+        import re
+
         class StartupPort:
-            def __init__(self):
+            def __init__(self, chunk_size=3, prove=True, echo_only=False):
                 self.writes = []
                 self.rx = bytearray(b"stale >>> ")
                 self.running = True
+                self.chunk_size = chunk_size
+                self.prove = prove
+                self.echo_only = echo_only
             @property
             def in_waiting(self):
                 return len(self.rx)
@@ -83,29 +88,65 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
                 if data == b'\x03':
                     self.running = False
                 elif data == b'\r\x01' and not self.running:
-                    self.rx.extend(b'KeyboardInterrupt\r\nraw REPL; CTRL-B to exit\r\n>')
+                    self.rx.extend(b'KeyboardInterrupt\r\nraw REPL; CTRL-B to exit\r\n>extra raw output')
                 elif data == b'\r\x02':
-                    self.rx.extend(b'\r\n>>> ')
+                    self.rx.extend(b'\r\n>>> extra friendly output')
+                elif data.startswith(b'print('):
+                    # Echoed source must never be mistaken for proof.
+                    self.rx.extend(b'\r\n' + data.rstrip(b'\r'))
+                    if self.prove:
+                        parts = re.fullmatch(rb"print\('([A-Za-z0-9_]+)'\+'([a-z0-9]+)'\)\r", data)
+                        if not parts:
+                            raise AssertionError("missing split challenge")
+                        self.rx.extend(b'\r\n' + parts[1] + parts[2] + b'\r\n>>> trailing output')
+                    elif self.echo_only:
+                        self.rx.extend(b'\r\n>>> ')
                 return len(data)
             def read(self, size):
-                # Deliberately fragment both prompts.
-                chunk = bytes(self.rx[:min(size, 3)])
+                chunk = bytes(self.rx[:min(size, self.chunk_size)])
                 del self.rx[:len(chunk)]
                 return chunk
-        port = StartupPort()
-        self.daemon.serial = port
-        self.daemon._initial_idle_repl(timeout=0.2)
-        self.assertFalse(port.running)
-        self.assertEqual(port.writes, [b'\x03', b'\x03', b'\r\x01', b'\r\x02'])
-        self.assertNotIn(b'\x04', port.writes)
+
+        # Exercise arbitrary fragmentation as well as one coalesced read.
+        for chunk_size in (1, 3, 17, 4096):
+            with self.subTest(chunk_size=chunk_size):
+                port = StartupPort(chunk_size)
+                self.daemon.serial = port
+                tail = self.daemon._initial_idle_repl(timeout=0.2)
+                self.assertFalse(port.running)
+                self.assertEqual(port.writes[:4], [b'\x03', b'\x03', b'\r\x01', b'\r\x02'])
+                self.assertEqual(len(port.writes), 5)
+                self.assertTrue(port.writes[-1].startswith(b'print('))
+                self.assertFalse(any(b'\x04' in write for write in port.writes))
+                self.assertEqual(tail + bytes(port.rx), b'trailing output')
+
+        for echo_only in (False, True):
+            with self.subTest(echo_only=echo_only):
+                self.daemon.serial = StartupPort(4096, prove=False, echo_only=echo_only)
+                with self.assertRaisesRegex(TimeoutError, "live REPL proof"):
+                    self.daemon._initial_idle_repl(timeout=0.02)
+
         class Unresponsive(StartupPort):
             def write(self, data):
                 self.writes.append(data)
                 return len(data)
         self.daemon.serial = Unresponsive()
-        with self.assertRaises(TimeoutError):
+        with self.assertRaisesRegex(TimeoutError, "raw entry"):
             self.daemon._initial_idle_repl(timeout=0.02)
         self.assertNotIn(b'\r\x02', self.daemon.serial.writes)
+
+        class RawModeRecovery(StartupPort):
+            def write(self, data):
+                if data == b'\r\x01' and b'\r\x01' not in self.writes:
+                    self.writes.append(data)
+                    return len(data)
+                return super().write(data)
+
+        self.daemon.native_usb_jtag = True
+        self.daemon.serial = RawModeRecovery(4096)
+        self.assertEqual(self.daemon._initial_idle_repl(timeout=0.02), b'trailing output')
+        self.assertEqual(self.daemon.serial.writes.count(b'\r\x01'), 2)
+        self.assertFalse(any(b'\x04' in write for write in self.daemon.serial.writes))
 
     def test_explicit_stop_requests_fresh_friendly_prompt_only_when_not_raw(self):
         self.daemon.interrupt(ensure_prompt=True)

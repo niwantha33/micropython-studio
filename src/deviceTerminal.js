@@ -108,7 +108,7 @@ async function openDeviceTerminal(_context, devicePort) {
         if (port && !samePort(port, devicePort)) return;
         emit(terminalNotice(`Connected to ${devicePort}. Press Enter to see the REPL prompt.`));
     };
-    const onDisconnected = () => emit(terminalNotice('Device disconnected. Check the selected COM port and USB cable.'));
+    const onDisconnected = () => emit(terminalNotice('Shell disconnected. Open Shell to try again.'));
     const onError = err => emit(terminalNotice(`REPL connection error: ${err.message}`));
 
     const listeners = [
@@ -158,9 +158,20 @@ async function openDeviceTerminal(_context, devicePort) {
                 }
                 return;
             }
-            if (!connectionManager.isConnected || connectionManager.isSuspended
-                || connectionManager.isLocked || !samePort(connectionManager.portName, devicePort)) {
-                emit(terminalNotice('REPL is unavailable while another operation owns the serial port.'));
+            if (!connectionManager.isConnected) {
+                emit(terminalNotice('Shell is not connected. Open Shell to try again.'));
+                return;
+            }
+            if (!samePort(connectionManager.portName, devicePort)) {
+                emit(terminalNotice('Shell is connected to a different board. Select the correct port.'));
+                return;
+            }
+            if (connectionManager.isReconnecting) {
+                emit(terminalNotice('USB reconnecting. Wait for Shell to reconnect.'));
+                return;
+            }
+            if (connectionManager.isSuspended || connectionManager.isLocked) {
+                emit(terminalNotice('Device busy. Wait for the operation to finish.'));
                 return;
             }
             try {
