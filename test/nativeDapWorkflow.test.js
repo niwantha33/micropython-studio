@@ -101,6 +101,101 @@ suite('Native DAP workflow and real target scopes', () => {
         }
     });
 
+    test('C3 native USB Start Debug uses saved COM29, never stale dedicated COM3', async () => {
+        const { resolveStartDebugTransport } = require('../src/debugProjectConfig');
+        const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-c3-debug-route-'));
+        try {
+            const cfg = path.join(temp, 'device.cfg');
+            const folder = { uri: { fsPath: temp } };
+            fs.writeFileSync(cfg, '[device]\nport = "COM29"\nmcu = esp32c3\ndeviceId = "303a:1001"\n[debug]\nadapter_port = COM3\n');
+            assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM3'),
+                { replPort: 'COM29', shared: true });
+            fs.writeFileSync(cfg, '[device]\nport = COM29\nmcu = esp32c3\ndeviceId = 10c4:ea60\n');
+            assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM3'),
+                { replPort: 'COM29', shared: false });
+            fs.writeFileSync(cfg, '[device]\nport = COM7\nmcu = rp2350\ndeviceId = 2e8a:000a\n');
+            assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM3'),
+                { replPort: 'COM7', shared: false });
+            fs.writeFileSync(cfg, '[device]\nport = COM8\nmcu = esp32s3\ndeviceId = 303a:1001\n');
+            assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM3'),
+                { replPort: 'COM8', shared: false });
+            const extension = source('extension.js');
+            const start = extension.indexOf("registerCommand('micropython-ide.startDebug'");
+            const end = extension.indexOf("registerCommand('micropython-ide.configureNativeDebug'", start);
+            const handler = extension.slice(start, end);
+            assert.ok(handler.includes("executeCommand('micropython-ide.connectSharedSerial')"));
+            assert.ok(handler.includes('debugPort: target.replPort, sharedSerial: true'));
+        } finally {
+            fs.rmSync(temp, { recursive: true, force: true });
+        }
+    });
+
+    test('Start Debug hands COM29 from Shell to shared debugger without a second click', async () => {
+        const extension = source('extension.js');
+        const vm = require('vm');
+        function extract(name, next) {
+            const prefix = "vscode.commands.registerCommand('micropython-ide." + name + "', ";
+            const start = extension.indexOf(prefix);
+            const end = extension.indexOf("vscode.commands.registerCommand('micropython-ide." + next + "'", start);
+            assert.ok(start >= 0 && end > start);
+            return extension.slice(start + prefix.length, end).trim().replace(/\}\),\s*$/, '}');
+        }
+        for (const scenario of ['idle', 'cancel', 'wrong-board', 'busy', 'attach-fail', 'dedicated']) {
+            const actions = [], errors = [];
+            const connectionManager = {
+                portName: scenario === 'wrong-board' ? 'COM7' : 'COM29',
+                isConnected: true, daemonProcess: {}, sharedSerial: false,
+                isScriptRunning: scenario === 'busy',
+                async disconnect() {
+                    actions.push('disconnect');
+                    this.isConnected = false; this.daemonProcess = null; this.sharedSerial = false;
+                },
+                async connect(port, baud, options) {
+                    assert.strictEqual(options.sharedSerial, true);
+                    actions.push('connect:' + port);
+                    this.portName = port; this.isConnected = true; this.daemonProcess = {};
+                    this.sharedSerial = true;
+                },
+                async runCodeSilently() { actions.push('pump'); return { stdout: 'trace_pump: started', stderr: '' }; }
+            };
+            let shared;
+            const sandbox = {
+                connectionManager, wsQueue: { pending: 0 }, gRemoteDevicePort: 'COM29',
+                gDeviceFirmware: 'MicroPython', resolveReplPort: async () => 'COM29',
+                samePort: (a, b) => String(a).toLowerCase() === String(b).toLowerCase(),
+                redactDevicePort: p => p, context: {}, openDeviceTerminal: async () => actions.push('shell'),
+                require: name => name === './disconnectDeviceShell' ? require('../src/disconnectDeviceShell') :
+                    { resolveStartDebugTransport: async () => ({ replPort: 'COM29', shared: scenario !== 'dedicated' }) },
+                vscode: {
+                    workspace: { workspaceFolders: [{}] },
+                    window: {
+                        showWarningMessage: async () => { actions.push('consent'); return scenario === 'cancel' ? undefined : 'Start Debug'; },
+                        showErrorMessage: msg => errors.push(msg)
+                    },
+                    debug: { startDebugging: async (_, config) => {
+                        actions.push('attach:' + config.replPort + ':' + (config.debugPort || 'dedicated'));
+                        return scenario !== 'attach-fail';
+                    } },
+                    commands: { executeCommand: async id => {
+                        assert.strictEqual(id, 'micropython-ide.connectSharedSerial');
+                        return shared();
+                    } }
+                }
+            };
+            shared = vm.runInNewContext('(' + extract('connectSharedSerial', 'confirmSharedSerialReset') + ')', sandbox);
+            const start = vm.runInNewContext('(' + extract('startDebug', 'configureNativeDebug') + ')', sandbox);
+            await start();
+            const expected = {
+                idle: ['consent', 'disconnect', 'connect:COM29', 'pump', 'shell', 'attach:COM29:COM29'],
+                cancel: ['consent'], 'wrong-board': [], busy: ['consent'],
+                'attach-fail': ['consent', 'disconnect', 'connect:COM29', 'pump', 'shell', 'attach:COM29:COM29', 'disconnect'],
+                dedicated: ['attach:COM29:dedicated']
+            };
+            assert.deepStrictEqual(actions, expected[scenario], scenario);
+            assert.strictEqual(errors.length, ['wrong-board', 'busy', 'attach-fail'].includes(scenario) ? 1 : 0, scenario);
+        }
+    });
+
     test('native debug preserves original detailed panel beside VS Code with one COM owner', () => {
         const bridge = source('mpyDebugger.js');
         assert.ok(bridge.includes('openDebuggerPanel(context, debugPort, venvPython, true)'));

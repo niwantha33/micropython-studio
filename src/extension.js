@@ -1533,38 +1533,52 @@ function activate(context) {
             }
         }),
         vscode.commands.registerCommand('micropython-ide.connectSharedSerial', async () => {
+            let activating = false;
             try {
-                const port = gRemoteDevicePort;
+                const folder = vscode.workspace.workspaceFolders?.[0];
+                const port = await resolveReplPort('', gRemoteDevicePort, folder);
                 if (!port || !(/^(?:COM[1-9][0-9]*|\/dev\/[^\s]+)$/i.test(port))) throw new Error('Select your ESP32 USB port first.');
                 if (gDeviceFirmware === 'CircuitPython') throw new Error('Install the MicroPython shared serial debug firmware first.');
-                if (connectionManager.isConnected || connectionManager.daemonProcess) {
-                    if (connectionManager.sharedSerial) {
-                        throw new Error('Debugger already connected. Disconnect Shared Serial before resetting the board.');
-                    }
-                    const action = await vscode.window.showWarningMessage(
-                        'Disconnect from Shell first.',
-                        { modal: true, detail: '[1] Stop your program.\n[2] Click Disconnect Device Shell.\n[3] Click Connect Shared Serial Debugger again.\nClosing the Shell window is not enough.' },
-                        'Disconnect Device Shell');
-                    if (action === 'Disconnect Device Shell') {
-                        await vscode.commands.executeCommand('micropython-ide.disconnectDeviceShell');
-                    }
-                    return; // Explicitly retry activation after disconnect; never auto-arm.
-                }
+                if (vscode.debug.activeDebugSession || connectionManager.sharedSerial)
+                    throw new Error('End the existing debug session first.');
+                if ((connectionManager.isConnected || connectionManager.daemonProcess) &&
+                    !samePort(connectionManager.portName, port))
+                    throw new Error('Disconnect the other board first.');
                 const consent = await vscode.window.showWarningMessage(
-                    'ESP32 shared serial debug — test only',
-                    { modal: true, detail: '[1] Install shared serial debug firmware (revision 2).\n[2] Disconnect Shell and other serial tools.\n[3] Check that the board is idle at >>> with no text typed.\n[4] Use the same USB port: ' + redactDevicePort(port) + '.\n[5] Click Connect Shared Serial.\nReset the board after disconnecting.' }, 'Connect Shared Serial');
-                if (consent !== 'Connect Shared Serial') return;
+                    'Start shared serial debugger on ' + redactDevicePort(port) + '?',
+                    { modal: true, detail: '[1] Stop running code and close other serial tools.\n[2] Use revision 2 shared serial debug firmware.\nStudio will disconnect Shell and use the same USB port. No automatic reset.' },
+                    'Start Debug');
+                if (consent !== 'Start Debug') return;
+                if (!samePort(await resolveReplPort('', gRemoteDevicePort, folder), port) ||
+                    vscode.debug.activeDebugSession || connectionManager.sharedSerial)
+                    throw new Error('Board or debug session changed. Click Start Debug again.');
+                if (connectionManager.isConnected || connectionManager.daemonProcess) {
+                    if (!samePort(connectionManager.portName, port))
+                        throw new Error('Disconnect the other board first.');
+                    const result = await require('./disconnectDeviceShell').disconnectIdleShell(
+                        connectionManager, wsQueue, () => !!vscode.debug.activeDebugSession,
+                        async selected => samePort(selected, port)
+                    );
+                    if (result !== 'disconnected') return;
+                }
+                if (connectionManager.isConnected || connectionManager.daemonProcess ||
+                    connectionManager._connectPromise || wsQueue.pending ||
+                    vscode.debug.activeDebugSession ||
+                    !samePort(await resolveReplPort('', gRemoteDevicePort, folder), port))
+                    throw new Error('USB ownership changed. Click Start Debug again.');
+                activating = true;
                 await connectionManager.connect(port, 115200, { sharedSerial: true, confirmIdle: true });
                 const result = await connectionManager.runCodeSilently('import mpy_studio_mux_start; mpy_studio_mux_start.start()');
                 if (result.stderr && result.stderr.trim()) throw new Error(result.stderr);
                 await openDeviceTerminal(context, port);
-                await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], {
+                const attached = await vscode.debug.startDebugging(folder, {
                     type: 'micropython-studio', request: 'attach',
                     name: 'MicroPython Studio: Shared Serial (Experimental)',
                     replPort: port, debugPort: port, sharedSerial: true
                 });
+                if (!attached) throw new Error('Debugger attach failed.');
             } catch (error) {
-                if (connectionManager.sharedSerial) {
+                if (activating && connectionManager.sharedSerial) {
                     try { await connectionManager.disconnect(); } catch (_) {}
                 }
                 vscode.window.showErrorMessage('Shared serial: ' + error.message);
@@ -1588,12 +1602,24 @@ function activate(context) {
             } catch (error) { vscode.window.showErrorMessage(error.message); }
         }),
         vscode.commands.registerCommand('micropython-ide.startDebug', async () => {
-            await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], {
-                type: 'micropython-studio',
-                request: 'attach',
-                name: 'MicroPython Studio: Attach to hardware',
-                replPort: ''
-            });
+            try {
+                const folder = vscode.workspace.workspaceFolders?.[0];
+                const target = await require('./debugProjectConfig').resolveStartDebugTransport(folder, gRemoteDevicePort);
+                if (!target.replPort) throw new Error('Select the board USB port first.');
+                if (target.shared && !connectionManager.sharedSerial) {
+                    await vscode.commands.executeCommand('micropython-ide.connectSharedSerial');
+                    return;
+                }
+                await vscode.debug.startDebugging(folder, {
+                    type: 'micropython-studio',
+                    request: 'attach',
+                    name: 'MicroPython Studio: Attach to hardware',
+                    replPort: target.replPort,
+                    ...(target.shared ? { debugPort: target.replPort, sharedSerial: true } : {})
+                });
+            } catch (error) {
+                vscode.window.showErrorMessage('Start Debug: ' + error.message);
+            }
         }),
         vscode.commands.registerCommand('micropython-ide.configureNativeDebug', async () => {
             const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -2470,7 +2496,7 @@ function createStatusBar(context) {
     // 6.5 Start MPy Debugger Button
     const startDebugButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99.5);
     startDebugButton.text = '$(debug-alt) Start Debug';
-    startDebugButton.tooltip = 'Attach the debugger without running main.py. For shared USB, choose Connect Shared Serial Debugger.';
+    startDebugButton.tooltip = 'Attach the debugger without running main.py.';
     startDebugButton.command = 'micropython-ide.startDebug';
     updateUsbActions();
     refreshUsbActions = updateUsbActions;
