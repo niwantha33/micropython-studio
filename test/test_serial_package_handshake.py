@@ -155,6 +155,63 @@ class SerialPackageHandshakeTests(unittest.TestCase):
                     self.backend._push_protected_package("COM29", source, "/lib", expected)
             conn._exec_raw_no_exit.assert_called_once()
 
+    def test_protected_hashlib_install_survives_shadowing_and_keeps_sha_checks(self):
+        import builtins
+        import contextlib
+        import hashlib
+        import io
+
+        uid = b"synthetic-c3"
+        expected = hashlib.sha256(uid).hexdigest()
+        original_path = sys.path
+        machine = types.SimpleNamespace(unique_id=lambda: uid)
+        shadow = types.ModuleType("hashlib")  # incomplete installed package
+        real_import = builtins.__import__
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            (source / "hashlib").mkdir(parents=True)
+            (source / "hashlib" / "__init__.py").write_bytes(b"# shadows native")
+            (source / "hashlib" / "_sha256.py").write_bytes(b"payload" * 100)
+            destination = root / "lib"
+            target = destination / "hashlib"
+            native_imports = []
+
+            def import_module(name, *args, **kwargs):
+                if name == "machine":
+                    return machine
+                if name == "hashlib":
+                    # Mirror MicroPython's empty-path native import rule.
+                    native_imports.append(not sys.path)
+                    return hashlib if not sys.path or not (target / "__init__.py").exists() else shadow
+                return real_import(name, *args, **kwargs)
+
+            namespace = {"__builtins__": dict(vars(builtins), __import__=import_module)}
+            conn = Mock()
+            conn.enter_raw_repl.return_value = True
+            def execute(code, **kwargs):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    exec(code, namespace)
+                self.assertIs(sys.path, original_path)
+                return 0, output.getvalue().encode(), b""
+            conn._exec_raw_no_exit.side_effect = execute
+            try:
+                with patch.object(self.backend, "SerialConnection", return_value=conn):
+                    self.backend._push_protected_package("COM29", source, str(destination), expected)
+                for name in ("__init__.py", "_sha256.py"):
+                    self.assertEqual((target / name).read_bytes(), (source / "hashlib" / name).read_bytes())
+                self.assertTrue(native_imports)
+                self.assertTrue(all(native_imports))
+                self.assertFalse(any(target.glob(".mps-*")))
+                machine.unique_id = lambda: b"other-board"
+                with self.assertRaisesRegex(ValueError, "IDENTITY_MISMATCH"):
+                    exec(self.backend._package_identity_code(expected), namespace)
+                self.assertIs(sys.path, original_path)
+            finally:
+                sys.path = original_path
+
     def test_device_completion_requires_real_mip_success(self):
         good = "Done\n<<MIP_RETURNED>>\n<<MIP_DONE>>\n"
         self.assertTrue(self.backend._mip_device_success(good))
