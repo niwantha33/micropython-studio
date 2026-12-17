@@ -86,14 +86,25 @@ function adapterFingerprint(device) {
         device.location||'',device.interface||''
     ])).digest('hex');
 }
+let pendingInventory;
 async function discoverDebugAdapters() {
-    try {return {available:true,devices:await scanUsb()};}
-    catch (_) {return {available:false,devices:[]};}
+    if (!pendingInventory) {
+        pendingInventory = (async () => {
+            try { return { available: true, devices: await scanUsb() }; }
+            catch (_) { return { available: false, devices: [] }; }
+        })().finally(() => { pendingInventory = undefined; });
+    }
+    return pendingInventory;
 }
 async function chooseDebugAdapter(configPath, replPort, options = {}) {
     if (!configPath) throw new Error('Open a MicroPython project containing device.cfg first.');
     if (validateDebugPort(replPort, '')) throw new Error('Select a USB REPL/upload port before configuring debugging.');
-    if (!await confirmDedicatedTransport(configPath, replPort, options)) return null;
+    const mode = await getConfigValue(configPath, DEBUG_SECTION, 'adapter_mode');
+    if (mode === 'shared' && !options.requestedPort)
+        throw new Error('Shared debug port selected. Click Start Debug to use the Shell USB port.');
+    // An explicitly configured dedicated route is still confirmed by accept()
+    // against the live USB identity. Legacy C3 settings retain their guard.
+    if (mode !== 'dedicated' && !await confirmDedicatedTransport(configPath, replPort, options)) return null;
     const primarySaved = (await getConfigValue(configPath, DEBUG_SECTION, DEBUG_PORT_KEY) || '').trim();
     const saved = primarySaved || (await getConfigValue(configPath, DEBUG_SECTION, 'port') || '').trim();
     const pinned = (await getConfigValue(configPath, DEBUG_SECTION, 'adapter_fingerprint') || '').trim();
@@ -135,6 +146,7 @@ async function chooseDebugAdapter(configPath, replPort, options = {}) {
         return port;
     }
     if(requested)return accept(requested,true);
+    if(mode==='dedicated'&&savedValid&&!options.force)return accept(saved);
     if(savedValid&&!options.force&&savedDevice&&adapterFingerprint(savedDevice)&&adapterFingerprint(savedDevice)===pinned)
         return accept(saved);
     const items=detected.filter(d=>classifyAdapter(d)!=='excluded').map(d=>({

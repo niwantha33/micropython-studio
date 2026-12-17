@@ -230,3 +230,116 @@ suite('MicroPython debugger adapter selection and persistence', () => {
         assert.strictEqual(selected, 'COM13');
     });
 });
+
+
+suite('DBG-01–07 passive debug port configuration', () => {
+    const { configureDebugPort, readDebugPortSelection, configurationItems } = require('../src/debugPortConfiguration');
+    const { resolveStartDebugTransport } = require('../src/debugProjectConfig');
+    let root, cfg, folder;
+    const devices = [
+        { port: 'COM29', vidpid: '303A:1001', serial: 'c3-board' },
+        { port: 'COM31', vidpid: '10C4:EA60', serial: 'debug-adapter' },
+        { port: 'COM3', desc: 'Bluetooth', vidpid: '0000:0000' }
+    ];
+    const scan = async () => ({ available: true, devices });
+    setup(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-dbg-config-'));
+        cfg = path.join(root, 'device.cfg');
+        folder = { uri: { fsPath: root } };
+        fs.writeFileSync(cfg, '[device]\nport = COM29\nmcu = ESP32-C3\ndeviceId = 303a:1001\n[debug]\nadapter_port = COM7\n', 'utf8');
+    });
+    teardown(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    test('DBG-01/03/04 native C3 picker directly lists the same COM and saves shared selection', async () => {
+        assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM7'), { replPort: 'COM29', shared: true });
+        const selected = await configureDebugPort(cfg, 'COM29', {
+            scan, showQuickPick: async items => {
+                assert.ok(!items.some(i => i.port === 'COM3'));
+                assert.ok(items.some(i => i.port === 'COM31'));
+                return items.find(i => i.port === 'COM29');
+            }
+        });
+        assert.strictEqual(selected, 'COM29');
+        assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_port'), 'COM29');
+        assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_mode'), 'shared');
+        assert.strictEqual(await getConfigValue(cfg, 'device', 'port'), 'COM29');
+    });
+
+    test('DBG-02 manual offline COM is stored, never silently substituted or certified', async () => {
+        const result = await configureDebugPort(cfg, 'COM29', {
+            scan, showQuickPick: async items => items.find(i => i.manual),
+            showInputBox: async options => {
+                assert.strictEqual(options.validateInput(' com99 '), null);
+                assert.ok(options.validateInput('COM99\nINJECT'));
+                return ' com99 ';
+            }
+        });
+        assert.strictEqual(result, 'COM99');
+        assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_port'), 'COM99');
+        assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_mode'), 'dedicated');
+        assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM7'), { replPort: 'COM29', shared: false });
+        await assert.rejects(chooseDebugAdapter(cfg, 'COM29', { devices }), /not currently detected/);
+    });
+
+    test('DBG-03/05 explicit dedicated C3 selection is honored but still requires identity confirmation', async () => {
+        await configureDebugPort(cfg, 'COM29', {
+            scan, showQuickPick: async items => items.find(i => i.port === 'COM31')
+        });
+        assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM7'), { replPort: 'COM29', shared: false });
+        let confirmations = 0;
+        const cancelled = await chooseDebugAdapter(cfg, 'COM29', { devices,
+            showWarningMessage: async () => { confirmations++; return undefined; },
+            showQuickPick: () => { throw Error('Configured port must be used'); }
+        });
+        assert.strictEqual(cancelled, null);
+        assert.strictEqual(confirmations, 1);
+        const selected = await chooseDebugAdapter(cfg, 'COM29', { devices,
+            showWarningMessage: async (_m, _o, button) => button
+        });
+        assert.strictEqual(selected, 'COM31');
+        assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_fingerprint'), adapterFingerprint(devices[1]));
+    });
+
+    test('DBG-04/07 cancellation, invalid manual entries and changed context preserve configuration', async () => {
+        const before = fs.readFileSync(cfg, 'utf8');
+        assert.strictEqual(await configureDebugPort(cfg, 'COM29', { scan, showQuickPick: async () => undefined }), null);
+        assert.strictEqual(await configureDebugPort(cfg, 'COM29', {
+            scan, showQuickPick: async items => items.find(i => i.manual), showInputBox: async () => undefined
+        }), null);
+        await assert.rejects(configureDebugPort(cfg, 'COM29', {
+            scan, showQuickPick: async items => items.find(i => i.manual), showInputBox: async () => 'COM3'
+        }), /Bluetooth\/virtual/);
+        await assert.rejects(configureDebugPort(cfg, 'COM29', {
+            scan, showQuickPick: async items => items.find(i => i.port === 'COM31'), canSave: () => false
+        }), /Project or debug session changed/);
+        assert.strictEqual(fs.readFileSync(cfg, 'utf8'), before);
+    });
+
+    test('DBG-06 refreshed inventory adds/removes ports without replacing saved selection', async () => {
+        await configureDebugPort(cfg, 'COM29', { scan, showQuickPick: async items => items.find(i => i.port === 'COM31') });
+        const selection = await readDebugPortSelection(cfg, 'COM29');
+        const unplugged = configurationItems({ available: true, devices: [devices[0]] }, 'COM29', selection);
+        assert.ok(unplugged.some(i => i.port === 'COM31' && /not detected/.test(i.description)));
+        const plugged = configurationItems({ available: true, devices: [...devices, { port: 'COM41' }] }, 'COM29', selection);
+        assert.ok(plugged.some(i => i.port === 'COM41'));
+        assert.ok(plugged.some(i => i.port === 'COM31' && i.description === 'Currently selected'));
+        assert.strictEqual(await getConfigValue(cfg, 'debug', 'adapter_port'), 'COM31');
+    });
+
+    test('DBG-07 Pico dedicated mode cannot alias the Shell port', async () => {
+        fs.writeFileSync(cfg, '[device]\nport = COM7\nmcu = Pico 2 W\n');
+        const result = await configureDebugPort(cfg, 'COM7', {
+            scan, showQuickPick: async items => {
+                assert.ok(!items.some(i => i.port === 'COM7'));
+                return items.find(i => i.manual);
+            },
+            showInputBox: async options => {
+                assert.ok(options.validateInput('COM7'));
+                return 'COM5';
+            }
+        });
+        assert.strictEqual(result, 'COM5');
+        assert.deepStrictEqual(await resolveStartDebugTransport(folder, 'COM29'), { replPort: 'COM7', shared: false });
+        assert.strictEqual(await getConfigValue(cfg, 'device', 'port'), 'COM7');
+    });
+});

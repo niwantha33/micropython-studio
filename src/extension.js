@@ -31,6 +31,7 @@ const { AiAssistanceProvider } = require('./aiAssistance');
 const { startDebugger, showDebuggerDetails } = require('./mpyDebugger');
 const { registerNativeDebugger } = require('./nativeDebugger');
 const { resolveReplPort } = require('./debugProjectConfig');
+const { configureDebugPort, readDebugPortSelection } = require('./debugPortConfiguration');
 const { chooseDebugAdapter, findPotentialDebugPorts, isEsp32C3Board, discoverDebugAdapters, classifyAdapter, adapterFingerprint } = require('./debugAdapterConfig');
 const { MemoryAnalyzer } = require('./memoryAnalyzer');
 const { registerMcuSidebar } = require('./mcuSidebar');
@@ -63,6 +64,7 @@ let deviceFileExplorer = null;
 let deviceFileTreeView = null;
 let simulatorButton = null;
 let debugAdapterStatusBarItem = null;
+let debugAdapterStatusGeneration = 0;
 const promptedDebugProjects = new Set();
 
 
@@ -112,39 +114,42 @@ async function saveSelectedDevicePort(port) {
 
 /** Keep debugger CDC visible separately from the REPL status. */
 async function updateDebugAdapterStatusBar() {
-    if (!debugAdapterStatusBarItem) return;
-    let saved = '', pinned = '';
+    const item = debugAdapterStatusBarItem;
+    if (!item) return;
+    const generation = ++debugAdapterStatusGeneration;
+    const current = () => item === debugAdapterStatusBarItem && generation === debugAdapterStatusGeneration;
+    const activeShared = () => connectionManager.sharedSerial && connectionManager.isConnected;
+    const render = (text, tooltip) => { if (current()) { item.text = text; item.tooltip = tooltip; } };
+    if (activeShared()) {
+        render('$(debug-alt) Shared: ' + connectionManager.portName, 'Active shared serial debugger.');
+        return;
+    }
+    let selection, pinned;
     try {
-        const configPath = await getActiveDeviceConfigPath();
-        saved = await getConfigValue(configPath, 'debug', 'adapter_port') ||
-            await getConfigValue(configPath, 'debug', 'port') || '';
-        pinned = await getConfigValue(configPath, 'debug', 'adapter_fingerprint') || '';
+        const cfg = await getActiveDeviceConfigPath();
+        const repl = await getConfigValue(cfg, 'device', 'port') || gRemoteDevicePort;
+        selection = await readDebugPortSelection(cfg, repl);
+        pinned = await getConfigValue(cfg, 'debug', 'adapter_fingerprint') || '';
     } catch (_) { /* No active project yet. */ }
-    if (connectionManager.sharedSerial && connectionManager.isConnected) {
-        debugAdapterStatusBarItem.text = '$(debug-alt) Shared: ' + connectionManager.portName;
-        debugAdapterStatusBarItem.tooltip = 'Active shared serial debugger; no dedicated adapter is used.';
+    if (!current() || activeShared()) return;
+    const saved = selection?.port;
+    if (!saved) {
+        render('$(debug-alt) Adapter', 'Click to select a debug port.');
         return;
     }
-    debugAdapterStatusBarItem.text = saved
-        ? '$(debug-alt) Debug: ' + saved : '$(debug-alt) Adapter';
-    debugAdapterStatusBarItem.tooltip = saved
-        ? 'Saved debugger CDC: ' + saved + ' (not verified by this status). Click to configure.'
-        : 'Configure dedicated debugger CDC port in device.cfg.';
-    if (!saved) return;
-    const inventory=await discoverDebugAdapters();
-    if(connectionManager.sharedSerial&&connectionManager.isConnected)return;
-    const row=inventory.devices.find(d=>require('./devicePortSelection').samePort(d.port,saved));
-    const kind=classifyAdapter(row);
-    if (inventory.available && kind==='excluded') {
-        debugAdapterStatusBarItem.text='$(warning) Invalid debug port: '+saved;
-        debugAdapterStatusBarItem.tooltip='Virtual or Bluetooth COM port is not a supported debug adapter. For ESP32-C3 native USB, use the shared serial debugger on the Shell port.';
-        return;
-    }
-    const fingerprint=adapterFingerprint(row);
-    const ready=inventory.available&&kind==='usb'&&fingerprint&&fingerprint===pinned;
-    debugAdapterStatusBarItem.text=(ready?'$(debug-alt) Debug: ':'$(warning) Debug: ')+saved;
-    debugAdapterStatusBarItem.tooltip=ready?'Saved USB identity matches inventory; firmware handshake still required.':
-        'Saved debugger adapter missing, changed or unverified. Click to configure; no automatic COM substitution.';
+    render('$(debug-alt) ' + (selection.shared ? 'Shared: ' : 'Debug: ') + saved,
+        'Selected debug port. Click to configure; firmware is checked at attach.');
+    const inventory = await discoverDebugAdapters();
+    if (!current() || activeShared()) return;
+    const row = inventory.devices.find(d => d && samePort(d.port, saved));
+    const kind = classifyAdapter(row);
+    const fingerprint = adapterFingerprint(row);
+    const ready = inventory.available && kind !== 'excluded' &&
+        (selection.shared ? !!row : kind === 'usb' && !!fingerprint && fingerprint === pinned);
+    const label = selection.shared ? 'Shared: ' : 'Debug: ';
+    render((ready ? '$(debug-alt) ' : '$(warning) ') + label + saved,
+        ready ? 'Port detected; firmware handshake still required. Click to configure.' :
+            'Selected port missing, changed or unverified. Click to configure; no automatic COM substitution.');
 }
 
 /** Suggest a possible dual CDC only after checking both serial and VID:PID. */
@@ -1703,7 +1708,13 @@ function activate(context) {
                     vscode.window.showWarningMessage('Select the board USB port first, then the debug port.');
                     return;
                 }
-                const port = await chooseDebugAdapter(cfgPath, replPort, { force: true });
+                if (vscode.debug.activeDebugSession || connectionManager.sharedSerial)
+                    throw new Error('Stop the debugger before changing its port.');
+                const port = await configureDebugPort(cfgPath, replPort, {
+                    canSave: async () => !vscode.debug.activeDebugSession && !connectionManager.sharedSerial &&
+                        cfgPath === await getActiveDeviceConfigPath() &&
+                        samePort(replPort, await resolveReplPort('', gRemoteDevicePort, folder))
+                });
                 if (!port) return;
                 await updateDebugAdapterStatusBar();
                 vscode.window.showInformationMessage('Debug port saved: ' + port);
@@ -2522,10 +2533,22 @@ function createStatusBar(context) {
     debugAdapterStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99.4);
     debugAdapterStatusBarItem.command = 'micropython-ide.configureDebugAdapter';
     debugAdapterStatusBarItem.text = '$(debug-alt) Adapter';
-    debugAdapterStatusBarItem.tooltip = 'Configure dedicated debugger CDC in device.cfg.';
+    debugAdapterStatusBarItem.tooltip = 'Select the shared or dedicated debug port.';
     debugAdapterStatusBarItem.show();
     context.subscriptions.push(debugAdapterStatusBarItem);
     void updateDebugAdapterStatusBar();
+    let pollingDebugPorts = false;
+    const debugPortTimer = setInterval(async () => {
+        if (pollingDebugPorts) return;
+        pollingDebugPorts = true;
+        try { await updateDebugAdapterStatusBar(); }
+        finally { pollingDebugPorts = false; }
+    }, 5000);
+    context.subscriptions.push({ dispose() {
+        clearInterval(debugPortTimer);
+        debugAdapterStatusGeneration++;
+        debugAdapterStatusBarItem = null;
+    } });
 
     const memoryButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99.3);
     memoryButton.text = '$(pulse) Memory & GC';
