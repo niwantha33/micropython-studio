@@ -214,24 +214,37 @@ function runMpflash(executable, args, outputChannel) {
  * Download firmware only (no flashing).
  * @param {vscode.OutputChannel} outputChannel
  */
-const STANDARD_BOARD_IDS = Object.freeze([
-    'RPI_PICO', 'RPI_PICO_W', 'RPI_PICO2', 'RPI_PICO2_W',
-    'ESP32_GENERIC', 'ESP32_GENERIC_S2', 'ESP32_GENERIC_S3',
-    'ESP32_GENERIC_C3', 'ESP32_GENERIC_C6', 'ARDUINO_NANO_RP2040_CONNECT'
-]);
-async function downloadFirmware(outputChannel) {
-    const pick = await vscode.window.showQuickPick([
-        ...STANDARD_BOARD_IDS.map(board => ({label: board, board})),
-        {label: 'Other board — official MicroPython catalog', board: null}
-    ], {title: 'Standard MicroPython • Step 1 of 2', placeHolder: 'Choose the exact model printed on your board.'});
+const STANDARD_BOARDS = Object.freeze({
+    RPI_PICO: 'Raspberry Pi Pico',
+    RPI_PICO_W: 'Raspberry Pi Pico W',
+    RPI_PICO2: 'Raspberry Pi Pico 2',
+    RPI_PICO2_W: 'Raspberry Pi Pico 2 W',
+    ESP32_GENERIC: 'ESP32 (classic)',
+    ESP32_GENERIC_S2: 'ESP32-S2',
+    ESP32_GENERIC_S3: 'ESP32-S3',
+    ESP32_GENERIC_C3: 'ESP32-C3',
+    ESP32_GENERIC_C6: 'ESP32-C6',
+    ARDUINO_NANO_RP2040_CONNECT: 'Arduino Nano RP2040 Connect'
+});
+function standardBoardItems() {
+    return [
+        ...Object.entries(STANDARD_BOARDS).map(([board, label]) => ({label, board})),
+        {label: 'Other board', board: null}
+    ];
+}
+async function downloadFirmware(outputChannel, selectedBoard) {
+    const pick = selectedBoard === undefined
+        ? await vscode.window.showQuickPick(standardBoardItems(),
+            {title: 'Step 1 — Choose your board', placeHolder: 'Choose the exact model printed on your board.'})
+        : {board: selectedBoard};
     if (!pick) return;
-    if (pick.board !== null && !STANDARD_BOARD_IDS.includes(pick.board)) {
+    if (pick.board !== null && !Object.hasOwn(STANDARD_BOARDS, pick.board)) {
         vscode.window.showErrorMessage('Unknown standard firmware board.');
         return;
     }
     const url = 'https://micropython.org/download/' + (pick.board ? pick.board + '/' : '');
     const confirmed = await vscode.window.showWarningMessage(
-        'Step 2 of 2 • Open the official page for ' + (pick.board || 'other boards') + '?',
+        'Open the official firmware page for ' + (STANDARD_BOARDS[pick.board] || 'other boards') + '?',
         {modal:true, detail: '[1] Back up your files.\n[2] Choose the stable release for your exact board.\n[3] Follow the installation steps on the page.\nStandard firmware does not include Studio debugging. Studio will not flash the board.'},
         'Open Official Firmware Page');
     if (confirmed !== 'Open Official Firmware Page') return;
@@ -283,4 +296,4 @@ async function inspectDebugFirmware(outputChannel) {
         vscode.window.showErrorMessage('Debugger runtime inspection failed: ' + error.message);
     } finally { flashInProgress = false; release(); }
 }
-module.exports = { flashFirmware, downloadFirmware, inspectDebugFirmware };
+module.exports = { flashFirmware, downloadFirmware, inspectDebugFirmware, standardBoardItems };
