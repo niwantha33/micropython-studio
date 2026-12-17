@@ -95,7 +95,9 @@ class DeviceOperationQueue {
    * @param {string} [targetPort] device addressed by this operation
    * @returns {Promise<T>}
    */
-  run(fn, label = '', runDirectIfConnected = false, targetPort) {
+  run(fn, label = '', runDirectIfConnected = false, targetPort, runOwner) {
+    try { require('./runLifecycle').assertQueueOwner(runOwner); }
+    catch (error) { return Promise.reject(error); }
     if (require('./firmwareOperation').isSerialReservedForFirmware()) {
       return Promise.reject(new Error('Wait for ESP firmware operation to finish.'));
     }
@@ -141,7 +143,9 @@ class DeviceOperationQueue {
       } catch (_) {}
     };
 
+    logMsg(`[wsQueue] Queued: ${label}`);
     const wrappedFn = async () => {
+      if (runOwner) runOwner.check();
       const connectionManager = require('./connectionManager');
       // Shell may still be starting its daemon when a file/package action is
       // clicked. Wait for that handshake before deciding who must release COM.
@@ -209,6 +213,7 @@ class DeviceOperationQueue {
         if (!useDirect && port && !wireless && isPortLocked(port, null, sharedPort && connectionManager.isSuspended ? connectionManager.suspendedReservation : null)) {
           throw new Error(`Serial port ${port} is still owned after handoff. No operation was started.`);
         }
+        if (runOwner) runOwner.check();
         logMsg(`[wsQueue] Executing: ${label}`);
         return await fn();
       } finally {
