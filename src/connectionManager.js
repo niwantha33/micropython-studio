@@ -91,8 +91,8 @@ class ConnectionManager extends EventEmitter {
     }
 
     async connect(portName, baudRate = 115200, options = {}) {
-        assertAvailable();
         if (require('./firmwareOperation').isSerialReservedForFirmware()) throw new Error('Wait for ESP firmware operation to finish.');
+        assertAvailable();
         if (/^wss?:/i.test(String(portName || '').trim())) {
             throw new Error('WebREPL is not a serial port. Open the WebREPL console instead.');
         }

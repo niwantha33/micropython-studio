@@ -91,6 +91,47 @@ suite('Serial foreground output and native-debug pause safety', () => {
         assert.strictEqual(finished, true);
     });
 
+    test('disconnect awaits close cleanup even after the daemon exit event', async () => {
+        const { EventEmitter } = require('events');
+        for (const [exitCode, signalCode] of [[0,null],[null,'SIGTERM']]) {
+            const daemon = new EventEmitter();
+            daemon.exitCode = exitCode;
+            daemon.signalCode = signalCode;
+            let killCalls = 0;
+            daemon.kill = () => { killCalls++; };
+            manager.daemonProcess = daemon;
+            daemon.on('close', () => { manager.daemonProcess = null; manager.isConnected = false; });
+            let finished = false;
+            const shutdown = manager.disconnect().then(() => { finished = true; });
+            await Promise.resolve();
+            assert.strictEqual(finished, false);
+            assert.strictEqual(killCalls, 0);
+            daemon.emit('close', exitCode);
+            await shutdown;
+            assert.strictEqual(manager.daemonProcess, null);
+            assert.strictEqual(manager.isConnected, false);
+            assert.strictEqual(finished, true);
+        }
+    });
+
+    test('exclusive ESP firmware reservation rejects Shell and queued operations until released', async () => {
+        const {acquireFirmwareOperation,isSerialReservedForFirmware} = require('../src/firmwareOperation');
+        const queue = require('../src/wsQueue');
+        const release = acquireFirmwareOperation({exclusiveSerial:true});
+        assert.ok(release);
+        try {
+            assert.strictEqual(isSerialReservedForFirmware(), true);
+            assert.strictEqual(acquireFirmwareOperation(), null);
+            await assert.rejects(manager.connect('COM7'), /ESP firmware operation/);
+            await assert.rejects(queue.run(() => { throw Error('must not run'); }), /ESP firmware operation/);
+        } finally { release(); }
+        assert.strictEqual(isSerialReservedForFirmware(), false);
+        const normal = acquireFirmwareOperation();
+        assert.ok(normal);
+        assert.strictEqual(isSerialReservedForFirmware(), false);
+        normal();
+    });
+
     test('Stop confirmation waits for the raw execution to finish, not write acknowledgement', async () => {
         manager.isScriptRunning = true;
         const confirmation = manager.observeStop();
