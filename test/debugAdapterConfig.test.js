@@ -343,3 +343,81 @@ suite('DBG-01–07 passive debug port configuration', () => {
         assert.strictEqual(await getConfigValue(cfg, 'device', 'port'), 'COM7');
     });
 });
+
+
+suite('DBG-06 live refresh lifecycle', () => {
+    test('open picker refreshes actual items, preserves keyboard selection and stops after hide', async () => {
+        const vm = require('vm');
+        const timers = new Set();
+        let accept, hide, disposed = false;
+        const picker = {
+            items: [], activeItems: [], selectedItems: [],
+            onDidAccept(fn) { accept = fn; return { dispose() {} }; },
+            onDidHide(fn) { hide = fn; return { dispose() {} }; },
+            show() {}, dispose() { disposed = true; }
+        };
+        const module = { exports: {} };
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/debugPortConfiguration.js'), 'utf8'), {
+            module, exports: module.exports,
+            require: name => name === 'vscode' ? { window: { createQuickPick: () => picker } } :
+                require('../src/' + name.slice(2)),
+            setTimeout(fn) { timers.add(fn); return fn; },
+            clearTimeout(fn) { timers.delete(fn); }
+        });
+        const { livePicker } = module.exports;
+        const initial = { available: true, devices: [{ port: 'COM29' }, { port: 'COM31' }] };
+        const changed = { available: true, devices: [{ port: 'COM29' }, { port: 'COM41' }] };
+        const selection = { c3: true, shared: true, port: 'COM29' };
+        let scans = 0;
+        const result = livePicker(async () => { scans++; return changed; }, initial, 'COM29', selection);
+        assert.strictEqual(picker.activeItems[0].port, 'COM29');
+        assert.ok(picker.items.some(i => i.port === 'COM31'));
+        const tick = [...timers][0];
+        timers.delete(tick);
+        await tick();
+        assert.strictEqual(scans, 1);
+        assert.ok(!picker.items.some(i => i.port === 'COM31'));
+        assert.ok(picker.items.some(i => i.port === 'COM41'));
+        assert.strictEqual(picker.activeItems[0].port, 'COM29');
+        hide();
+        assert.strictEqual(await result, undefined);
+        assert.strictEqual(disposed, true);
+        assert.strictEqual(timers.size, 0);
+        assert.strictEqual(typeof accept, 'function');
+    });
+
+    test('a slow stale USB scan cannot overwrite a newly selected status bar port', async () => {
+        const vm = require('vm');
+        const source = fs.readFileSync(path.join(__dirname, '../src/extension.js'), 'utf8');
+        const start = source.indexOf('async function updateDebugAdapterStatusBar()');
+        const end = source.indexOf('/** Suggest a possible dual CDC', start);
+        assert.ok(start >= 0 && end > start);
+        const item = { text: '' };
+        let port = 'COM29', resolveOld, resolveNew;
+        const old = new Promise(resolve => { resolveOld = resolve; });
+        const next = new Promise(resolve => { resolveNew = resolve; });
+        let count = 0;
+        const sandbox = {
+            debugAdapterStatusBarItem: item, debugAdapterStatusGeneration: 0,
+            connectionManager: { sharedSerial: false, isConnected: false },
+            getActiveDeviceConfigPath: async () => 'device.cfg',
+            getConfigValue: async () => port,
+            gRemoteDevicePort: 'COM29',
+            readDebugPortSelection: async () => ({ shared: true, port }),
+            discoverDebugAdapters: () => ++count === 1 ? old : next,
+            samePort: (a, b) => a === b, classifyAdapter: row => row ? 'usb' : 'missing',
+            adapterFingerprint: () => ''
+        };
+        const update = vm.runInNewContext(source.slice(start, end) + '\nupdateDebugAdapterStatusBar;', sandbox);
+        const first = update();
+        while (count < 1) await Promise.resolve();
+        port = 'COM41';
+        const second = update();
+        while (count < 2) await Promise.resolve();
+        resolveNew({ available: true, devices: [{ port: 'COM41' }] });
+        await second;
+        resolveOld({ available: true, devices: [] });
+        await first;
+        assert.strictEqual(item.text, '$(debug-alt) Shared: COM41');
+    });
+});

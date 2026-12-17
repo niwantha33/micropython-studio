@@ -137,8 +137,11 @@ async function updateDebugAdapterStatusBar() {
         render('$(debug-alt) Adapter', 'Click to select a debug port.');
         return;
     }
-    render('$(debug-alt) ' + (selection.shared ? 'Shared: ' : 'Debug: ') + saved,
-        'Selected debug port. Click to configure; firmware is checked at attach.');
+    const selectedLabel = (selection.shared ? 'Shared: ' : 'Debug: ') + saved;
+    // Do not alternate between a ready icon and warning on every USB poll.
+    if (!item.text.endsWith(selectedLabel)) {
+        render('$(warning) ' + selectedLabel, 'Checking selected port. Firmware is checked at attach.');
+    }
     const inventory = await discoverDebugAdapters();
     if (!current() || activeShared()) return;
     const row = inventory.devices.find(d => d && samePort(d.port, saved));
