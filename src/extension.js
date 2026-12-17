@@ -11,6 +11,7 @@ const { execFile, spawn, beginUse } = require('./environmentUse');
 const path = require('path');
 const fs = require('fs'); // Added fs import
 const wsQueue = require('./wsQueue');
+const runLifecycle = require('./runLifecycle');
 const { setupVirtualEnv, getConfiguredPythonPath } = require('./setupEnv');
 const { findPythonCommand } = require('./pythonCommand');
 const { createNewProject } = require('./createNewProject');
@@ -338,7 +339,7 @@ function _extractDeviceError(output) {
  * @param {string[]} args
  * @returns {Promise<number|null>}
  */
-async function _spawnAsync(exe, args, { queueOwnsHandoff = false } = {}) {
+async function _spawnAsync(exe, args, { queueOwnsHandoff = false, runOwner = null } = {}) {
     const channel = outputChannel;
     channel.show(true);
     channel.appendLine('─'.repeat(50));
@@ -369,6 +370,17 @@ async function _spawnAsync(exe, args, { queueOwnsHandoff = false } = {}) {
             child.stdout?.on('data', d => { fullOutput += d.toString(); channel.append(d.toString()); });
             child.stderr?.on('data', d => { fullOutput += d.toString(); channel.append(d.toString()); });
             child.on('close', finish);
+            if (runOwner?.managedBackend) {
+                // The backend owns and reaps mpremote. Do not kill the
+                // wrapper or release COM while its descendant may be alive.
+                child.stdin?.on('error', err => {
+                    channel.appendLine('[RUN] Control pipe: ' + err.message);
+                });
+                runOwner.attachStop(() => {
+                    if (child.stdin && !child.stdin.destroyed && !child.stdin.writableEnded)
+                        child.stdin.end('STOP\n');
+                });
+            }
             child.on('error', err => {
                 channel.appendLine(`[ERROR] Backend failed: ${err.message}`);
                 finish(null);
@@ -902,6 +914,7 @@ function activate(context) {
     // Run on Host (mpremote mount) or Run on MCU (using direct com)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.mountMainFolder', async (uri, requestedTarget) => {
+            let owner, operation;
             try {
             if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('Run requires a local file. Save device edits with Ctrl+S and download a local copy first.');
@@ -933,6 +946,20 @@ function activate(context) {
             if (!policy.run) throw new Error(policy.reason || 'Select a device first.');
             const target = require('./runTargetPolicy').effectiveTarget(requestedTarget || currentTarget, policy);
 
+            if (runLifecycle.active) throw new Error('Run or Stop already in progress. Wait for it to finish.');
+            if (wsQueue.pending) throw new Error('Device busy. Wait for the current operation to finish.');
+            if (connectionManager.isScriptRunning || connectionManager._foregroundPending)
+                throw new Error('A program is already running. Press Stop first.');
+            const isPythonSource = /\.py$/i.test(filePath);
+            const direct = target === 'MCU' && policy.direct && isPythonSource && !isXBeeDevice();
+            const host = target === 'Host' && policy.host && !/\.mpy$/i.test(filePath) && !isXBeeDevice();
+            owner = runLifecycle.begin(runPort, { stoppable: direct || host, managedBackend: host });
+            const checkRun = () => {
+                owner.check();
+                if (!samePort(gRemoteDevicePort, runPort))
+                    throw new Error('Selected board changed. Run cancelled.');
+            };
+            operation = createDeviceOperation(outputChannel, 'Run ' + target, redactDevicePort(runPort));
             outputChannel.appendLine(`─`.repeat(50));
             outputChannel.appendLine(`[Run Command] Initiating execution process...`);
             outputChannel.appendLine(`[Run Command] Target File: ${filePath}`);
@@ -948,8 +975,7 @@ function activate(context) {
 
             // Stream Python source through the same daemon as Shell. Subscribe
             // before Run so even immediate print() output is visible.
-            const isPythonSource = /\.py$/i.test(filePath);
-            if (target === 'MCU' && policy.direct && isPythonSource && !isXBeeDevice()) {
+            if (direct) {
                 const editor = vscode.window.activeTextEditor;
                 const code = editor && editor.document.fileName === filePath
                     ? editor.document.getText() : fs.readFileSync(filePath, 'utf8');
@@ -957,14 +983,19 @@ function activate(context) {
                     !samePort(connectionManager.portName, runPort))) {
                     throw new Error('Device busy. Try Run again after the operation.');
                 }
+                operation.progress('Opening Shell and confirming connection.');
+                checkRun();
                 await openDeviceTerminal(context, runPort);
+                checkRun();
+                operation.progress('Requesting MCU execution.');
                 await wsQueue.run(async () => {
+                    checkRun();
                     if (!samePort(gRemoteDevicePort, runPort) || !samePort(connectionManager.portName, runPort) ||
                         !connectionManager.isConnected || connectionManager.isSuspended ||
                         connectionManager.isReconnecting) throw new Error('Device connection changed or is busy. Try Run again.');
                     await connectionManager.runInTerminal(code);
-                }, 'Run MCU Script', true, runPort);
-                outputChannel.appendLine('[Run Command] MCU script acknowledged; live output streaming to Shell.');
+                }, 'Run MCU Script', true, runPort, owner);
+                operation.success('MCU acknowledged start; live output and completion in Shell.');
                 return;
             }
             if (connectionManager.sharedSerial && samePort(connectionManager.portName, runPort))
@@ -977,11 +1008,15 @@ function activate(context) {
                     '--python', venvPython,
                     'run_mcu',
                     '--port', runPort,
-                    '--file', filePath,
-                    '--no-reset'
+                    '--file', filePath
                 ];
                 outputChannel.appendLine(`[Run Command] CircuitPython: Queueing backend run on ${redactDevicePort(runPort)}`);
-                await wsQueue.run(() => _spawnAsync(venvPython, cpArgs), 'Run CircuitPython Script');
+                const exitCode = await wsQueue.run(() => {
+                    checkRun();
+                    return _spawnAsync(venvPython, cpArgs, { queueOwnsHandoff: true });
+                }, 'Run CircuitPython Script', false, runPort, owner);
+                require('./deviceOperationLog').assertSuccessfulExit(exitCode, 'Run CircuitPython Script');
+                operation.success('Backend completed.');
                 return;
             }
 
@@ -999,7 +1034,7 @@ function activate(context) {
                         `File "${fileName}" is not in the main project folder.`,
                         'Run Anyway', 'Cancel'
                     );
-                    if (choice !== 'Run Anyway') return;
+                    if (choice !== 'Run Anyway') { operation.cancel('Run cancelled.'); return; }
                 }
                 runArgs = [
                     scriptPath,
@@ -1007,7 +1042,8 @@ function activate(context) {
                     'run',
                     '--port', runPort,
                     '--folder', gDeviceCodeDir,
-                    '--file', filePath
+                    '--file', filePath,
+                    '--managed-run'
                 ];
                 outputChannel.appendLine(`[Run Command] Host Target (Mount): Queueing backend run on ${redactDevicePort(runPort)}`);
             } else {
@@ -1024,9 +1060,27 @@ function activate(context) {
             }
             // Do not log raw backend arguments: wireless ports contain WebREPL passwords.
 
-            await wsQueue.run(() => _spawnAsync(venvPython, runArgs, { queueOwnsHandoff: true }), `Run ${target} Script`, false, runPort);
+            checkRun();
+            const exitCode = await wsQueue.run(() => {
+                checkRun();
+                operation.progress('Backend starting; waiting for execution output.');
+                return _spawnAsync(venvPython, runArgs, { queueOwnsHandoff: true, runOwner: owner });
+            }, `Run ${target} Script`, false, runPort, owner);
+            if (owner.cancelled) operation.cancel('Host process released; Stop will verify the REPL.');
+            else {
+                require('./deviceOperationLog').assertSuccessfulExit(exitCode, 'Run ' + target);
+                operation.success('Backend completed.');
+            }
             } catch (error) {
-                vscode.window.showErrorMessage('Run: ' + error.message);
+                if (owner?.cancelled) operation?.cancel('Stop requested: ' + error.message);
+                else {
+                    if (operation) operation.fail(error);
+                    else outputChannel.appendLine('[ERROR] Run: ' + error.message);
+                    outputChannel.show(true);
+                    vscode.window.showErrorMessage('Run: ' + error.message);
+                }
+            } finally {
+                if (owner) runLifecycle.finish(owner);
             }
         })
     );
@@ -1046,13 +1100,21 @@ function activate(context) {
                 if (gDeviceFirmware === 'CircuitPython') throw new Error('This Stop command requires MicroPython.');
                 const stopping = vscode.window.setStatusBarMessage('$(sync~spin) Stopping program…');
                 try {
-                    await require('./stopExecution').ensureStopped(gRemoteDevicePort);
+                    const stopPort = gRemoteDevicePort;
+                    outputChannel.appendLine('[REPL] Stop requested on ' + redactDevicePort(stopPort));
+                    await runLifecycle.stop(stopPort, samePort, async () => {
+                        if (!samePort(gRemoteDevicePort, stopPort))
+                            throw new Error('Board selection changed during Stop.');
+                        await require('./stopExecution').ensureStopped(stopPort);
+                    });
                 } finally {
                     stopping.dispose();
                 }
                 vscode.window.setStatusBarMessage('$(check) Program stopped. Shell is ready.', 3500);
                 outputChannel.appendLine('[REPL] Stop complete. MCU returned to the REPL.');
             } catch (err) {
+                outputChannel.appendLine('[ERROR] Stop failed: ' + err.message);
+                outputChannel.show(true);
                 vscode.window.showErrorMessage('Stop failed: ' + err.message);
             }
         })
