@@ -30,18 +30,47 @@ for _ in range(10):
 
 5. With the file active, run **MicroPython: Run Script on Device**. The onboard LED should toggle every half second for five on/off cycles.
 
-The example uses the named LED on Pico 2 W; other boards may require a different GPIO or API. Ordinary editing, running and USB file transfer do not require special debugger firmware. To explore board files, run **MicroPython: Refresh Device Files**. For an interactive prompt, run **MicroPython: Open Device Shell**.
+The example uses the named LED on Pico 2 W; other boards may require a different GPIO or API. Ordinary editing, running and USB file transfer do not require special debugger firmware. To explore board files, run **MicroPython: Refresh Device Files**. For an interactive prompt, run **MicroPython: Open Device Shell**. To interrupt a running program, use **MicroPython: Stop Running Script**. If the board does not respond, close other serial tools, check the selected USB port and read the Studio output before retrying.
+
+**Working with the 2.8.0 source?** The main branch is in defect-fix and qualification mode. The instructions below distinguish existing published firmware from test-only builds and local development functionality; they do not announce a new Marketplace release.
 
 ## Supported boards and workflows
 
 | Target | Everyday development | Live debugging |
 |---|---|---|
-| Raspberry Pi Pico family (Pico, Pico W, Pico 2, Pico 2 W) | MicroPython project, USB REPL and file tools on compatible firmware | Pico 2 W workflow exercised on hardware; other firmware candidates require qualification |
-| ESP32 / ESP32-S3 | MicroPython serial tools and supported firmware workflows | ESP32-S3 candidate under qualification; ESP32-C3 debugger not released |
+| Raspberry Pi Pico / Pico 2 | USB REPL, projects and file tools | Board-specific test builds only |
+| Raspberry Pi Pico W | USB REPL, projects and file tools | Approved v2.6.0 debugger UF2; newer test builds separate |
+| Raspberry Pi Pico 2 W | USB REPL, projects and file tools | Hardware-tested workflow; archived and newer firmware candidates remain test-only |
+| ESP32 (classic) / ESP32-S2 | Standard MicroPython and compatible USB serial tools | Debugger firmware unavailable |
+| ESP32-S3 | Standard MicroPython and compatible USB serial tools | Board-specific preview and test builds; qualification pending |
+| ESP32-C3 | Standard MicroPython and compatible USB serial tools | Pinned 4 MB shared-serial debugger preview; test-only |
+| ESP32-C6 | Standard firmware download route; check device compatibility | Debugger firmware unavailable |
 | CircuitPython-compatible boards | CIRCUITPY drive, libraries and Web Workflow where supported | Limited; not equivalent to the MicroPython native debugger |
 | Digi XBee | Device-dependent project and library tools | Device dependent |
 
 Check the [board and firmware support matrix](https://niwantha33.github.io/micropython-studio/board-support.html) before choosing firmware. Board-specific capabilities vary.
+
+## Firmware Manager — download or install firmware
+
+Open the **MicroPython Studio** sidebar or press Ctrl+Shift+P (Cmd+Shift+P on macOS) and run **MicroPython: Firmware Manager**.
+
+### Download firmware
+
+1. Choose **Download firmware**.
+2. Select the exact board model (Pico, Pico W, Pico 2, Pico 2 W, ESP32, S2, S3, C3 or C6, as appropriate).
+3. Choose **Standard MicroPython** for normal programming, or a debugger firmware option if available.
+4. Follow the board-specific instructions. Downloading does not install or erase firmware.
+
+Use the standard firmware if you only need to write, run and upload Python. Never substitute another board's debugger image. Only Pico W has an approved debugger download in the current catalog; the other debugger candidates are for testing. See the [firmware repository](https://github.com/niwantha33/micropython_live_dbg_firmware) and [pinned ESP32-C3 preview](https://github.com/niwantha33/micropython_live_dbg_firmware/tree/d98314db75a8d5f2554f9ee4bc438d6dfa1691a1/ESP32C3).
+
+### ESP Flash Download Tool (main/local development builds)
+
+1. Disconnect Device Shell, stop debugging and close other serial tools. Use an idle ESP board with a readable MicroPython runtime.
+2. Open **Firmware Manager → ESP Flash Download Tool**.
+3. Select the exact chip (ESP32, ESP32-S2, ESP32-S3 or ESP32-C3), USB port and one matching BIN in simple mode.
+4. Check the publisher's checksum and flash address. Select **START**, review the warning and confirm only if the board and image are correct.
+
+Studio requires a verified filesystem backup and stable USB identity before writing; it checks the chip, stages the image and verifies the written data. **Erase is not required before START.** Erase destroys all firmware and files; a blank board cannot use this backup-protected tool and needs a separate bootloader recovery method. A filesystem backup does not contain the old firmware image. This manual ESP workflow is enabled in main for hardware testing, not approved for public release. Pico automatic writes and managed firmware installation remain locked. See [firmware safety details](docs/FIRMWARE_MANAGER_SAFETY.md).
 
 ## Development features
 
@@ -167,6 +196,8 @@ write-started/write-observed/write-unknown journals; planned file operations
 verify the expected filesystem, while package installs record the observed
 filesystem after the installer completes (not an exact dependency lock).
 
+If a previous package install was interrupted, the package workflow can preserve recoverable orphan `.mps-*.tmp` files as `.recovered` before installing, after a verified backup and recovery checks. It blocks ambiguous backup artifacts, conflicting recovery names or failed verification rather than deleting data. Keep the retained files until you have checked the result.
+
 No automated cleanup or retention deletion is performed. Full backup limits
 remain 4 MiB, 512 entries, 12 directory levels and supported portable paths.
 These managed mutation routes block unsupported WebREPL/XBee/simulator or
@@ -284,9 +315,7 @@ Shell and use the debugger controls. After stopping, use **MicroPython:
 Disconnect Shared Serial**, physically reset the MCU and follow the reset
 confirmation instructions before reconnecting.
 
-C3 is experimental and its published debugger preview is not yet available;
-this workflow is for existing qualified-for-test candidate installations,
-not an instruction to flash an arbitrary binary.
+The [pinned ESP32-C3 preview](https://github.com/niwantha33/micropython_live_dbg_firmware/tree/d98314db75a8d5f2554f9ee4bc438d6dfa1691a1/ESP32C3) is available for ESP32_GENERIC_C3 with 4 MB flash only. It is **TEST ONLY**, not a stable release. Verify the image checksum and follow the firmware repository instructions; full physical qualification of the distributed binary remains pending.
 
 **Minimal test file** (`test_debug.py`):
 
@@ -322,7 +351,7 @@ Detailed workflow: [Native DAP and Memory Analyzer guide](docs/native-dap-memory
 
 On compatible **debugger-enabled firmware**, MicroPython Studio provides source breakpoints, step/continue controls, local/global variable inspection, call stacks and live RTA function tracing, without requiring a separate JTAG probe for those software-debugging features. The [demo](https://www.youtube.com/watch?v=or_aG-Rhnb8) shows the debugger operating on a real Pico 2 W.
 
-**Hardware-support status matters.** The existing Pico 2 W debugger workflow has been exercised on real hardware. The new Pico-family frozen-firmware builds and ESP32-S3 debugger improvements are under separate hardware qualification; an ESP32-C3 debugger has **not** been released. Do not interpret a successful CI build as evidence that your board is supported. Read the [board-specific firmware and test status](https://github.com/niwantha33/micropython_live_dbg_firmware#releases) before flashing anything.
+**Hardware-support status matters.** The existing Pico 2 W debugger workflow has been exercised on real hardware. The new Pico-family frozen-firmware builds and ESP32-S3 debugger improvements are under separate hardware qualification; a pinned ESP32-C3 shared-serial preview is available for testing only, not as a stable release. Do not interpret a successful CI build as evidence that your board is supported. Read the [board-specific firmware and test status](https://github.com/niwantha33/micropython_live_dbg_firmware#releases) before flashing anything.
 
 > **Experimental debugger firmware — for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE.** This warning applies to unvalidated firmware in the [TestBuilds download directory](https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds), not to an approved, board-specific stable release. A successful CI build does not mean the image is hardware-approved. Verify the exact board model, back up your files and follow the matching firmware instructions before flashing. **Download Debug Firmware** opens the file or download page; Studio does **not** automatically flash the board or overwrite `boot.py`.
 
@@ -342,7 +371,11 @@ On compatible **debugger-enabled firmware**, MicroPython Studio provides source 
 | `MicroPython: Upload Current File to Device` | Copies one file to the board |
 | `MicroPython: Upload Project to Device` | Copies the project to the board |
 | `MicroPython: Start Debug Session` | Starts the live debugger setup/connect flow |
-| `MicroPython: Firmware Manager` | Separates standard, approved debugger, experimental and expert firmware workflows |
+| `MicroPython: Stop Running Script` | Interrupts a running script |
+| `MicroPython: Install Package` | Installs libraries using the supported package workflow |
+| `MicroPython: Disconnect Device Shell` | Releases the normal Shell connection |
+| `MicroPython: Firmware Manager` | Downloads board-specific firmware, opens the manual ESP tool and exports recovery files |
+| `MicroPython: Backup Full MCU Filesystem` | Saves a verified snapshot of supported device files |
 
 ---
 
@@ -428,7 +461,7 @@ Your source code stays on your machine.
 
 ## Project Status
 
-MicroPython Studio is actively developed and already used by many embedded Python developers. The current focus is reliability: port locking, debugger setup, ESP32-S3 workflows, automated CI checks, and better regression testing.
+MicroPython Studio 2.8.0 development is focused on code freeze, defect fixes, clear beginner guidance and regression qualification, not new features. Host tests and physical hardware qualification are separate release gates. The current main branch enables the manual ESP Flash Tool for hardware testing; public release approval remains blocked pending FW-09 review. A version number or passing host suite alone does not establish release readiness.
 
 If something breaks, please open an issue with:
 
