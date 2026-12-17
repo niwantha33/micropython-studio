@@ -106,6 +106,13 @@ suite('device.cfg selected port persistence', () => {
             assert.strictEqual(firmware, 'MicroPython');
             assert.strictEqual(configPath, config);
             assert.strictEqual(await getConfigValue(config, 'device', 'port'), 'COM5');
+            // Reproduce the existing C3 project's legacy spelling without
+            // changing the saved file or weakening the guarded upload check.
+            await updateCfgComponent(config, 'device', 'device_firmware', 'Micropython');
+            const legacy = await getValidDevicePort({ fsPath: code });
+            assert.strictEqual(legacy[2], 'MicroPython');
+            assert.strictEqual(legacy[3], config);
+            assert.strictEqual(await getConfigValue(config, 'device', 'device_firmware'), 'Micropython');
         } finally {
             runCmd.getConnectedDevices = originalDetector;
             delete require.cache[refreshModule];
