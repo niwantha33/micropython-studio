@@ -5,7 +5,7 @@ const fs=require('fs');
 const path=require('path');
 const {validPath,validateEntries,validateRecord,MAX_BYTES,MAX_ENTRIES,diffEntries,uidDigest,journal,readRecord}=require('./firmwareBackup');
 const {backupConnectedMcu,readSnapshot,request}=require('./fullMcuBackup');
-const {mutate,CHUNK}=require('./fullMcuRestore');
+const {mutate,CHUNK,nativeSha256Code}=require('./fullMcuRestore');
 const {samePort}=require('./devicePortSelection');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const parent=p=>p.slice(0,p.lastIndexOf('/'));
@@ -108,8 +108,9 @@ function buildRemoveOrRename(op,deviceId,tag){
         throw Error('Invalid MCU mutation');
     const code=[
         'def _mps_protected():',
-        ' import os, machine, binascii, hashlib',
-        ' if binascii.hexlify(hashlib.sha256(machine.unique_id()).digest()).decode()!='+JSON.stringify(deviceId)+': raise ValueError("identity")',
+        ' import os, machine, binascii',
+        ...nativeSha256Code(' '),
+        ' if binascii.hexlify(_mps_sha256(machine.unique_id()).digest()).decode()!='+JSON.stringify(deviceId)+': raise ValueError("identity")',
         ' p='+JSON.stringify(e.path),
         ' st=os.stat(p)',
         ' if st[0]&0xf000!='+(e.type==='file'?0x8000:0x4000)+': raise ValueError("type changed")'
@@ -117,7 +118,7 @@ function buildRemoveOrRename(op,deviceId,tag){
     if(e.type==='file'){
         if(!Number.isSafeInteger(e.size)||e.size<0||!/^[0-9a-f]{64}$/.test(e.sha256))throw Error('Invalid file baseline');
         code.push(' if st[6]!='+e.size+': raise ValueError("size changed")',
-            ' h=hashlib.sha256()',' with open(p,"rb") as f:','  while True:','   data=f.read(512)',
+            ' h=_mps_sha256()',' with open(p,"rb") as f:','  while True:','   data=f.read(512)',
             '   if not data: break','   h.update(data)',
             ' if binascii.hexlify(h.digest()).decode()!='+JSON.stringify(e.sha256)+': raise ValueError("content changed")');
     }
