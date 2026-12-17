@@ -360,17 +360,28 @@ suite('Firmware workflow fault injection (host only)',()=>{
         const stream=byte=>[['START',uid],['F','/main.py',1],['B',byte],['E'],['DONE',1,1,uid]]
             .map(row=>'MPS_BACKUP='+JSON.stringify(row)).join('\n');
         try{
-            for(const fault of ['changed','disconnect','storage','none']){
+            for(const board of ['RPI_PICO_W','esp32c3']) for(const fault of ['changed','disconnect','storage','none']){
                 let reads=0;
-                const directory=path.join(root,fault);
+                const directory=path.join(root,board+'-'+fault);
                 if(fault==='storage')fs.writeFileSync(directory,'not a directory');
-                const backup=load('firmwareBackup.js',{
-                    './commonFxn':{getVenvPythonPathFolder:()=>root,getVenvToolPath:()=>'/mock'},
+                const deps={
+                    './commonFxn':{getVenvPythonPathFolder:()=>root,getVenvToolPath:()=>'/mock',getVenvPythonPath:()=>'/python'},
                     './firmwareIdentity':{scanUsb:async()=>fault==='disconnect'&&reads>0?[]:[rootUsb],
                         usbIdentity:(_p,rows)=>rows[0]||null,sameUsbIdentity:(a,b)=>Boolean(a&&b&&a.serial===b.serial)},
-                    './environmentUse':{execFile(_exe,_args,_opts,cb){reads++;cb(null,stream(fault==='changed'&&reads===2?'02':'01'));}}
-                });
-                const options={root:directory,port:'COM22',usb:rootUsb,before:{deviceId},board:'RPI_PICO_W',intent:{action:'test'},guard(){}};
+                    './environmentUse':{execFile(exe,args,_opts,cb){
+                        if(board==='esp32c3'){
+                            assert.strictEqual(exe,'/python');
+                            assert.strictEqual(path.basename(args[0]),'firmware_probe.py');
+                            assert.deepStrictEqual(args.slice(1,3),['COM22','backup']);
+                        }else{
+                            assert.strictEqual(exe,'/mock');
+                            assert.deepStrictEqual(args.slice(0,4),['connect','COM22','resume','exec']);
+                        }
+                        reads++;cb(null,stream(fault==='changed'&&reads===2?'02':'01'));
+                    }}
+                };
+                const backup=load('firmwareBackup.js',{...deps,'./firmwareRuntime':load('firmwareRuntime.js',deps)});
+                const options={root:directory,port:'COM22',usb:rootUsb,before:{deviceId},board,intent:{action:'test'},guard(){}};
                 if(fault!=='none'){
                     await assert.rejects(backup.createBackup(options));
                     if(fault!=='storage')assert.ok(!fs.existsSync(directory),fault);

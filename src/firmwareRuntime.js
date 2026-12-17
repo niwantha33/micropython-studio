@@ -93,7 +93,7 @@ async function runFirmwareRead(port, code, kind, direct = false) {
     const args = direct ? [path.join(__dirname,'firmware_probe.py'), port, kind, code]
         : ['connect',port,'resume','exec',code];
     return new Promise((resolve,reject) => {
-        execFile(file,args,{timeout:kind==='backup'?210000:45000,
+        execFile(file,args,{timeout:direct?(kind==='backup'?210000:45000):(kind==='backup'?180000:15000),
             maxBuffer:kind==='backup'?16*1024*1024:128*1024,windowsHide:true},
         (error,out,stderr) => {
             if(error) reject(firmwareReadError(error,stderr,direct,kind));
