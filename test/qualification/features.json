@@ -215,7 +215,8 @@
       "id": "FW",
       "name": "Firmware workflow",
       "python": [
-        "test_backup_recovery_qualification.py"
+        "test_backup_recovery_qualification.py",
+        "test_repl_reset_ownership.py"
       ],
       "js": [
         "simpleFirmwareDownload.test.js",
@@ -236,6 +237,7 @@
         "src/firmwareArtifact.js",
         "src/firmwareBinary.js",
         "src/firmwareRuntime.js",
+        "src/firmware_probe.py",
         "src/firmwareBackup.js",
         "src/fullMcuBackup.js",
         "src/fullMcuRestore.js",

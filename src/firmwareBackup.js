@@ -2,8 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('./environmentUse');
-const { getVenvPythonPathFolder, getVenvToolPath } = require('./commonFxn');
+const { runFirmwareRead } = require('./firmwareRuntime');
 const { scanUsb, usbIdentity, sameUsbIdentity } = require('./firmwareIdentity');
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -107,19 +106,14 @@ function parseSnapshot(stdout, expectedDevice) {
     return entries;
 }
 
-async function snapshot(port, usb, deviceId, guard) {
+async function snapshot(port, usb, deviceId, guard, direct = false) {
     const check = async () => {
         guard();
         if (!sameUsbIdentity(usb,usbIdentity(port,await scanUsb()))) throw new Error('Backup target USB changed');
         guard();
     };
     await check();
-    const mpremote=getVenvToolPath(getVenvPythonPathFolder(),'mpremote');
-    const output=await new Promise((resolve,reject)=>execFile(mpremote,['connect',port,'resume','exec',BACKUP_PROBE],
-        {timeout:180000,maxBuffer:16*1024*1024,windowsHide:true},(error,stdout)=>{
-            if(error) reject(new Error('Filesystem backup probe failed or exceeded limits'));
-            else resolve(stdout);
-        }));
+    const output=await runFirmwareRead(port,BACKUP_PROBE,'backup',direct);
     await check();
     return parseSnapshot(output,deviceId);
 }
@@ -145,7 +139,7 @@ async function readRecord(file) {
 }
 async function createBackup({root,port,usb,before,board,intent,guard}) {
     return createVerifiedBackup({root,before,board,intent,guard,
-        readSnapshot:()=>snapshot(port,usb,before.deviceId,guard)});
+        readSnapshot:()=>snapshot(port,usb,before.deviceId,guard,/^esp32(?:s2|s3|c3)?$/.test(board))});
 }
 async function createVerifiedBackup({root,before,board,intent,guard,readSnapshot}) {
     guard();
@@ -198,7 +192,7 @@ function diffEntries(previous,current) {
     return {missing,changed,added,unchanged:missing.length===0 && changed.length===0 && added.length===0};
 }
 async function compareAfter(backup,port,usb,guard) {
-    const current=await snapshot(port,usb,backup.record.deviceId,guard);
+    const current=await snapshot(port,usb,backup.record.deviceId,guard,/^esp32(?:s2|s3|c3)?$/.test(backup.record.board));
     const result=diffEntries(backup.record.entries,current);
     await writeExclusive(path.join(backup.folder,'filesystem-after.json'),JSON.stringify({
         at:new Date().toISOString(),snapshotSha256:backup.record.snapshotSha256,...result}));

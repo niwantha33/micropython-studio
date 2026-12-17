@@ -1,5 +1,6 @@
 """Regression gates for original 2.6.1 REPL and safe CLI COM handoff."""
 import ast
+import importlib.util
 import os
 from pathlib import Path
 import tempfile
@@ -39,6 +40,59 @@ class SerialResetOwnershipTests(unittest.TestCase):
             lock.write_text(f"{os.getpid()}:cli", encoding="utf-8")
             cleanup(str(lock))
             self.assertFalse(lock.exists())
+
+    def test_esp_firmware_probe_reuses_reset_free_serial_and_never_leaks_failed_output(self):
+        spec = importlib.util.spec_from_file_location("firmware_probe", SRC / "firmware_probe.py")
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        for fault in ("", "connect", "entry", "execute", "stderr", "exit", "close"):
+            calls = []
+
+            class Serial:
+                def __init__(self, port, baudrate, debug):
+                    self.assert_args = (port, baudrate, debug)
+                    calls.append(("open", self.assert_args))
+
+                def connect(self):
+                    calls.append("connect")
+                    if fault == "connect":
+                        raise OSError("private port detail")
+
+                def enter_raw_repl(self, soft_reset):
+                    calls.append(("raw", soft_reset))
+                    return fault != "entry"
+
+                def _exec_raw_no_exit(self, code, timeout, stream_stdout):
+                    calls.append(("exec", code, timeout, stream_stdout))
+                    if fault == "execute":
+                        raise OSError("private device detail")
+                    return (1 if fault == "stderr" else 0, b"private bytes",
+                            b"private error" if fault == "stderr" else b"")
+
+                def _exit_raw_repl(self):
+                    calls.append("exit")
+                    if fault == "exit":
+                        raise OSError("private exit error")
+
+                def close(self):
+                    calls.append("close")
+                    if fault == "close":
+                        raise OSError("private close error")
+
+            status, data = probe.read_probe("COM29", "runtime", "print(1)", Serial)
+            expected = {"": "", "connect": "MPS_FW_PORT_BUSY", "entry": "MPS_FW_RAW_ENTRY",
+                        "execute": "MPS_FW_RAW_EXEC", "stderr": "MPS_FW_RAW_EXEC",
+                        "exit": "MPS_FW_RAW_EXEC", "close": "MPS_FW_CLOSE"}
+            self.assertEqual(status, expected[fault])
+            self.assertEqual(data, b"" if fault else b"private bytes")
+            self.assertEqual(calls[-1], "close")
+            if fault != "connect":
+                self.assertIn(("raw", False), calls)
+            if fault not in ("connect", "entry"):
+                self.assertIn(("exec", "print(1)", 15, False), calls)
+                self.assertIn("exit", calls)
+        self.assertEqual(probe.read_probe("ws:secret", "runtime", "print(1)", None),
+                         ("MPS_FW_INVALID", b""))
 
     def test_repl_daemon_has_only_original_passive_command_protocol(self):
         source = (SRC / "mpy_daemon.py").read_text(encoding="utf-8")

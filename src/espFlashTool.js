@@ -376,13 +376,14 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 backup = await createBackup({root:path.join(context.globalStorageUri.fsPath,'firmware-backups'),
                     port:settings.port,usb:original,before,board:settings.chipType,intent,guard});
                 log('Verified filesystem backup: ' + backup.file + '\n');
-                const finalBefore = await probeRuntime(settings.port, original, guard);
+                const finalBefore = await probeRuntime(settings.port, original, guard, true);
                 if (finalBefore.deviceId !== before.deviceId || !runtimeMatchesBoard(finalBefore, settings.chipType)) throw new Error('Target changed after backup');
             }
             const base = ['-m', 'esptool', '--chip', settings.chipType, '--port', settings.port];
             if (settings.baudRate && /^\d{4,7}$/.test(String(settings.baudRate))) base.push('--baud', String(settings.baudRate));
             if (action === 'erase') {
-                const before = await probeRuntime(settings.port, original, guard);
+                progress(5, 'Checking MicroPython runtime');
+                const before = await probeRuntime(settings.port, original, guard, true);
                 await preserve(before,{action:'erase'});
                 await checkUsb();
                 await phase([...base, 'flash_id'], 90000);
@@ -408,7 +409,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             const file = path.join(staged, 'firmware.bin');
             fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
             progress(5, 'Checking runtime and chip');
-            const before = await probeRuntime(settings.port, original, guard);
+            const before = await probeRuntime(settings.port, original, guard, true);
             await preserve(before,{action:'esp-flash',localImageSha256:digest,offset:row.offset});
             await checkUsb();
             await phase([...base, 'flash_id'], 90000);
@@ -428,7 +429,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
             await phase([...base, 'verify_flash', '--flash_size', 'keep', row.offset, file], 600000);
             await checkUsb();
             progress(90, 'Checking runtime identity');
-            const after = await probeRuntime(settings.port, original, guard);
+            const after = await probeRuntime(settings.port, original, guard, true);
             const receipt = verifyRuntime({ before, after, board: settings.chipType });
             guard();
             const filesystem = await compareAfter(backup,settings.port,original,guard);

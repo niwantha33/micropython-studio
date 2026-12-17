@@ -1,7 +1,8 @@
 'use strict';
 const crypto = require('crypto');
+const path = require('path');
 const { execFile } = require('./environmentUse');
-const { getVenvPythonPathFolder, getVenvToolPath } = require('./commonFxn');
+const { getVenvPythonPathFolder, getVenvToolPath, getVenvPythonPath } = require('./commonFxn');
 const { scanUsb, usbIdentity, sameUsbIdentity } = require('./firmwareIdentity');
 
 const PROBE = [
@@ -62,7 +63,45 @@ function verifyRuntime({ before, after, board, channel, version, protocol, pumpB
         runtimeObserved: true, sameMcuObserved: Boolean(before), exactImageVerified: false };
 }
 
-async function probeRuntime(port, expectedUsb, guard = () => {}) {
+// ESP32 native USB/JTAG needs the same passive modem-line and raw REPL
+// synchronization as Studio's existing serial backend. Do not fall back to
+// a reset, a bootloader write, another COM port, or an unverified backup.
+function firmwareReadError(error, stderr, direct, kind) {
+    const label = kind === 'backup' ? 'Filesystem backup' : 'Runtime probe';
+    const codes = {
+        MPS_FW_PORT_BUSY: 'USB port is busy or unavailable. Close other serial tools and check the selected port.',
+        MPS_FW_RAW_ENTRY: 'MicroPython REPL did not answer. Leave BOOT mode, stop the program, and reset the board normally if a shared debugger session was used.',
+        MPS_FW_RAW_EXEC: 'MicroPython rejected the read or did not complete the raw REPL response.',
+        MPS_FW_CLOSE: 'Serial cleanup failed. Reconnect the USB cable before retrying.',
+        MPS_FW_SETUP: 'Firmware serial reader unavailable. Run Setup Environment.',
+        MPS_FW_INVALID: 'Invalid firmware read request.'
+    };
+    if (error?.code === 'ENOENT') return new Error(label + ': environment tool missing. Run Setup Environment.');
+    if (error?.killed || error?.signal || error?.code === 'ETIMEDOUT') return new Error(label + ': timed out. Check the board is running MicroPython and the correct USB port is selected.');
+    if (direct) {
+        // Never echo raw MCU stdout/stderr (backup bytes, paths, credentials).
+        const lines = String(stderr || '').split(/\r?\n/);
+        const code = Object.keys(codes).find(key => lines.includes(key));
+        if (code) return new Error(label + ': ' + codes[code]);
+    }
+    return new Error(label + ': read failed. Check the USB port and that MicroPython is running.');
+}
+async function runFirmwareRead(port, code, kind, direct = false) {
+    if (!['runtime','backup'].includes(kind)) throw new Error('Invalid firmware read kind');
+    const folder = getVenvPythonPathFolder();
+    const file = direct ? getVenvPythonPath(folder) : getVenvToolPath(folder, 'mpremote');
+    const args = direct ? [path.join(__dirname,'firmware_probe.py'), port, kind, code]
+        : ['connect',port,'resume','exec',code];
+    return new Promise((resolve,reject) => {
+        execFile(file,args,{timeout:kind==='backup'?210000:45000,
+            maxBuffer:kind==='backup'?16*1024*1024:128*1024,windowsHide:true},
+        (error,out,stderr) => {
+            if(error) reject(firmwareReadError(error,stderr,direct,kind));
+            else resolve(out);
+        });
+    });
+}
+async function probeRuntime(port, expectedUsb, guard = () => {}, direct = false) {
     const check = async () => {
         guard();
         if (!expectedUsb || !sameUsbIdentity(expectedUsb, usbIdentity(port, await scanUsb()))) {
@@ -71,17 +110,8 @@ async function probeRuntime(port, expectedUsb, guard = () => {}) {
         guard();
     };
     await check();
-    const mpremote = getVenvToolPath(getVenvPythonPathFolder(), 'mpremote');
-    const stdout = await new Promise((resolve, reject) => {
-        // resume avoids mpremote's implicit soft reset. Raw REPL still
-        // interrupts running code: only use after idle-board consent.
-        execFile(mpremote, ['connect', port, 'resume', 'exec', PROBE],
-            { timeout: 15000, maxBuffer: 128 * 1024, windowsHide: true }, (error, out) => {
-                if (error) reject(new Error('Runtime probe failed or timed out'));
-                else resolve(out);
-            });
-    });
+    const stdout = await runFirmwareRead(port, PROBE, 'runtime', direct);
     await check();
     return parseRuntime(stdout);
 }
-module.exports = { parseRuntime, runtimeMatchesBoard, verifyRuntime, probeRuntime, PROBE };
+module.exports = { parseRuntime, runtimeMatchesBoard, verifyRuntime, probeRuntime, runFirmwareRead, PROBE };
