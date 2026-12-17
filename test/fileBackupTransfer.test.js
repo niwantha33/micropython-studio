@@ -21,6 +21,35 @@ suite('FM07/FM08 backup and transfer safety', () => {
         assert.throws(() => assertTransferReady(scope, { ...connection, isSuspended: true }, state), /busy or reconnecting/);
         assert.throws(() => assertTransferReady({ ...scope, port: 'ws:device' }, connection, state), /Select the USB device/);
     });
+    test('device-only package install permits absent project but retains USB safety gates', () => {
+        const { assertTransferReady } = require('../src/fileRecovery');
+        const { assertProtectedTarget } = require('../src/protectedFileMutation');
+        const scope = { firmware: 'MicroPython', configPath: null, codeDir: null, port: 'COM29', deviceRoot: '/' };
+        const connection = { isConnected: true, daemonProcess: {}, portName: 'COM29' };
+        const state = { trusted: true, disposed: false, debugActive: false };
+        const packageMode = { deviceOnlyPackage: true };
+        assert.throws(() => assertTransferReady(scope, connection, state), /configured MicroPython project/);
+        assert.doesNotThrow(() => assertTransferReady(scope, connection, state, packageMode));
+        assert.doesNotThrow(() => assertProtectedTarget(scope, 'COM29'));
+        assert.throws(() => assertProtectedTarget(scope, 'COM3'), /selected supported/);
+        assert.throws(() => assertProtectedTarget({ ...scope, deviceRoot: '/flash' }, 'COM29'), /selected supported/);
+        assert.throws(() => assertTransferReady({ ...scope, firmware: 'CircuitPython' }, connection, state, packageMode), /configured MicroPython project/);
+        assert.throws(() => assertTransferReady(scope, connection, { ...state, trusted: false }, packageMode), /Trust this workspace/);
+        assert.throws(() => assertTransferReady(scope, connection, { ...state, disposed: true }, packageMode), /recovery is closed/);
+        assert.throws(() => assertTransferReady(scope, connection, { ...state, debugActive: true }, packageMode), /Stop the active debugger/);
+        for (const change of [{ isConnected: false }, { daemonProcess: null }, { portName: 'COM3' }]) {
+            assert.throws(() => assertTransferReady(scope, { ...connection, ...change }, state, packageMode), /Open Device Shell/);
+        }
+        for (const change of [{ isScriptRunning: true }, { _foregroundPending: true }]) {
+            assert.throws(() => assertTransferReady(scope, { ...connection, ...change }, state, packageMode), /Stop MCU execution/);
+        }
+        for (const change of [{ isSuspended: true }, { isReconnecting: true }]) {
+            assert.throws(() => assertTransferReady(scope, { ...connection, ...change }, state, packageMode), /busy or reconnecting/);
+        }
+        for (const port of ['ws:device', 'wss:device', 'tcp:localhost', null]) {
+            assert.throws(() => assertTransferReady({ ...scope, port }, connection, state, packageMode), /Select the USB device/);
+        }
+    });
     function temp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'mps-backup-')); }
     test('backup records preserve and validate both byte versions including missing previous file', () => {
         const dir = temp();
