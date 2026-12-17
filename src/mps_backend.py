@@ -1975,9 +1975,10 @@ def readline_with_timeout(proc, timeout=60):
     return result[0]
 
 
-def run_mpremote(python_exe, args_list, timeout=60, strict_completion=False):
+def run_mpremote(python_exe, args_list, timeout=60, strict_completion=False,
+                 host_run=False, managed_run=False):
     """Run mpremote and stream output in real-time with clean Ctrl+C handling"""
-    cmd = [python_exe, '-m', 'mpremote'] + args_list
+    cmd = [python_exe] + (['-u'] if host_run else []) + ['-m', 'mpremote'] + args_list
     
     port = None
     lock_path = None
@@ -2044,6 +2045,9 @@ def run_mpremote(python_exe, args_list, timeout=60, strict_completion=False):
     # hard_reboot_before_send_cmd(python_exe)
     proc = None
     try:
+        if host_run:
+            from hostRunProcess import run_host_process
+            return run_host_process(cmd, watch_stdin=managed_run)
         if strict_completion:
             # Package installation must not report success after interruption
             # or timeout. subprocess.run waits for (and reaps) its child before
@@ -2165,7 +2169,7 @@ def run_mpremote(python_exe, args_list, timeout=60, strict_completion=False):
 # ----------------------------
 
 
-def cmd_run(python_exe, port, file_path, folder=None):
+def cmd_run(python_exe, port, file_path, folder=None, managed_run=False):
     file_path = Path(file_path).resolve()
     if not file_path.is_file():
         print(f" [ERROR] File not found: {file_path}", file=sys.stderr)
@@ -2200,39 +2204,10 @@ def cmd_run(python_exe, port, file_path, folder=None):
         'run', str(file_path)
     ]
 
-    result = run_mpremote(python_exe, args, timeout=30)
-    errors = ['TypeError', 'NameError', 'SyntaxError', 'ImportError', 'Traceback']
-    if any(err in result.stdout for err in errors):
-        sys.exit(result.returncode)
-        
-    # Auto-retry once on raw REPL failure (device may need an extra hard kick)
-    if result.returncode != 0:
-        print(" [INFO] First attempt failed. Trying a hardware reset/kick...",
-              file=sys.stderr)
-        _serial_pre_interrupt(python_exe, port, hard=True, light=False)
-        time.sleep(4.5)  # Wait for dual-CDC USB re-enumeration to complete
-        print(" [RETRY] Retrying with mpremote (resume)...", file=sys.stderr)
-        retry_args = ['resume', 'connect', port, 'mount', str(folder), 'run', str(file_path)]
-        print(f"retry args:{retry_args}",
-              file=sys.stderr)
-        result = run_mpremote(python_exe, retry_args, timeout=30)
-
-    # Final fallback: if mpremote still fails, use our robust SerialConnection
-    if result.returncode != 0:
-        print("💡 mpremote still failing. Trying robust serial fallback...",
-              file=sys.stderr)
-        conn = SerialConnection(port)
-        try:
-            conn.connect()
-            code = Path(file_path).read_bytes()
-            rc = conn.exec_code(code)
-            sys.exit(rc)
-        except Exception as e:
-            print(f" [ERROR] Robust fallback also failed: {e}", file=sys.stderr)
-            sys.exit(1)
-        finally:
-            conn.close()
-
+    # No implicit reset, replay or unmounted fallback: user code may have
+    # already changed MCU or external hardware state.
+    print(" [RUN] Starting Host mount; output follows.", flush=True)
+    result = run_mpremote(python_exe, args, host_run=True, managed_run=managed_run)
     sys.exit(result.returncode)
 
 
@@ -3246,6 +3221,9 @@ def main():
     run_p.add_argument(
         '--folder', help='Folder to mount (default: parent of file)')
 
+    run_p.add_argument('--managed-run', action='store_true',
+                       help='Stop on Studio control input or owner disconnect')
+
     # Run MCU: send file directly to device and run (no mount)
     run_mcu_p = subparsers.add_parser(
         'run_mcu', help='Run a file directly on the MCU (mpremote run, no mount)')
@@ -3428,7 +3406,7 @@ def main():
 
     # Dispatch
     if args.command == 'run':
-        cmd_run(args.python, args.port, args.file, args.folder)
+        cmd_run(args.python, args.port, args.file, args.folder, args.managed_run)
     elif args.command == 'run_mcu':
         # Default to no reset to prevent Windows USB re-enumeration crash.
         soft_reset = getattr(args, 'reset', False)
