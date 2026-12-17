@@ -69,7 +69,13 @@ async function openDeviceTerminal(_context, devicePort) {
     const emitter = new vscode.EventEmitter();
     let terminal = null;
     let closed = false;
-    const decoder = new StringDecoder('utf8');
+    let decoder = new StringDecoder('utf8');
+    let lastNotice = null;
+    const notice = (key, message) => {
+        if (lastNotice === key) return;
+        lastNotice = key;
+        emit(terminalNotice(message));
+    };
     let ptyReady = false;
     let pendingOutput = '';
     const emit = text => {
@@ -80,17 +86,21 @@ async function openDeviceTerminal(_context, devicePort) {
     // Serial RX may split a multibyte UTF-8 character between read() calls.
     const ownsPort = () => samePort(connectionManager.portName, devicePort);
     const onData = data => { if (ownsPort()) emit(decoder.write(data)); };
-    const onRunStarted = () => emit(terminalNotice(
-        'MCU script running on ' + devicePort + '. Output is live; press Ctrl+C to interrupt.'
-    ));
+    const onRunStarted = () => {
+        if (!ownsPort()) return;
+        notice('running', 'MCU script running on ' + devicePort + '. Output is live; press Ctrl+C to interrupt.');
+    };
     const onRunFinished = result => {
+        if (!ownsPort()) return;
         if (!result.success) {
-            emit(terminalNotice('MCU execution/serial error: ' + result.error +
-                '. Reconnect the REPL if no prompt appears.'));
-            return;
+            notice('run-error:' + result.error, 'MCU execution/serial error: ' + result.error);
         }
-        if (connectionManager.isConnected && !connectionManager.isSuspended) {
+        if (result.promptConfirmed === true && connectionManager.isConnected && !connectionManager.isSuspended &&
+            !connectionManager.isReconnecting) {
+            lastNotice = null;
             emit('\r\n>>> ');
+        } else {
+            notice('unconfirmed', 'REPL prompt not confirmed. Press Stop to recover or reopen Shell.');
         }
     };
     const onDebugState = state => {
@@ -107,14 +117,31 @@ async function openDeviceTerminal(_context, devicePort) {
     const debugSubscription = onDebugExecutionState(onDebugState);
     const onConnected = port => {
         if (port && !samePort(port, devicePort)) return;
-        emit(terminalNotice(`Connected to ${devicePort}. Press Enter to see the REPL prompt.`));
+        if (!ownsPort()) return;
+        notice('connected', `Connected to ${devicePort}. Press Enter to see the REPL prompt.`);
     };
-    const onDisconnected = () => emit(terminalNotice('Shell disconnected. Open Shell to try again.'));
-    const onError = err => emit(terminalNotice(`REPL connection error: ${err.message}`));
+    const onDisconnected = () => {
+        if (!ownsPort()) return;
+        decoder.end();
+        decoder = new StringDecoder('utf8');
+        notice('disconnected', 'Shell disconnected. Open Shell to reconnect.');
+    };
+    const onBusy = () => {
+        if (ownsPort()) notice('busy', 'Device busy with another operation. Input not sent.');
+    };
+    const onResumed = () => {
+        if (ownsPort()) notice('resumed', 'Serial operation finished. Shell is available; press Enter.');
+    };
+    const onReconnecting = () => {
+        if (ownsPort()) notice('reconnecting', 'Reconnecting… Plug the same board back in.');
+    };
+    const onError = err => {
+        if (ownsPort()) notice('error:' + err.message, `REPL connection error: ${err.message}`);
+    };
 
     const listeners = [
         ['data', onData], ['connected', onConnected],
-        ['reconnecting', () => emit(terminalNotice('Reconnecting… Plug the same board back in.'))],
+        ['reconnecting', onReconnecting], ['suspended', onBusy], ['resumed', onResumed],
         ['disconnected', onDisconnected], ['error', onError],
         ['run-started', onRunStarted], ['run-finished', onRunFinished],
     ];
@@ -128,7 +155,8 @@ async function openDeviceTerminal(_context, devicePort) {
             if (pendingOutput) { emitter.fire(pendingOutput); pendingOutput = ''; }
             onDebugState(getDebugExecutionState());
             if (connectionManager.isConnected && ownsPort()) {
-                if (connectionManager.isSuspended) emit(terminalNotice('Device busy. Wait for the operation to finish.'));
+                if (connectionManager.isReconnecting) onReconnecting();
+                else if (connectionManager.isSuspended) onBusy();
                 else if (connectionManager.isScriptRunning) onRunStarted();
                 else onConnected(devicePort);
             }
@@ -150,29 +178,37 @@ async function openDeviceTerminal(_context, devicePort) {
             // Ctrl+C is an emergency control, not an ordinary REPL write.
             // Never reject it merely because a raw operation marked the
             // connection busy: Stop must reach the daemon's priority reader.
+            if (closed) return;
             const bytes = Buffer.from(data);
             if (bytes.includes(3)) {
                 try {
                     await runLifecycle.stop(devicePort, samePort, () => ensureStopped(devicePort));
                 } catch (err) {
-                    emit(terminalNotice('Ctrl+C failed: ' + err.message));
+                    notice('stop-error:' + err.message, 'Ctrl+C failed: ' + err.message);
                 }
                 return;
             }
+            if (activeOpening || connectionManager._connectPromise) {
+                notice('opening', 'Opening Shell. Input not sent until the connection is confirmed.');
+                return;
+            }
+            if (connectionManager.isReconnecting && ownsPort()) {
+                onReconnecting();
+                return;
+            }
             if (!connectionManager.isConnected) {
-                emit(terminalNotice('Shell is not connected. Open Shell to try again.'));
+                onDisconnected();
                 return;
             }
-            if (!samePort(connectionManager.portName, devicePort)) {
-                emit(terminalNotice('Shell is connected to a different board. Select the correct port.'));
+            if (!ownsPort()) {
+                notice('wrong-port', 'Shell is connected to a different board. Select the correct port.');
                 return;
             }
-            if (connectionManager.isReconnecting) {
-                emit(terminalNotice('USB reconnecting. Wait for Shell to reconnect.'));
-                return;
-            }
-            if (connectionManager.isSuspended || connectionManager.isLocked) {
-                emit(terminalNotice('Device busy. Wait for the operation to finish.'));
+            if (connectionManager.isSuspended || connectionManager.isLocked ||
+                connectionManager._suspendPending || connectionManager._resumePending ||
+                connectionManager._foregroundPending || connectionManager._runCodeRequests?.size ||
+                runLifecycle.active?.stopTask) {
+                onBusy();
                 return;
             }
             try {
@@ -181,8 +217,9 @@ async function openDeviceTerminal(_context, devicePort) {
                     if (bytes[i] === 127) bytes[i] = 8;
                 }
                 await connectionManager.write(bytes);
+                lastNotice = null;
             } catch (err) {
-                emit(terminalNotice(`Cannot send REPL input: ${err.message}`));
+                notice('write-error:' + err.message, `Cannot send REPL input: ${err.message}`);
             }
         }
     };

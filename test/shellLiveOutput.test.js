@@ -44,11 +44,12 @@ suite('Interactive Shell output through the real terminal controller', () => {
             require(name) {
                 if (name === './connectionManager') return manager;
                 if (name === './stopExecution') return {
-                    stopExecution: async port => {
+                    ensureStopped: async port => {
                         assert.strictEqual(port, 'com7');
                         writes.push(Buffer.from([3]));
                     }
                 };
+                if (name === './runLifecycle') return new (require('../src/runLifecycle').RunLifecycle)();
                 if (name === './debugExecutionState') return {
                     onDebugExecutionState: () => ({ dispose() {} }),
                     getDebugExecutionState: () => ({ status: 'detached' })
@@ -81,8 +82,10 @@ suite('Interactive Shell output through the real terminal controller', () => {
         // Raw operations may mark the REPL busy. Ctrl+C must still reach
         // the emergency Stop path while ordinary input stays blocked.
         manager.isLocked = true;
-        await pty.handleInput('print("blocked")\r');
+        output.length = 0;
+        for (let i = 0; i < 30; i++) await pty.handleInput('print("blocked")\r');
         assert.strictEqual(writes.length, 2, 'busy REPL must not accept ordinary input');
+        assert.strictEqual((output.join('').match(/Device busy/g) || []).length, 1, 'busy status must not flood Shell');
         await pty.handleInput('\x03');
         assert.strictEqual(writes.length, 3, 'Ctrl+C must bypass the busy-input gate');
         assert.strictEqual(writes[2][0], 3);
@@ -90,6 +93,11 @@ suite('Interactive Shell output through the real terminal controller', () => {
         // session. Opening that same tab must reconnect the selected port.
         manager.isConnected = false;
         manager.isLocked = false;
+        output.length = 0;
+        manager.emit('disconnected');
+        for (let i = 0; i < 30; i++) await pty.handleInput('x');
+        assert.strictEqual((output.join('').match(/Shell disconnected/g) || []).length, 1);
+        assert.strictEqual(writes.length, 3, 'disconnected input must never replay after reconnect');
         manager.connect = async port => {
             assert.strictEqual(port, 'com7');
             connects++;
@@ -112,6 +120,33 @@ suite('Interactive Shell output through the real terminal controller', () => {
         assert.strictEqual(connects, 1);
         await module.exports.openDeviceTerminal({}, 'com7');
         assert.strictEqual(connects, 1, 'already connected shell must not reconnect');
+        output.length = 0;
+        manager.emit('connected', 'COM7');
+        manager.isSuspended = true;
+        manager.emit('suspended', 'COM7');
+        for (let i = 0; i < 10; i++) await pty.handleInput('x');
+        assert.strictEqual((output.join('').match(/Device busy/g) || []).length, 1);
+        manager.isSuspended = false;
+        manager.emit('resumed', 'COM7');
+        await pty.handleInput('a');
+        assert.strictEqual(writes.length, 4, 'input must recover without reopening Shell');
+        manager.isScriptRunning = true;
+        manager.emit('run-started');
+        await pty.handleInput('input value\r');
+        assert.strictEqual(writes[4].toString(), 'input value\r', 'running script input must remain interactive');
+        manager.isScriptRunning = false;
+        output.length = 0;
+        manager.emit('run-finished', { success: true, promptConfirmed: false });
+        assert.ok(!output.join('').includes('>>>'), 'must not invent an unconfirmed prompt');
+        manager.emit('run-finished', { success: false, error: 'interrupted', promptConfirmed: true });
+        assert.ok(output.join('').includes('>>>'), 'verified prompt is valid even after failed execution');
+        output.length = 0;
+        manager.portName = 'COM29';
+        manager.emit('run-started');
+        manager.emit('run-finished', { success: true, promptConfirmed: true });
+        manager.emit('data', Buffer.from('foreign output'));
+        assert.strictEqual(output.length, 0, 'another board must not affect this Shell');
+        manager.portName = 'COM7';
         terminal.dispose();
         assert.strictEqual(manager.listenerCount('data'), 0);
 

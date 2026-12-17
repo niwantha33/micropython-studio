@@ -162,6 +162,12 @@ class DeviceOperationQueue {
         } finally { releaseNetwork(); }
       }
       const sharedPort = !wireless && samePort(port, connectionManager.portName);
+      // A foreground Run releases its start reservation after the daemon ACK,
+      // not when the MCU program exits. Never suspend or probe that live REPL.
+      if (sharedPort && (connectionManager.isScriptRunning || connectionManager._foregroundPending))
+        throw new Error('MCU program is running. Press Stop before device file or raw REPL operations.');
+      if (sharedPort && (connectionManager.isReconnecting || connectionManager._suspendPending || connectionManager._resumePending))
+        throw new Error('Serial connection is changing. No device operation was started.');
       const daemonPid = sharedPort && connectionManager.isConnected && connectionManager.daemonProcess
         ? connectionManager.daemonOwnerPid : null;
 

@@ -51,6 +51,25 @@ suite('Serial foreground output and native-debug pause safety', () => {
         assert.strictEqual(manager.isScriptRunning, false);
     });
 
+    test('serial writes reject disconnected, suspended and transitioning ownership', async () => {
+        manager.isConnected = false;
+        await assert.rejects(manager.write(Buffer.from('x')), /disconnected/);
+        manager.isConnected = true;
+        manager.isSuspended = true;
+        await assert.rejects(manager.write(Buffer.from('x')), /in progress/);
+        await assert.rejects(manager.runCodeSilently('print(1)'), /handoff/);
+        manager.isSuspended = false;
+        manager._suspendPending = {};
+        await assert.rejects(manager.write(Buffer.from('x')), /in progress/);
+        await assert.rejects(manager.runInTerminal('print(1)'), /busy/);
+        manager._suspendPending = null;
+        assert.strictEqual(sent.length, 0);
+        await manager.write(Buffer.from('x'));
+        assert.strictEqual(sent.length, 1);
+        manager.daemonProcess.stdin.write = (_value, callback) => callback(new Error('broken pipe'));
+        await assert.rejects(manager.write(Buffer.from('x')), /broken pipe/);
+    });
+
     test('failed start is reported, never silently shown as running', async () => {
         const request = manager.runInTerminal('print(1)');
         manager._handleDaemonMessage({
