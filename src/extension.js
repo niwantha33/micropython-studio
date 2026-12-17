@@ -869,7 +869,8 @@ function activate(context) {
                     throw new Error('Device busy. Try Shell again after the operation.');
                 }
                 const port = gRemoteDevicePort;
-                if (connectionManager.requiresSharedReset(port)) {
+                const recovering = connectionManager.requiresSharedReset(port);
+                if (recovering) {
                     const confirmed = await vscode.commands.executeCommand('micropython-ide.confirmSharedSerialReset', port);
                     if (!confirmed) return false;
                     if (!samePort(port, gRemoteDevicePort) || wsQueue.pending ||
@@ -877,6 +878,7 @@ function activate(context) {
                         throw new Error('Device selection or USB ownership changed. Open Shell again.');
                 }
                 await openDeviceTerminal(context, port);
+                if (recovering && deviceFileExplorer) deviceFileExplorer.refresh();
                 return true;
             } catch (error) {
                 if (/busy|access is denied|in use|permissionerror/i.test(error.message)) {
