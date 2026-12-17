@@ -53,6 +53,22 @@ function planRestore(source,current,selected=null) {
         selectedCount:wanted.size};
 }
 
+// MicroPython deliberately bypasses filesystem and cached extensible
+// modules when sys.path is empty. Keep the user module and path untouched
+// after obtaining the firmware's native SHA-256 constructor.
+function nativeSha256Code(indent=''){
+    return [
+        'import sys',
+        '_mps_saved_path=sys.path',
+        'try:',
+        ' sys.path=[]',
+        ' import hashlib as _mps_native_hash',
+        ' _mps_sha256=_mps_native_hash.sha256',
+        'finally:',
+        ' sys.path=_mps_saved_path'
+    ].map(line=>indent+line);
+}
+
 function buildMutation(op,entry,prior,token,deviceId,tag,offset=0,hex=''){
     if(!entry||!validPath(entry.path)||!['file','directory'].includes(entry.type)||
         !/^[0-9a-f]{24}$/.test(token)||!/^[0-9a-f]{64}$/.test(deviceId)||
@@ -69,8 +85,9 @@ function buildMutation(op,entry,prior,token,deviceId,tag,offset=0,hex=''){
     const p=entry.path, base=parent(p)+'/.mps-'+token;
     const code=[
         'def _mps_restore():',
-        ' import os, machine, binascii, hashlib',
-        ' def digest(d): return binascii.hexlify(hashlib.sha256(d).digest()).decode()',
+        ' import os, machine, binascii',
+        ...nativeSha256Code(' '),
+        ' def digest(d): return binascii.hexlify(_mps_sha256(d).digest()).decode()',
         ' if digest(machine.unique_id())!='+JSON.stringify(deviceId)+': raise ValueError("identity")',
         ' p='+JSON.stringify(p),
         ' stage='+JSON.stringify(base+'.tmp'),
@@ -84,7 +101,7 @@ function buildMutation(op,entry,prior,token,deviceId,tag,offset=0,hex=''){
         ' def file_matches(name,size,sha):',
         '  st=stat_or_none(name)',
         '  if st is None or st[0]&0xf000!=0x8000 or st[6]!=size: return False',
-        '  h=hashlib.sha256()',
+        '  h=_mps_sha256()',
         '  with open(name,"rb") as f:',
         '   while True:',
         '    data=f.read(512)',
@@ -156,8 +173,9 @@ async function restoreConnectedMcu({connection,root,source,selected=null,guard,c
     // Confirm SHA-256 support before any mutation (including directory creation).
     const checkTag='MPS_RESTORE_'+crypto.randomBytes(12).toString('hex')+'=';
     const result=await connection.runCodeSilently([
-        'import hashlib, binascii, machine',
-        'print('+JSON.stringify(checkTag)+'+binascii.hexlify(hashlib.sha256(machine.unique_id()).digest()).decode())'
+        'import binascii, machine',
+        ...nativeSha256Code(),
+        'print('+JSON.stringify(checkTag)+'+binascii.hexlify(_mps_sha256(machine.unique_id()).digest()).decode())'
     ].join('\n'),45);
     guard();
     if(!result||result.stderr?.trim()||String(result.stdout||'').split(/\r?\n/).filter(l=>l===checkTag+source.deviceId).length!==1)
@@ -195,4 +213,4 @@ async function restoreConnectedMcu({connection,root,source,selected=null,guard,c
     }
 }
 
-module.exports={planRestore,buildMutation,mutate,restoreConnectedMcu,CHUNK};
+module.exports={planRestore,buildMutation,mutate,restoreConnectedMcu,CHUNK,nativeSha256Code};

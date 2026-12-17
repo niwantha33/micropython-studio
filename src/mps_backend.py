@@ -1509,8 +1509,22 @@ def _package_identity_code(expected_device_id):
     if not re.fullmatch(r"[0-9a-f]{64}", expected_device_id or ""):
         raise ValueError("Invalid protected package target")
     return (
-        "import machine, hashlib, binascii\n"
-        "if binascii.hexlify(hashlib.sha256(machine.unique_id()).digest()).decode() != "
+        # MicroPython's extensible built-ins may be shadowed by /lib packages.
+        # An empty sys.path also bypasses cached filesystem modules on the
+        # pinned MicroPython runtime. Restore it even if native SHA is absent.
+        "import machine, binascii\n"
+        "def _mps_native_sha256():\n"
+        "    import sys\n"
+        "    saved = sys.path\n"
+        "    try:\n"
+        "        sys.path = []\n"
+        "        import hashlib as native_hash\n"
+        "        return native_hash.sha256\n"
+        "    finally:\n"
+        "        sys.path = saved\n"
+        "_mps_sha256 = _mps_native_sha256()\n"
+        "del _mps_native_sha256\n"
+        "if binascii.hexlify(_mps_sha256(machine.unique_id()).digest()).decode() != "
         + repr(expected_device_id) + ": raise ValueError('MPS_PACKAGE_IDENTITY_MISMATCH')\n"
         "print('<<MPS_PACKAGE_IDENTITY_OK>>')\n"
     )
@@ -1570,9 +1584,9 @@ def _push_protected_package(port, source, dest, expected_device_id):
                             "    if f.write(binascii.unhexlify(" + repr(chunk.hex()) + ")) != " + str(len(chunk)) +
                             ": raise OSError('short write')")
                 old = stage[:-4] + '.bak'
-                execute("import os, hashlib, binascii\n"
+                execute("import os, binascii\n"
                         "def matches(p):\n"
-                        "    h=hashlib.sha256()\n"
+                        "    h=_mps_sha256()\n"
                         "    with open(p,'rb') as f:\n"
                         "        while True:\n"
                         "            b=f.read(512)\n"
