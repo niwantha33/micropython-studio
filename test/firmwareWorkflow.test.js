@@ -62,7 +62,7 @@ function pico(failure) {
     return {events,warnings,run:()=>load('flashFirmware.js',mock).flashFirmware(output(),{globalStorageUri:{fsPath:'/host'}})};
 }
 
-function esp(root,failure) {
+function esp(root,failure,development=false) {
     const events=[];
     let handler, dispose, done;
     const completion=new Promise(resolve=>{done=resolve;});
@@ -74,10 +74,11 @@ function esp(root,failure) {
         onDidReceiveMessage(fn){handler=fn;}},onDidDispose(fn){dispose=fn;},reveal(){}};
     const bin=path.join(root,'image.bin');
     const bytes=Buffer.alloc(1024);bytes[0]=0xe9;bytes[1]=1;bytes.writeUInt16LE(9,12);fs.writeFileSync(bin,bytes);
-    const context={extensionPath:root,globalStorageUri:{fsPath:root},globalState:{get:(_k,v)=>v}};
+    const context={extensionPath:root,extensionMode:development?2:1,globalStorageUri:{fsPath:root},globalState:{get:(_k,v)=>v}};
     const mock={
-        './firmwareReleasePolicy':{destructiveFirmwareAllowed:()=>true,requireDestructiveFirmwareAllowed(){}}, // test-only loader injection
-        vscode:{ViewColumn:{One:1},debug:{activeDebugSession:null},window:{createWebviewPanel:()=>panel,
+        './firmwareReleasePolicy':development ? require('../src/firmwareReleasePolicy') :
+            {destructiveFirmwareAllowed:()=>true,requireDestructiveFirmwareAllowed(){}}, // test-only loader injection
+        vscode:{ExtensionMode:{Production:1,Development:2,Test:3},ViewColumn:{One:1},debug:{activeDebugSession:null},window:{createWebviewPanel:()=>panel,
             showWarningMessage:async(_m,_o,button)=>button}},
         './environmentUse':{
             execFile(_exe,_args,_opts,cb){cb(null,JSON.stringify([{port:'COM22',desc:'Fixture'}]));},
@@ -116,6 +117,11 @@ function esp(root,failure) {
     return {events,messages,run:async(action='startFlash')=>{
         await load('espFlashTool.js',mock).openEspFlashTool(context,output(),'COM22');
         try{
+            if(development){
+                assert.ok(panel.webview.html.includes('FW-09 hardware test only'));
+                assert.ok(!/id="btn-start"[^>]*disabled/.test(panel.webview.html));
+                assert.ok(!/id="btn-erase"[^>]*disabled/.test(panel.webview.html));
+            }
             await handler({command:action,settings:{port:'COM22',chipType:'esp32s3',baudRate:'115200',advanced:false,rows:[{path:bin,offset:'0x0',enabled:true}]}});
             await completion;
         }finally{dispose();}
@@ -276,6 +282,20 @@ suite('Firmware workflow fault injection (host only)',()=>{
             assert.deepStrictEqual(f.events,['probe1','backup','probe2','flash_id','write-started','write_flash','verify_flash','probe3','runtime','compare','write-observed']);
             const logs=f.messages.filter(x=>x.type==='log').map(x=>x.text).join('\n');
             assert.ok(logs.includes('approvedImage":false'));
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
+    test('FW-09 development host activates ESP only with real locked production policy',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-fw09-'));
+        try{
+            const policy=require('../src/firmwareReleasePolicy');
+            assert.strictEqual(policy.destructiveFirmwareAllowed(),false);
+            const write=esp(root,undefined,true);await write.run();
+            assert.deepStrictEqual(write.events,['probe1','backup','probe2','flash_id','write-started','write_flash','verify_flash','probe3','runtime','compare','write-observed']);
+            const erase=esp(root,undefined,true);await erase.run('eraseFlash');
+            assert.deepStrictEqual(erase.events,['probe1','backup','probe2','flash_id','write-started','erase_flash','write-observed']);
+            const failed=esp(root,'backup',true);await failed.run();
+            assert.ok(!failed.events.includes('write_flash'));
+            assert.strictEqual(policy.destructiveFirmwareAllowed(),false);
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
     test('ESP faults never become successful observations',async()=>{

@@ -1028,7 +1028,7 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "node scripts/generate-build-info.js",
+    "vscode:prepublish": "node -e \"throw new Error('FW-09 hardware qualification branch: packaging and publication forbidden; use Extension Development Host')\"",
     "lint": "eslint .",
     "pretest": "npm run lint",
     "test": "node ./test/runTest.js",
