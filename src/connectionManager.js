@@ -101,7 +101,7 @@ class ConnectionManager extends EventEmitter {
         if (this.sharedSerial && this.isConnected) throw new Error('Disconnect shared serial before changing ports.');
         if (this.requiresSharedReset(portName)) throw new Error('Shared serial session ended. Press RESET on the board, then open Shell and confirm the reset.');
         if (this._connectPromise) {
-            if (this._connectingPort === portName) {
+            if (require('./devicePortSelection').samePort(this._connectingPort, portName)) {
                 if (options.sharedSerial === true) throw new Error('Wait for the existing connection attempt before changing transport.');
                 return this._connectPromise;
             }
@@ -122,7 +122,7 @@ class ConnectionManager extends EventEmitter {
 
     async _connectInternal(portName, baudRate, options = {}) {
         logMsg(`[ConnectionManager] Connecting to port ${portName}...`);
-        if (this.isConnected && this.portName === portName &&
+        if (this.isConnected && require('./devicePortSelection').samePort(this.portName, portName) &&
             (options.sharedSerial !== true || this.sharedSerial)) {
             logMsg(`[ConnectionManager] Already connected to ${portName}`);
             return;
@@ -354,11 +354,13 @@ class ConnectionManager extends EventEmitter {
                     }
                 }
                 this._resolveTransition('suspend');
+                this.emit('suspended', this.portName);
                 break;
             case 'resumed':
                 logMsg('[ConnectionManager] Daemon acknowledged resume');
                 this.isSuspended = false;
                 this._resolveTransition('resume');
+                this.emit('resumed', this.portName);
                 break;
         }
     }
@@ -488,6 +490,7 @@ class ConnectionManager extends EventEmitter {
             this.emit('debug-event', { evt: 'closed', msg: error.message });
         }
         this.isScriptRunning = false;
+        this.isLocked = false;
         this._rejectForegroundStart(error);
         this.isReconnecting = false;
         this.isConnected = false;
@@ -782,14 +785,21 @@ except Exception as e:
      */
     async write(data) {
         if (this.isReconnecting) throw new Error('USB reconnecting. Wait for Shell and try again.');
-        if (!this.isConnected || !this.daemonProcess) return;
-        
+        const daemon = this.daemonProcess;
+        if (!this.isConnected || !daemon) throw new Error('Shell disconnected before input was sent.');
+        if (this.isSuspended || this.isLocked || this._suspendPending || this._resumePending ||
+            this._foregroundPending || this._runCodeRequests.size)
+            throw new Error('Device operation in progress; input was not sent.');
         const b64 = Buffer.isBuffer(data) ? data.toString('base64') : Buffer.from(data).toString('base64');
-        const cmd = {
-            action: 'terminal_input',
-            data: b64
-        };
-        this.daemonProcess.stdin.write(JSON.stringify(cmd) + '\n');
+        const cmd = { action: 'terminal_input', data: b64 };
+        await new Promise((resolve, reject) => {
+            daemon.stdin.write(JSON.stringify(cmd) + '\n', error => {
+                if (error) reject(error);
+                else if (this.daemonProcess !== daemon || !this.isConnected)
+                    reject(new Error('Serial connection changed while sending input.'));
+                else resolve();
+            });
+        });
     }
 
     async interrupt() {
@@ -871,6 +881,8 @@ except Exception as e:
     async runCodeSilently(codeString, executionTimeout) {
         if (this.isReconnecting) throw new Error('USB reconnecting. Wait for Shell and try again.');
         if (!this.isConnected || !this.daemonProcess) throw new Error('Not connected');
+        if (this.isSuspended || this._suspendPending || this._resumePending)
+            throw new Error('Serial handoff in progress; raw REPL is unavailable.');
         if (this.isScriptRunning || this._foregroundPending) {
             throw new Error('MCU program is running. Press Ctrl+C in Shell before probing or transferring files.');
         }
@@ -906,7 +918,8 @@ except Exception as e:
      */
     async runInTerminal(codeString) {
         if (this.isReconnecting) throw new Error('USB reconnecting. Wait for Shell and try again.');
-        if (!this.isConnected || !this.daemonProcess || this.isSuspended)
+        if (!this.isConnected || !this.daemonProcess || this.isSuspended ||
+            this._suspendPending || this._resumePending || this.isLocked || this._runCodeRequests.size)
             throw new Error('USB REPL is not connected or is busy.');
         if (this.isScriptRunning || this._foregroundPending)
             throw new Error('MCU script already running. Press Ctrl+C in Shell first.');
