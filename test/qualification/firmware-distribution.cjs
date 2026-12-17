@@ -144,6 +144,35 @@ function validateWeekly(row,id,profile,version,binary){
     validateBinary(binary,board);
     return {id,channel:'TEST_ONLY',status:'PASS',sha256:row.sha256,bytes:binary.length};
 }
+// Review only the exact newly observed weekly C3 candidate. It is distinct
+// from the pinned IDE download; a changed digest requires another review.
+const C3_WEEKLY = Object.freeze({
+    path:'TestBuilds/ESP32C3/firmware_esp32c3-serial-debugger.bin',
+    source_commit:'412b1099add6ea06bdfbf396974379d33069520a',
+    built_at:'2026-12-14T21:55:38Z',
+    sha256:'ea18a662d9888c6817b49b487cbe99f4e9e809dcf6df29bed8f630d544db8268'
+});
+function validateC3WeeklyMetadata(row,version){
+    for(const [key,value] of Object.entries(C3_WEEKLY))assert.strictEqual(row[key],value,key);
+    assert.strictEqual(row.hardware_validated,false);
+    assert.strictEqual(row.scope_step_revision,null);
+    const fields=versionFields(version);
+    const required={board:C3.board,source_commit:C3_WEEKLY.source_commit,micropython_commit:UPSTREAM,
+        built_at:C3_WEEKLY.built_at,sha256:C3_WEEKLY.sha256,physical_transport:'usb-serial-jtag',
+        flash_frequency:'40m',flash_mode:'dio',flash_size:'4MB',user_startup:'enabled',
+        serial_credit_revision:'2',pump_protocol:'5',transport_completion:'UNVERIFIED',
+        qualification:'UNVALIDATED_SHARED_SERIAL_DEBUGGER'};
+    for(const [key,value] of Object.entries(required))assert.strictEqual(fields[key],value,key);
+}
+async function auditC3Weekly(row,commit){
+    const version=await raw('TestBuilds/ESP32C3/VERSION.txt',commit);
+    validateC3WeeklyMetadata(row,version);
+    const bytes=verifyBytes(await raw(C3_WEEKLY.path,commit),C3_WEEKLY.sha256);
+    assert.ok(bytes.length<=4*1024*1024);
+    verifyEspBin(bytes,'esp32c3','0x0');
+    return {id:'esp32-c3 weekly',channel:'TEST_ONLY',status:'PASS',
+        sha256:C3_WEEKLY.sha256,bytes:bytes.length,commit,ideRoute:'NOT_EXPOSED'};
+}
 async function auditC3Folder(){
     const prefix='ESP32C3/';
     const files=[C3.binary,'VERSION.txt','PROVENANCE.json','ESP32C3-preview-bundle.zip','ESP32C3-READ-ME-FIRST.md'];
@@ -226,9 +255,10 @@ async function main(){
         const releases=api('releases?per_page=100');
         const c3=manifest.boards['esp32-c3'];
         const preview=releases.some(x=>x.tag_name==='v2.8.0-esp32c3-preview'&&!x.draft);
-        // Separate future channels remain review-only; the pinned folder is audited above.
-        if(c3||preview)report.rows.push({id:'esp32-c3 additional channels',status:'REVIEW_REQUIRED',
-            weeklyPublished:!!c3,previewPublished:preview});
+        // This exact weekly candidate is reviewed as a distribution artifact only.
+        // It does not change the IDE route or qualify the firmware on hardware.
+        if(c3)await check('esp32-c3 weekly',()=>auditC3Weekly(c3,commit));
+        if(preview)report.rows.push({id:'esp32-c3 additional preview channel',status:'REVIEW_REQUIRED'});
         report.rows.push({id:'esp32',status:'UNAVAILABLE'});
         report.rows.push({id:'esp32-s2',status:'UNAVAILABLE'});
     }catch(_){report.rows.push({id:'distribution-manifest',status:'FAIL'});}
@@ -240,4 +270,4 @@ async function main(){
     process.exitCode=failed?1:0;
 }
 if(require.main===module)main().catch(()=>{console.error('Firmware audit setup failed');process.exitCode=1;});
-module.exports={profiles,weekly,validateVersion,validateRelease,validateWeekly,versionFields,validateBinary};
+module.exports={profiles,weekly,validateVersion,validateRelease,validateWeekly,versionFields,validateBinary,validateC3WeeklyMetadata,C3_WEEKLY};
