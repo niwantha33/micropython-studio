@@ -9,7 +9,7 @@ const {
     connectNativeDebugger, sendNativeCommand, disconnectNativeDebugger
 } = require('./mpyDebugger');
 const { parseDebuggerReply, sanitizeTargetGlobals } = require('./nativeDebugParser');
-const { defaultAttachConfiguration, resolveReplPort, resolveDebugPort } = require('./debugProjectConfig');
+const { defaultAttachConfiguration, resolveReplPort, resolveDebugPort, resolveStartDebugTransport } = require('./debugProjectConfig');
 const { getBuildInfo } = require('./buildInfo');
 const { setDebugExecutionState } = require('./debugExecutionState');
 
@@ -348,7 +348,12 @@ function registerNativeDebugger(context, getReplPort, getPython) {
                 const connection = require('./connectionManager');
                 const shared = connection.sharedSerial && connection.isConnected &&
                     require('./devicePortSelection').samePort(connection.portName, repl);
-                if (config.sharedSerial === true && !shared) throw new Error('Click Connect Shared Serial Debugger first.');
+                if (shared && config.debugPort && !require('./devicePortSelection').samePort(config.debugPort, repl))
+                    throw new Error('Stop the shared debugger before selecting a dedicated port.');
+                const target = await resolveStartDebugTransport(folder, repl, repl);
+                if (!shared && (config.sharedSerial === true ||
+                    (target.shared && (!config.debugPort || require('./devicePortSelection').samePort(config.debugPort, repl)))))
+                    throw new Error('Click Start Debug to connect the shared USB debugger first.');
                 const debugPort = shared ? repl : await resolveDebugPort(folder, repl, config.debugPort);
                 config.sharedSerial = !!shared;
                 if (!debugPort) return undefined;
