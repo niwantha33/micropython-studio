@@ -24,6 +24,10 @@ const profiles = Object.freeze({
     pico2w: ['RPI_PICO2_W','Pico2w'],
     'esp32-s3': ['ESP32_GENERIC_S3','ESP32S3']
 });
+const unavailableProfiles = Object.freeze({
+    esp32: 'ESP32_GENERIC',
+    'esp32-s2': 'ESP32_GENERIC_S2'
+});
 function firmwareRoutes(boards, request) {
     if (!Array.isArray(boards)) throw new Error('Missing firmware catalog');
     const channel = typeof request === 'string' ? request : request?.channel;
@@ -47,12 +51,21 @@ function firmwareRoutes(boards, request) {
                 page:C3_PAGE});
             continue;
         }
-        if (!Object.prototype.hasOwnProperty.call(profiles,board.id)) {
-            if (board.ready_for_release || board.download_url) throw new Error('Unsupported board has a binary link');
-            if (board.id === 'esp32-s2' && channel !== 'debug') {
-                routes.push({board,kind:'unavailable',label:board.label+' — debugger firmware unavailable',
-                    description:'No published board-specific image — documentation only',page:ROOT+'/blob/main/README.md'});
+        if (Object.hasOwn(unavailableProfiles, board.id)) {
+            if (board.board_id !== unavailableProfiles[board.id] ||
+                board.ready_for_release !== false || board.download_url !== null ||
+                board.download_page !== ROOT || board.artifact_name !== null ||
+                board.experimental_page != null) {
+                throw new Error('Invalid unavailable debugger board '+board.id);
             }
+            if (channel !== 'debug') routes.push({board,kind:'unavailable',
+                label:board.label+' — debugger firmware unavailable',
+                description:'Standard MicroPython available separately — no debugger image',
+                page:ROOT+'/blob/main/README.md'});
+            continue;
+        }
+        if (!Object.hasOwn(profiles, board.id)) {
+            if (board.ready_for_release || board.download_url) throw new Error('Unsupported board has a binary link');
             continue;
         }
         const [boardId, directory] = profiles[board.id];
@@ -82,7 +95,8 @@ function firmwareRoutes(boards, request) {
             routes.push({board,kind:'experimental',label:board.label+' — weekly test build',description:'UNVALIDATED — browse exact board folder',page:candidate});
         }
     }
-    for (const id of [...Object.keys(profiles), 'esp32-c3']) if (!seen.has(id)) throw new Error('Missing debugger board '+id);
+    for (const id of [...Object.keys(profiles), ...Object.keys(unavailableProfiles), 'esp32-c3'])
+        if (!seen.has(id)) throw new Error('Missing debugger board '+id);
     return routes;
 }
 module.exports = { ROOT, C3, C3_PAGE, ARCHIVE_COMMIT, ARCHIVES, archivePage, firmwareRoutes };

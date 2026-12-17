@@ -229,6 +229,7 @@ async function main(){
         // Separate future channels remain review-only; the pinned folder is audited above.
         if(c3||preview)report.rows.push({id:'esp32-c3 additional channels',status:'REVIEW_REQUIRED',
             weeklyPublished:!!c3,previewPublished:preview});
+        report.rows.push({id:'esp32',status:'UNAVAILABLE'});
         report.rows.push({id:'esp32-s2',status:'UNAVAILABLE'});
     }catch(_){report.rows.push({id:'distribution-manifest',status:'FAIL'});}
     const failed=report.rows.some(row=>row.status==='FAIL'||row.status==='REVIEW_REQUIRED');

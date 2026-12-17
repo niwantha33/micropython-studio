@@ -80,6 +80,17 @@
       "sha256": "2dcf6b4a9d063a479e5a833b9831ea689d4ce81ac960395eaba2f741ca251da2"
     },
     {
+      "id": "esp32",
+      "label": "ESP32 (classic)",
+      "status": "Debugger firmware not available / not hardware validated",
+      "download_page": "https://github.com/niwantha33/micropython_live_dbg_firmware",
+      "artifact_name": null,
+      "ready_for_release": false,
+      "notes": "No published classic ESP32 debugger image. Standard MicroPython is available through Firmware Manager; do not use an S3 or C3 image.",
+      "download_url": null,
+      "board_id": "ESP32_GENERIC"
+    },
+    {
       "id": "esp32-s2",
       "label": "ESP32-S2",
       "status": "Debugger firmware not available / not hardware validated",
@@ -87,7 +98,8 @@
       "artifact_name": null,
       "ready_for_release": false,
       "notes": "No validated standalone debugger image. Do not flash an image for another board.",
-      "download_url": null
+      "download_url": null,
+      "board_id": "ESP32_GENERIC_S2"
     },
     {
       "id": "esp32-c3",
