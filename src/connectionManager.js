@@ -179,7 +179,7 @@ class ConnectionManager extends EventEmitter {
                 } else resolve();
             };
             const startTimeout = setTimeout(() => {
-                settle(new Error(`Timed out connecting to ${portName}. Check COM selection and close other serial tools.`));
+                settle(new Error(`Timed out connecting to ${portName}. Shell could not confirm the REPL. Check the selected board and running code.`));
                 try { daemon.kill(); } catch (_) {}
             }, 10000);
 
@@ -803,6 +803,21 @@ except Exception as e:
         });
     }
 
+    async verifyStopped() {
+        // Terminal output is not a protocol acknowledgement. Confirm that
+        // the interpreter actually executes a fresh harmless challenge and
+        // that the daemon returns to friendly REPL after the raw operation.
+        const token = 'MPS_' + randomUUID().replace(/-/g, '');
+        const mid = Math.floor(token.length / 2);
+        const code = 'print(' + JSON.stringify(token.slice(0, mid)) + '+' +
+            JSON.stringify(token.slice(mid)) + ')';
+        const result = await this.runCodeSilently(code);
+        if (!result || String(result.stderr || '').trim() ||
+            String(result.stdout || '').trim() !== token) {
+            throw new Error('Stop could not verify the live REPL. Check running code or debugger pause.');
+        }
+    }
+
     observeStop(timeoutMs = 5000) {
         // Register BEFORE sending Ctrl+C: a fast MCU can return its prompt
         // before the daemon's write acknowledgement reaches this process.
@@ -811,7 +826,9 @@ except Exception as e:
         let timer;
         const onData = data => {
             text = (text + data.toString('utf8')).slice(-256);
-            if (!this.isScriptRunning && /(?:^|[\r\n])>>> $/.test(text)) finish();
+            // This is only a candidate prompt. verifyStopped() must run
+            // before the Stop controller reports success.
+            if (!this.isScriptRunning && /(?:^|[\r\n])>>> /.test(text)) finish();
         };
         const onFinished = result => finish(result.promptConfirmed === true ? null :
             new Error(result.error || 'MCU execution ended without confirming the REPL prompt.'));
