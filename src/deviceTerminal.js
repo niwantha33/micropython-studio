@@ -5,7 +5,8 @@ const connectionManager = require('./connectionManager');
 const { StringDecoder } = require('string_decoder');
 const { samePort } = require('./devicePortSelection');
 const { onDebugExecutionState, getDebugExecutionState } = require('./debugExecutionState');
-const { stopExecution } = require('./stopExecution');
+const { ensureStopped } = require('./stopExecution');
+const runLifecycle = require('./runLifecycle');
 
 let activeTerminal = null;
 let activePort = null;
@@ -152,7 +153,7 @@ async function openDeviceTerminal(_context, devicePort) {
             const bytes = Buffer.from(data);
             if (bytes.includes(3)) {
                 try {
-                    await stopExecution(devicePort);
+                    await runLifecycle.stop(devicePort, samePort, () => ensureStopped(devicePort));
                 } catch (err) {
                     emit(terminalNotice('Ctrl+C failed: ' + err.message));
                 }
