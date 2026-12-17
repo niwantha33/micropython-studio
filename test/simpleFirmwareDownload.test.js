@@ -36,8 +36,8 @@ suite('Simple board-specific firmware downloads', () => {
         assert.ok(source.includes("require('./firmwareRoutes').firmwareRoutes(boards, channel)"));
         assert.ok(source.includes("pick.kind === 'approved'"));
         assert.ok(source.includes('const url = pick.page;'));
-        assert.ok(source.includes("Download pinned release"));
-        assert.ok(source.includes("View firmware repository"));
+        assert.ok(source.includes("Download firmware"));
+        assert.ok(source.includes("Open instructions"));
         assert.ok(source.includes("vscode.env.openExternal(uri)"));
         assert.ok(!source.includes('Open the latest workflow run and download only'));
         assert.ok(source.includes('Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE.'));
@@ -116,9 +116,14 @@ suite('Simple board-specific firmware downloads', () => {
     });
 
 
-    test('Firmware Manager opens the complete board catalog, not just the approved channel', async () => {
+    test('Firmware Manager uses simple board names, then exact firmware choices', async () => {
         const vm = require('vm');
-        const { firmwareRoutes } = require('../src/firmwareRoutes');
+        const { firmwareRoutes, C3_PAGE, archivePage } = require('../src/firmwareRoutes');
+        const flash = fs.readFileSync(path.join(root, 'src', 'flashFirmware.js'), 'utf8');
+        const standard = vm.runInNewContext(flash.slice(flash.indexOf('const STANDARD_BOARDS'),
+            flash.indexOf('async function inspectDebugFirmware')) + '\n({standardBoardItems, downloadFirmware})', {
+            vscode: {}
+        });
         const extract = name => {
             const prefix = "vscode.commands.registerCommand('micropython-ide." + name + "', ";
             const start = source.indexOf(prefix);
@@ -126,90 +131,132 @@ suite('Simple board-specific firmware downloads', () => {
             assert.ok(start >= 0 && end > start);
             return source.slice(start + prefix.length, end) + '\n        }';
         };
-        let pickerCount = 0;
-        const opened = [], warnings = [];
-        let handler;
-        const sandbox = {
-            loadDebugFirmwareConfig: () => cfg.boards,
-            require(name) {
-                assert.strictEqual(name, './firmwareRoutes');
-                return { firmwareRoutes };
-            },
-            vscode: {
-                commands: { async executeCommand(id, ...args) {
-                    assert.strictEqual(id, 'micropython-ide.flashDebugFirmware');
-                    assert.strictEqual(args.length, 0, 'Do not pass the approved-only channel');
-                    await handler(...args);
-                } },
-                window: {
-                    async showQuickPick(items) {
-                        pickerCount++;
-                        if (pickerCount === 1) {
-                            assert.strictEqual(items.filter(i => i.type === 'debug').length, 1);
-                            assert.ok(!items.some(i => i.type === 'experimental'));
-                            return items.find(i => i.type === 'debug');
-                        }
-                        const ids = [...new Set(Array.from(items, i => i.board.id))].sort();
-                        assert.deepStrictEqual(ids, ['esp32', 'esp32-c3', 'esp32-s2', 'esp32-s3',
-                            'pico', 'pico2', 'pico2w', 'picow']);
-                        assert.strictEqual(items.filter(i => i.kind === 'approved').length, 1);
-                        return items.find(i => i.board.id === 'esp32-c3');
-                    },
-                    async showWarningMessage(message, options, action) {
-                        warnings.push(message);
-                        assert.strictEqual(options.modal, true);
-                        assert.strictEqual(action, 'View firmware repository');
-                        return action;
-                    },
-                    showErrorMessage(message) { throw new Error(message); }
-                },
-                Uri: { parse(value) { const url = new URL(value); return {
-                    scheme: url.protocol.slice(0, -1), authority: url.host, path: url.pathname, value
-                }; } },
-                env: { async openExternal(uri) { opened.push(uri.value); return true; } }
-            }
-        };
-        handler = vm.runInNewContext('(' + extract('flashDebugFirmware') + ')', sandbox);
-        const manager = vm.runInNewContext('(' + extract('flashFirmware') + ')', sandbox);
-        await manager();
-        assert.strictEqual(pickerCount, 2);
-        assert.strictEqual(warnings.length, 1);
-        assert.match(warnings[0], /NOT FOR PRODUCTION USE/);
-        assert.deepStrictEqual(opened, [require('../src/firmwareRoutes').C3_PAGE]);
-    });
-
-    test('unavailable classic ESP32 never downloads or uses another board image', async () => {
-        const vm = require('vm');
-        const { firmwareRoutes, ROOT } = require('../src/firmwareRoutes');
-        const start = source.indexOf("vscode.commands.registerCommand('micropython-ide.flashDebugFirmware', ");
-        const prefix = "vscode.commands.registerCommand('micropython-ide.flashDebugFirmware', ";
-        const end = source.indexOf('\n        })', start);
-        assert.ok(start >= 0 && end > start);
-        for (const scenario of ['cancel', 'documentation']) {
-            const opened = [];
-            const handler = vm.runInNewContext('(' + source.slice(start + prefix.length, end) + '\n        })', {
+        const cases = [
+            { board: 'ESP32_GENERIC_C3', kind: 'preview', page: C3_PAGE },
+            { board: 'ESP32_GENERIC_S3', kind: 'preview', page: archivePage('esp32-s3') },
+            { board: 'RPI_PICO2_W', kind: 'preview', page: archivePage('pico2w') },
+            { board: 'RPI_PICO2_W', kind: 'experimental', page: 'https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/Pico2w' },
+            { board: 'RPI_PICO', kind: 'experimental', page: 'https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/Pico' },
+            { board: 'RPI_PICO2', kind: 'experimental', page: 'https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/Pico2' },
+            { board: 'RPI_PICO_W', kind: 'approved', page: archivePage('picow') },
+            { board: 'RPI_PICO_W', kind: 'experimental', page: 'https://github.com/niwantha33/micropython_live_dbg_firmware/tree/main/TestBuilds/Picow' },
+            { board: 'ESP32_GENERIC', kind: 'unavailable', page: 'https://github.com/niwantha33/micropython_live_dbg_firmware/blob/main/README.md' },
+            { board: 'ESP32_GENERIC_S2', kind: 'unavailable', cancelWarning: true },
+            { board: 'ESP32_GENERIC_C6', kind: 'unavailable-extra' },
+            { board: 'ARDUINO_NANO_RP2040_CONNECT', kind: 'standard' },
+            { board: 'ESP32_GENERIC_C3', kind: 'standard' },
+            { board: null, kind: 'standard' },
+            { board: 'ESP32_GENERIC_C3', cancelAt: 2 },
+            { board: 'ESP32_GENERIC_C3', cancelAt: 3 },
+            { board: 'ESP32_GENERIC_C3', kind: 'preview', cancelWarning: true }
+        ];
+        for (const scenario of cases) {
+            let pickerCount = 0;
+            const opened = [], warnings = [], standardCalls = [], notices = [];
+            let handler;
+            const sandbox = {
                 loadDebugFirmwareConfig: () => cfg.boards,
+                downloadFirmware: async (_output, board) => { standardCalls.push(board); },
+                outputChannel: {},
                 require(name) {
-                    assert.strictEqual(name, './firmwareRoutes');
-                    return { firmwareRoutes };
+                    if (name === './firmwareRoutes') return { firmwareRoutes };
+                    if (name === './flashFirmware') return standard;
+                    throw Error('Unexpected module ' + name);
                 },
                 vscode: {
+                    commands: { async executeCommand(id, ...args) {
+                        assert.strictEqual(id, 'micropython-ide.flashDebugFirmware');
+                        assert.strictEqual(args.length, 0);
+                        await handler(...args);
+                    } },
                     window: {
-                        async showQuickPick(items) { return items.find(i => i.board.id === 'esp32'); },
-                        async showWarningMessage(message, options, action) {
-                            assert.match(message, /No published board-specific debugger firmware/);
-                            assert.strictEqual(action, 'View firmware availability');
-                            return scenario === 'documentation' ? action : undefined;
+                        async showQuickPick(items, options) {
+                            pickerCount++;
+                            if (pickerCount === 1) {
+                                assert.strictEqual(items.filter(i => i.type === 'debug').length, 1);
+                                return items.find(i => i.type === 'debug');
+                            }
+                            if (pickerCount === 2) {
+                                assert.match(options.title, /^Step 1/);
+                                assert.strictEqual(items.length, 11);
+                                assert.strictEqual(new Set(Array.from(items, i => i.board)).size, items.length);
+                                assert.ok(items.some(i => i.label === 'ESP32-C3'));
+                                assert.ok(items.some(i => i.label === 'Raspberry Pi Pico 2 W'));
+                                assert.ok(items.every(i => !/QA-04|pinned|preview|candidate|UF2|weekly|UNVALIDATED/.test(i.label)));
+                                return scenario.cancelAt === 2 ? undefined : items.find(i => i.board === scenario.board);
+                            }
+                            assert.strictEqual(pickerCount, 3);
+                            assert.match(options.title, /^Step 2/);
+                            assert.strictEqual(items[0].label, 'Standard MicroPython');
+                            assert.ok(items.every(i => !/QA-04|pinned|preview|candidate|UF2|weekly|UNVALIDATED/.test(i.label)));
+                            assert.ok(items.every(i => !i.route || i.route.board.board_id === scenario.board));
+                            if (scenario.cancelAt === 3) return undefined;
+                            if (scenario.kind === 'standard') return items.find(i => i.standard);
+                            if (scenario.kind === 'unavailable-extra') return items.find(i => !i.standard);
+                            return items.find(i => i.route?.kind === scenario.kind);
                         },
+                        async showWarningMessage(message, options, ...actions) {
+                            warnings.push(message);
+                            assert.strictEqual(options.modal, true);
+                            assert.ok(options.detail.includes('[1]'));
+                            if (scenario.cancelWarning) return undefined;
+                            if (scenario.kind === 'unavailable') return 'More information';
+                            if (scenario.kind !== 'approved') assert.match(options.detail, /NOT FOR PRODUCTION USE/);
+                            assert.ok(actions.includes('Open instructions'));
+                            return 'Open instructions';
+                        },
+                        showInformationMessage(message) { notices.push(message); },
                         showErrorMessage(message) { throw new Error(message); }
                     },
-                    Uri: { parse: value => value },
-                    env: { async openExternal(uri) { opened.push(uri); } }
+                    Uri: { parse(value) { const url = new URL(value); return {
+                        scheme: url.protocol.slice(0, -1), authority: url.host, path: url.pathname, value
+                    }; } },
+                    env: { async openExternal(uri) { opened.push(uri.value); return true; } }
                 }
-            });
-            await handler();
-            assert.deepStrictEqual(opened, scenario === 'documentation' ? [ROOT + '/blob/main/README.md'] : []);
+            };
+            handler = vm.runInNewContext('(' + extract('flashDebugFirmware') + ')', sandbox);
+            const manager = vm.runInNewContext('(' + extract('flashFirmware') + ')', sandbox);
+            await manager();
+            assert.strictEqual(pickerCount, scenario.cancelAt === 2 ? 2 : 3);
+            assert.deepStrictEqual(opened, scenario.page && !scenario.cancelWarning ? [scenario.page] : []);
+            assert.deepStrictEqual(standardCalls, scenario.kind === 'standard' ? [scenario.board] : []);
+            assert.strictEqual(notices.length, scenario.kind === 'unavailable-extra' ? 1 : 0);
+            assert.strictEqual(warnings.length, scenario.cancelAt || scenario.kind === 'standard' ||
+                scenario.kind === 'unavailable-extra' ? 0 : 1);
         }
+    });
+
+    test('standard firmware accepts only known board IDs and never repeats the board picker', async () => {
+        const vm = require('vm');
+        const flash = fs.readFileSync(path.join(root, 'src', 'flashFirmware.js'), 'utf8');
+        const opened = [], errors = [], warnings = [];
+        let consent = true;
+        const standard = vm.runInNewContext(flash.slice(flash.indexOf('const STANDARD_BOARDS'),
+            flash.indexOf('async function inspectDebugFirmware')) + '\n({standardBoardItems, downloadFirmware})', {
+            vscode: {
+                window: {
+                    showQuickPick() { throw Error('Board already selected'); },
+                    showErrorMessage(message) { errors.push(message); },
+                    async showWarningMessage(message) { warnings.push(message); return consent ? 'Open Official Firmware Page' : undefined; }
+                },
+                Uri: { parse: value => value },
+                env: { async openExternal(url) { opened.push(url); return true; } }
+            }
+        });
+        const output = {appendLine() {}};
+        for (const item of standard.standardBoardItems()) {
+            await standard.downloadFirmware(output, item.board);
+            assert.strictEqual(opened.at(-1), 'https://micropython.org/download/' + (item.board ? item.board + '/' : ''));
+        }
+        const count = opened.length;
+        for (const invalid of ['../../wrong', 'ESP32_GENERIC_C3/../ESP32_GENERIC_S3', 'constructor', '__proto__']) {
+            await standard.downloadFirmware(output, invalid);
+        }
+        assert.strictEqual(errors.length, 4);
+        consent = false;
+        await standard.downloadFirmware(output, 'ESP32_GENERIC_C3');
+        assert.strictEqual(opened.length, count);
+        assert.strictEqual(warnings.length, count + 1);
     });
 
     test('Start Debug menu only offers Connect and Download firmware', () => {

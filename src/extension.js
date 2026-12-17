@@ -1479,30 +1479,73 @@ function activate(context) {
                 vscode.window.showErrorMessage('Invalid debugger firmware catalog: ' + error.message);
                 return;
             }
-            const pick = await vscode.window.showQuickPick(routes,
-                { title: 'Debugger firmware • Select your exact board',
-                    placeHolder: 'Choose a board and firmware status — no automatic flashing',
-                    matchOnDescription: true });
-            if (!pick) return;
+            const { standardBoardItems } = require('./flashFirmware');
+            const filtered = (typeof channel === 'string' ? channel : channel?.channel) !== undefined;
+            const boardItems = standardBoardItems().filter(item =>
+                !filtered || routes.some(route => route.board.board_id === item.board));
+            const selected = await vscode.window.showQuickPick(boardItems, {
+                title: 'Step 1 — Choose your board',
+                placeHolder: 'Choose the exact model printed on your board.'
+            });
+            if (!selected || !boardItems.includes(selected)) return;
+            const boardRoutes = routes.filter(route => route.board.board_id === selected.board);
+            const choices = [];
+            if (!filtered) choices.push({
+                label: 'Standard MicroPython',
+                description: 'For normal Python programming',
+                standard: true
+            });
+            for (const route of boardRoutes) {
+                const multipleTests = boardRoutes.some(item => item.kind === 'preview') &&
+                    boardRoutes.some(item => item.kind === 'experimental');
+                const label = route.kind === 'approved' ? 'MicroPython with Debugger — Tested'
+                    : route.kind === 'unavailable' ? 'Debugger — Not available'
+                    : route.kind === 'experimental' && multipleTests ? 'MicroPython with Debugger — Newer test build'
+                    : 'MicroPython with Debugger — Testing version';
+                const description = route.kind === 'approved' ? 'For breakpoints and stepping'
+                    : route.kind === 'unavailable' ? 'Use Standard MicroPython instead'
+                    : route.kind === 'preview' && multipleTests ? 'Earlier test build — not fully tested'
+                    : 'Not fully tested';
+                choices.push({ label, description, route });
+            }
+            if (!filtered && !boardRoutes.length) choices.push({
+                label: 'Debugger — Not available',
+                description: 'Use Standard MicroPython instead'
+            });
+            const choice = await vscode.window.showQuickPick(choices, {
+                title: 'Step 2 — Choose firmware for ' + selected.label,
+                placeHolder: 'Choose normal programming or debugging.'
+            });
+            if (!choice || !choices.includes(choice)) return;
+            if (choice.standard) {
+                await downloadFirmware(outputChannel, selected.board);
+                return;
+            }
+            if (!choice.route) {
+                vscode.window.showInformationMessage('Debugger firmware is not available for this board. Use Standard MicroPython.');
+                return;
+            }
+            const pick = choice.route;
             const board = pick.board;
             if (pick.kind === 'unavailable') {
                 const action = await vscode.window.showWarningMessage(
-                    board.label + ': No published board-specific debugger firmware is available. Do not substitute another board image. Experimental local builds require separate verification.',
-                    { modal: true }, 'View firmware availability');
-                if (action === 'View firmware availability') {
+                    board.label + ': Debugger firmware is not available.',
+                    { modal: true, detail: '[1] Use Standard MicroPython instead.\n[2] Never install firmware for another board.' }, 'More information');
+                if (action === 'More information') {
                     await vscode.env.openExternal(vscode.Uri.parse(pick.page));
                 }
                 return;
             }
             const approved = pick.kind === 'approved';
-            const message = approved
-                ? `${board.label}: Hardware-tested, version-pinned firmware release. Studio verifies SHA-256 before saving to host storage. Verify the physical board and back up device files before manual flashing. Studio never flashes debugger firmware automatically.`
-                : `${board.label}: Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE. Hardware validation is incomplete. Studio opens the firmware repository page, not a mutable test binary. Back up device files before any manual flashing.`;
+            const message = board.label + (approved ? ': Tested debugger firmware' : ': Debugger firmware — testing only');
+            const detail = approved
+                ? '[1] Check your exact board.\n[2] Back up your files.\n[3] Download and follow the installation instructions.\nStudio checks the file before saving. Studio never flashes debugger firmware automatically.'
+                : '[1] Check your exact board.\n[2] Back up device files before any manual flashing.\n[3] Read the board instructions before installing.\nExperimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE.\n' + pick.description;
             const answer = approved
-                ? await vscode.window.showWarningMessage(message, { modal: true }, 'Download pinned release', 'View firmware folder')
-                : await vscode.window.showWarningMessage(message, { modal: true }, 'View firmware repository');
+                ? await vscode.window.showWarningMessage(message, { modal: true, detail }, 'Download firmware', 'Open instructions')
+                : await vscode.window.showWarningMessage(message, { modal: true, detail }, 'Open instructions');
             if (!answer) return;
-            if (approved && answer === 'Download pinned release') {
+            if (approved && answer === 'Download firmware') {
                 let folder;
                 try {
                     const { approvedArtifact, saveVerifiedArtifact } = require('./firmwareArtifact');
@@ -1513,7 +1556,7 @@ function activate(context) {
                     const destination = path.join(folder, artifact.filename);
                     await saveVerifiedArtifact(board, destination);
                     const action = await vscode.window.showInformationMessage(
-                        board.label + ' firmware SHA-256 and UF2 structure verified and saved locally. Physical board and runtime not verified. No flashing performed.',
+                        board.label + ' firmware downloaded and checked. Nothing installed on the board. Follow the board instructions.',
                         'Show Download');
                     if (action === 'Show Download') await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(destination));
                 } catch (error) {
@@ -2024,35 +2067,28 @@ function activate(context) {
         vscode.commands.registerCommand('micropython-ide.flashFirmware', async () => {
             const pick = await vscode.window.showQuickPick([
                 {
-                    label: '$(cloud-download) Standard MicroPython — start here',
-                    description: '[1] Choose your board. [2] Download firmware. [3] Follow the board instructions.',
-                    type: 'download'
-                },
-                {
-                    label: '$(debug) Debugger firmware — all boards',
-                    description: 'Approved releases, previews, test builds and unavailable boards',
+                    label: '$(cloud-download) Download firmware',
+                    description: 'Choose your board, then choose normal programming or debugging',
                     type: 'debug'
                 },
                 {
-                    label: '$(search) Inspect installed Pico debugger firmware',
-                    description: 'Observe runtime identity, debugger protocol and build; no flash',
+                    label: '$(search) Check installed Pico debugger firmware',
+                    description: 'Check your board without installing anything',
                     type: 'inspect'
                 },
                 {
-                    label: '$(history) Recover files from firmware backup',
-                    description: 'Validate and export previous device files to a new host folder',
+                    label: '$(history) Recover backed-up files',
+                    description: 'Copy saved files to your computer',
                     type: 'recovery'
                 },
                 {
-                    label: '$(shield) Flash / erase disabled in this release',
-                    description: 'Use board-specific publisher instructions; FW-09 qualification pending',
+                    label: '$(shield) Install or erase firmware',
+                    description: 'Not available — use the board instructions',
                     type: 'blocked'
                 }
             ], { title: 'Firmware Manager • Choose what you need', placeHolder: 'Select your board next. Flashing and erasing are disabled.' });
             if (!pick) return;
-            if (pick.type === 'download') {
-                await downloadFirmware(outputChannel);
-            } else if (pick.type === 'recovery') {
+            if (pick.type === 'recovery') {
                 try {
                     const { readRecord, exportBackup } = require('./firmwareBackup');
                     const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');

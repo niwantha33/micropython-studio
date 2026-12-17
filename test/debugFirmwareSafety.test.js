@@ -46,8 +46,8 @@ suite('Debug firmware release safety', () => {
         assert.ok(ext.includes('vscode.env.openExternal(uri)'));
         assert.ok(ext.includes("const url = pick.page;"));
         assert.ok(ext.includes("pick.kind === 'approved'"));
-        assert.ok(ext.includes("'Download pinned release'"));
-        assert.ok(ext.includes("'View firmware repository'"));
+        assert.ok(ext.includes("'Download firmware'"));
+        assert.ok(ext.includes("'Open instructions'"));
         assert.ok(ext.includes('Experimental debugger firmware for debugging and testing your own code ONLY. NOT FOR PRODUCTION USE.'));
         assert.ok(!dbg.includes('uploadDebuggerFiles'));
     });
