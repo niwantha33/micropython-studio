@@ -196,6 +196,62 @@ suite('Native DAP workflow and real target scopes', () => {
         }
     });
 
+    test('Shell recovers COM29 after shared debugger reset without bypassing reset confirmation', async () => {
+        const extension = source('extension.js');
+        const vm = require('vm');
+        function extract(name) {
+            const prefix = "vscode.commands.registerCommand('micropython-ide." + name + "', ";
+            const start = extension.indexOf(prefix);
+            const end = extension.indexOf('\n        })', start);
+            assert.ok(start >= 0 && end > start);
+            return extension.slice(start + prefix.length, end) + '\n        }';
+        }
+        for (const mode of ['normal', 'recover', 'cancel', 'changed', 'busy', 'reset-error']) {
+            const actions = [], errors = [];
+            let reset = mode !== 'normal';
+            let confirm;
+            const sandbox = {
+                gRemoteDevicePort: 'COM29', currentRunPolicy: () => ({ shell: true }),
+                samePort: (a, b) => a === b, context: {},
+                wsQueue: { pending: mode === 'busy' ? 1 : 0 },
+                connectionManager: {
+                    isConnected: false, daemonProcess: null,
+                    requiresSharedReset: port => reset && port === 'COM29',
+                    confirmSharedReset(port) {
+                        if (mode === 'reset-error') throw new Error('Not closed');
+                        assert.strictEqual(port, 'COM29');
+                        reset = false; actions.push('confirm');
+                    }
+                },
+                openDeviceTerminal: async (_, port) => {
+                    assert.strictEqual(reset, false);
+                    actions.push('open:' + port);
+                },
+                deviceFileExplorer: { refresh: () => actions.push('refresh') },
+                vscode: {
+                    window: {
+                        showWarningMessage: async () => {
+                            actions.push('prompt');
+                            if (mode === 'changed') sandbox.gRemoteDevicePort = 'COM7';
+                            return mode === 'cancel' ? undefined : 'Board Reset Completed';
+                        },
+                        showErrorMessage: message => errors.push(message)
+                    },
+                    commands: { executeCommand: async (_, port) => confirm(port) }
+                }
+            };
+            confirm = vm.runInNewContext('(' + extract('confirmSharedSerialReset') + ')', sandbox);
+            const open = vm.runInNewContext('(' + extract('openShell') + ')', sandbox);
+            const result = await open();
+            const expected = {
+                normal: ['open:COM29'], recover: ['prompt', 'confirm', 'open:COM29', 'refresh'],
+                cancel: ['prompt'], changed: ['prompt'], busy: [], 'reset-error': ['prompt']
+            };
+            assert.deepStrictEqual(actions, expected[mode], mode);
+            assert.strictEqual(result, ['normal', 'recover'].includes(mode), mode);
+        }
+    });
+
     test('native debug preserves original detailed panel beside VS Code with one COM owner', () => {
         const bridge = source('mpyDebugger.js');
         assert.ok(bridge.includes('openDebuggerPanel(context, debugPort, venvPython, true)'));
