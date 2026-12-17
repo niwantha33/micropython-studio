@@ -311,13 +311,15 @@ class MpyDaemon:
                     time.sleep(0.005)
             if g_verbose:
                 sys.stderr.write(f"[REPL] {stage}: timeout ({count} bytes)\n")
-            raise TimeoutError(f"MCU did not return to idle REPL ({stage}); check running code or debugger pause")
+            raise TimeoutError(f"MCU did not return to idle REPL ({stage}, {count} bytes received); check running code or debugger pause")
 
         def interrupt_and_enter_raw():
             self.serial.write(b'\x03')
             time.sleep(0.05)
             self.serial.write(b'\x03')
-            time.sleep(0.05)
+            # The native USB controller may still be delivering the interrupt
+            # and prompt. Match the backend's longer settling interval.
+            time.sleep(0.2 if self.native_usb_jtag else 0.05)
             self.serial.write(b'\r\x01')
             await_marker(b'raw REPL; CTRL-B to exit\r\n>', 'raw entry')
 
@@ -331,6 +333,8 @@ class MpyDaemon:
             # session. Try the friendly-mode transition once; never send EOT
             # or reset the board. Keep the original COM owner throughout.
             self.serial.write(b'\r\x02')
+            time.sleep(0.1)
+            self.serial.reset_input_buffer()
             interrupt_and_enter_raw()
 
         self.serial.write(b'\r\x02')
