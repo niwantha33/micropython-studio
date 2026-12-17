@@ -34,7 +34,9 @@ class Fixture:
         self.uid = bytes.fromhex("0123456789abcdef")
         self.machine = types.SimpleNamespace(unique_id=lambda: self.uid)
         self.sys = types.SimpleNamespace(
-            modules={}, builtin_module_names=(),
+            # Production backup/restore snippets temporarily clear sys.path
+            # to select native hashlib and restore the original list.
+            path=["", "/lib"], modules={}, builtin_module_names=(),
             implementation=types.SimpleNamespace(name="micropython", version=(1, 30, 0)))
         self.os = types.SimpleNamespace(
             stat=lambda p: self.resolve(p).stat(),
