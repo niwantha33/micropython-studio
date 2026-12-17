@@ -11,7 +11,8 @@ function controller(state, interrupt, connection = {}) {
         module, exports: module.exports,
         require(name) {
             if (name === './connectionManager') return { portName: 'COM7', isConnected: true,
-                connect: async port => { actions.push('connect:' + port); }, ...connection,
+                connect: async port => { actions.push('connect:' + port); },
+                verifyStopped: async () => {}, ...connection,
                 observeStop: () => ({ wait: Promise.resolve(), cancel() {} }), interrupt: async () => {
                 actions.push('interrupt');
                 await interrupt?.();
@@ -59,6 +60,15 @@ suite('Explicit Stop ordering', () => {
         assert.deepStrictEqual(c.actions, ['interrupt', 'continue']);
         await c.ensureStopped('COM7');
         assert.strictEqual(c.actions.length, 4);
+    });
+    test('candidate prompt alone cannot make Stop succeed', async () => {
+        let proofs = 0;
+        const c = controller({status:'detached'}, null, {
+            verifyStopped: async () => { proofs++; throw new Error('Live REPL proof failed'); }
+        });
+        await assert.rejects(c.ensureStopped('COM7'), /Live REPL proof failed/);
+        assert.strictEqual(proofs, 1);
+        assert.deepStrictEqual(c.actions, ['interrupt']);
     });
     test('failed Stop can be retried', async () => {
         let attempts = 0;
