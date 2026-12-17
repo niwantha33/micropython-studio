@@ -25,6 +25,54 @@ let activeProcess = null;
 let activeOperation = null;
 const { acquireFirmwareOperation } = require('./firmwareOperation');
 
+// The old panel was hidden while firmware writes were frozen. Reopening it
+// must not weaken the host write policy or render untrusted USB/file text as HTML.
+const CHIPS = ['esp32','esp32s2','esp32s3','esp32c3','esp32c6','esp32c2','esp32c5','esp32p4','esp32h2','esp8266'];
+const BAUDS = ['115200','230400','460800','921600','1500000','2000000'];
+function serialPort(value) {
+    return typeof value === 'string' && value.length <= 256 && !value.includes('..') &&
+        /^(?:COM[1-9][0-9]*|\/dev\/[A-Za-z0-9_./:-]+)$/i.test(value) ? value : '';
+}
+function cleanText(value, limit = 4096) {
+    return typeof value === 'string' && value.length <= limit && !/[\x00-\x1f\x7f]/.test(value) ? value : '';
+}
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+}
+function offsetForChip(chip) {
+    return ['esp32','esp32s2'].includes(chip) ? '0x1000' :
+        ['esp32p4','esp32c5'].includes(chip) ? '0x2000' : '0x0';
+}
+function safeSettings(value = {}) {
+    const oneOf = (v, choices, fallback) => choices.includes(v) ? v : fallback;
+    const chipType = oneOf(value.chipType, CHIPS, 'esp32');
+    const defaults = [offsetForChip(chipType), '0x0', '0x8000', '0xe000'];
+    const rows = Array.from({length: 4}, (_, i) => {
+        const row = Array.isArray(value.rows) ? value.rows[i] : null;
+        return {enabled: row ? row.enabled === true : i === 0,
+            path: cleanText(row?.path),
+            offset: typeof row?.offset === 'string' && /^0x[0-9a-f]{1,8}$/i.test(row.offset)
+                ? row.offset : defaults[i]};
+    });
+    return { rows, chipType, port: serialPort(value.port),
+        baudRate: oneOf(value.baudRate, BAUDS, '460800'),
+        flashSize: oneOf(value.flashSize, ['detect','1MB','2MB','4MB','8MB','16MB','32MB'], 'detect'),
+        spiSpeed: oneOf(value.spiSpeed, ['40m','26m','20m','80m'], '40m'),
+        spiMode: oneOf(value.spiMode, ['dio','dout','qio','qout'], 'dio'),
+        advanced: value.advanced === true };
+}
+function safePorts(value) {
+    const seen = new Set();
+    return (Array.isArray(value) ? value : []).flatMap(row => {
+        const port = serialPort(row?.port);
+        if (!port || seen.has(port.toLowerCase())) return [];
+        seen.add(port.toLowerCase());
+        return [{port, desc:cleanText(row.desc, 256), vendor:cleanText(row.vendor, 256)}];
+    });
+}
+
 /**
  * Scan for connected serial ports using fast_port_scan.py.
  * @param {vscode.ExtensionContext} context
@@ -50,7 +98,7 @@ function scanComPorts(context) {
             }
             try {
                 const parsed = JSON.parse(stdout);
-                resolve(Array.isArray(parsed) ? parsed : []);
+                resolve(safePorts(parsed));
             } catch (e) {
                 console.error('[ESP Flash Tool] Could not parse port list JSON:', e);
                 resolve([]);
@@ -66,10 +114,8 @@ function scanComPorts(context) {
  * @param {string|null} currentDevicePort
  */
 async function openEspFlashTool(context, outputChannel, currentDevicePort) {
-    if (!destructiveFirmwareAllowed()) {
-        vscode.window.showWarningMessage(BLOCKED_MESSAGE);
-        return;
-    }
+    // Opening a configuration panel is not a flash operation. The shipped
+    // policy is still enforced at every host mutation entry and writer.
     if (activePanel) {
         activePanel.reveal(vscode.ViewColumn.One);
         return;
@@ -81,44 +127,37 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
         vscode.ViewColumn.One,
         {
             enableScripts: true,
-            retainContextWhenHidden: true
+            retainContextWhenHidden: true,
+            localResourceRoots: []
         }
     );
 
     activePanel = panel;
 
-    // Load initial settings from globalState
-    const savedRows = context.globalState.get('espFlash.rows', [
-        { enabled: true, path: '', offset: '0x1000' },
-        { enabled: false, path: '', offset: '0x0' },
-        { enabled: false, path: '', offset: '0x8000' },
-        { enabled: false, path: '', offset: '0xe000' }
-    ]);
-    const savedChipType = context.globalState.get('espFlash.chipType', 'esp32');
-    const savedSpiSpeed = context.globalState.get('espFlash.spiSpeed', '40m');
-    const savedSpiMode = context.globalState.get('espFlash.spiMode', 'dio');
-    const savedFlashSize = context.globalState.get('espFlash.flashSize', 'detect');
-    const savedBaudRate = context.globalState.get('espFlash.baudRate', '460800');
-    const savedPort = context.globalState.get('espFlash.port', currentDevicePort || '');
-    const savedAdvanced = context.globalState.get('espFlash.advanced', false);
-
-    // Get current COM ports list
-    const portsList = await scanComPorts(context);
-
-    // Render HTML
-    panel.webview.html = getWebviewContent(
-        portsList,
-        {
-            rows: savedRows,
-            chipType: savedChipType,
-            spiSpeed: savedSpiSpeed,
-            spiMode: savedSpiMode,
-            flashSize: savedFlashSize,
-            baudRate: savedBaudRate,
-            port: savedPort,
-            advanced: savedAdvanced
+    // Register disposal before asynchronous port enumeration, so closing
+    // the panel during a slow scan cannot leave a stale singleton.
+    panel.onDidDispose(() => {
+        if (activeOperation && activeOperation.panel === panel) {
+            activeOperation.cancelled = true;
+            if (activeProcess) activeProcess.kill();
         }
-    );
+        if (activePanel === panel) activePanel = null;
+    });
+
+    const settings = safeSettings({
+        rows: context.globalState.get('espFlash.rows'),
+        chipType: context.globalState.get('espFlash.chipType', 'esp32'),
+        spiSpeed: context.globalState.get('espFlash.spiSpeed', '40m'),
+        spiMode: context.globalState.get('espFlash.spiMode', 'dio'),
+        flashSize: context.globalState.get('espFlash.flashSize', 'detect'),
+        baudRate: context.globalState.get('espFlash.baudRate', '460800'),
+        port: serialPort(context.globalState.get('espFlash.port')) || serialPort(currentDevicePort),
+        advanced: context.globalState.get('espFlash.advanced', false)
+    });
+    let portsList = [];
+    try { portsList = await scanComPorts(context); } catch (_) { /* Environment not ready. */ }
+    if (activePanel !== panel) return;
+    panel.webview.html = getWebviewContent(portsList, settings, destructiveFirmwareAllowed());
 
     // Helper functions to communicate with the webview
     function sendLog(text) {
@@ -135,13 +174,17 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
 
     // Message handler
     panel.webview.onDidReceiveMessage(async (message) => {
+        if (activePanel !== panel || !message || typeof message.command !== 'string') return;
         switch (message.command) {
-            case 'refreshPorts':
-                const newPorts = await scanComPorts(context);
-                panel.webview.postMessage({ type: 'portsUpdated', ports: newPorts });
+            case 'refreshPorts': {
+                let newPorts = [];
+                try { newPorts = await scanComPorts(context); } catch (_) { /* Environment not ready. */ }
+                if (activePanel === panel) panel.webview.postMessage({ type: 'portsUpdated', ports: newPorts });
                 break;
+            }
 
             case 'browseFile':
+                if (!Number.isInteger(message.rowIndex) || message.rowIndex < 0 || message.rowIndex > 3) break;
                 const uris = await vscode.window.showOpenDialog({
                     canSelectFiles: true,
                     canSelectFolders: false,
@@ -152,7 +195,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                     },
                     openLabel: 'Select Firmware Binary'
                 });
-                if (uris && uris.length > 0) {
+                if (activePanel === panel && uris && uris.length > 0) {
                     panel.webview.postMessage({
                         type: 'fileSelected',
                         rowIndex: message.rowIndex,
@@ -161,17 +204,18 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 }
                 break;
 
-            case 'saveSettings':
-                // Persist user configuration changes
-                context.globalState.update('espFlash.rows', message.settings.rows);
-                context.globalState.update('espFlash.chipType', message.settings.chipType);
-                context.globalState.update('espFlash.spiSpeed', message.settings.spiSpeed);
-                context.globalState.update('espFlash.spiMode', message.settings.spiMode);
-                context.globalState.update('espFlash.flashSize', message.settings.flashSize);
-                context.globalState.update('espFlash.baudRate', message.settings.baudRate);
-                context.globalState.update('espFlash.port', message.settings.port);
-                context.globalState.update('espFlash.advanced', message.settings.advanced);
+            case 'saveSettings': {
+                if (!message.settings || typeof message.settings !== 'object') break;
+                const value = safeSettings(message.settings);
+                try {
+                    for (const [key, setting] of Object.entries(value)) {
+                        await context.globalState.update('espFlash.' + key, setting);
+                    }
+                } catch (_) {
+                    if (activePanel === panel) vscode.window.showWarningMessage('Cannot save ESP Flash Tool settings.');
+                }
                 break;
+            }
 
             case 'startFlash': {
                 if (!destructiveFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); break; }
@@ -191,6 +235,7 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
 
             case 'eraseFlash':
                 if (!destructiveFirmwareAllowed()) { vscode.window.showWarningMessage(BLOCKED_MESSAGE); break; }
+                if (!message.settings || !serialPort(message.settings.port)) break;
                 const confirm = await vscode.window.showWarningMessage(
                     `Erase flash on device at ${message.settings.port}? This will erase all firmware and files on the chip. Studio requires a readable idle runtime and verified unencrypted filesystem backup first; firmware image itself is not backed up.`,
                     { modal: true },
@@ -213,14 +258,6 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
                 }
                 break;
         }
-    });
-
-    panel.onDidDispose(() => {
-        if (activeOperation && activeOperation.panel === panel) {
-            activeOperation.cancelled = true;
-            if (activeProcess) activeProcess.kill();
-        }
-        activePanel = null;
     });
 
     async function runEsptool(settings, action) {
@@ -374,22 +411,25 @@ async function openEspFlashTool(context, outputChannel, currentDevicePort) {
 /**
  * Return Webview HTML content.
  */
-function getWebviewContent(ports, initialSettings) {
-    // Generate COM ports options HTML
-    const portOptions = ports.map(p => {
-        const isSelected = p.port === initialSettings.port ? 'selected' : '';
-        const displayLabel = p.vendor ? `${p.port} (${p.vendor})` : `${p.port} - ${p.desc}`;
-        return `<option value="${p.port}" ${isSelected}>${displayLabel}</option>`;
+function getWebviewContent(ports, initialSettings, writesAllowed) {
+    const nonce = crypto.randomBytes(24).toString('hex');
+    const selected = initialSettings.port;
+    const rows = safePorts(ports);
+    // Never silently replace the last selected target with another COM.
+    const found = rows.some(row => row.port === selected);
+    const placeholder = '<option value=""' + (!found ? ' selected' : '') + '>Select your USB port</option>';
+    const finalPortOptions = placeholder + rows.map(row => {
+        const label = row.vendor ? row.port + ' (' + row.vendor + ')' : row.port + ' - ' + row.desc;
+        return '<option value="' + escapeHtml(row.port) + '"' +
+            (row.port === selected ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
     }).join('');
-
-    // Fallback if no ports found
-    const finalPortOptions = portOptions || (initialSettings.port ? `<option value="${initialSettings.port}" selected>${initialSettings.port}</option>` : '<option value="">No ports detected</option>');
 
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline';">
     <title>ESP Flash Download Tool</title>
     <style>
         :root {
@@ -505,7 +545,20 @@ function getWebviewContent(ports, initialSettings) {
         }
 
         .binary-row.simple-view {
-            grid-template-columns: 1fr auto;
+            grid-template-columns: minmax(0, 1fr) auto auto;
+        }
+        .policy-notice {
+            border: 1px solid var(--accent-yellow);
+            padding: 12px;
+            border-radius: 6px;
+            margin-bottom: 16px;
+            color: var(--text-main);
+        }
+        .btn:disabled {
+            opacity: .45;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
         }
 
         .binary-row input[type="checkbox"] {
@@ -759,15 +812,17 @@ function getWebviewContent(ports, initialSettings) {
     <header class="header">
         <div>
             <h1>ESP Flash Download Tool</h1>
-            <div class="header-subtitle">Write MicroPython firmware and binaries using esptool</div>
+            <div class="header-subtitle">Choose your ESP chip, firmware file and USB port</div>
         </div>
         <div class="checkbox-container">
             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.85rem; user-select: none;">
-                <input type="checkbox" id="advanced-toggle" ${initialSettings.advanced ? 'checked' : ''} onchange="toggleAdvancedMode()" style="width: 16px; height: 16px; accent-color: var(--accent-purple); cursor: pointer;">
+                <input type="checkbox" id="advanced-toggle" ${initialSettings.advanced ? 'checked' : ''} data-change="toggleAdvancedMode" style="width: 16px; height: 16px; accent-color: var(--accent-purple); cursor: pointer;">
                 Advanced Mode
             </label>
         </div>
     </header>
+
+    ${writesAllowed ? '' : '<div class="policy-notice" role="status"><strong>Flashing and erasing are disabled.</strong> You can prepare settings and choose a firmware file. Follow your board instructions to install firmware. Hardware safety testing is not complete.</div>'}
 
     <div class="container">
         <!-- Binary Files table -->
@@ -779,31 +834,31 @@ function getWebviewContent(ports, initialSettings) {
             <div class="binary-row-grid">
                 <!-- Row 1 -->
                 <div class="binary-row ${initialSettings.advanced ? '' : 'simple-view'}" id="row-wrap-0">
-                    <input type="checkbox" id="check-0" class="advanced-only ${initialSettings.advanced ? '' : 'hidden-advanced'}" ${initialSettings.rows[0].enabled ? 'checked' : ''} onchange="saveConfig()">
-                    <input type="text" class="file-path" id="path-0" value="${initialSettings.rows[0].path}" placeholder="Select MicroPython bin file..." onchange="saveConfig()">
-                    <button class="btn btn-sm" onclick="browseFile(0)">Browse...</button>
-                    <input type="text" class="offset advanced-only ${initialSettings.advanced ? '' : 'hidden-advanced'}" id="offset-0" value="${initialSettings.rows[0].offset}" placeholder="0x1000" onchange="saveConfig()">
+                    <input type="checkbox" id="check-0" class="advanced-only ${initialSettings.advanced ? '' : 'hidden-advanced'}" ${initialSettings.rows[0].enabled ? 'checked' : ''} data-change="saveConfig">
+                    <input type="text" class="file-path" id="path-0" value="${escapeHtml(initialSettings.rows[0].path)}" placeholder="Select MicroPython bin file..." data-change="saveConfig">
+                    <button class="btn btn-sm" data-browse="0">Browse...</button>
+                    <input type="text" class="offset" id="offset-0" aria-label="Flash address" title="Flash address from the board instructions" value="${escapeHtml(initialSettings.rows[0].offset)}" placeholder="0x1000" data-change="saveConfig">
                 </div>
                 <!-- Row 2 -->
                 <div class="binary-row advanced-only ${initialSettings.advanced ? '' : 'hidden-advanced'}" id="row-wrap-1">
-                    <input type="checkbox" id="check-1" ${initialSettings.rows[1].enabled ? 'checked' : ''} onchange="saveConfig()">
-                    <input type="text" class="file-path" id="path-1" value="${initialSettings.rows[1].path}" placeholder="Additional binary (e.g. bootloader)..." onchange="saveConfig()">
-                    <button class="btn btn-sm" onclick="browseFile(1)">Browse...</button>
-                    <input type="text" class="offset" id="offset-1" value="${initialSettings.rows[1].offset}" placeholder="0x0" onchange="saveConfig()">
+                    <input type="checkbox" id="check-1" ${initialSettings.rows[1].enabled ? 'checked' : ''} data-change="saveConfig">
+                    <input type="text" class="file-path" id="path-1" value="${escapeHtml(initialSettings.rows[1].path)}" placeholder="Additional binary (e.g. bootloader)..." data-change="saveConfig">
+                    <button class="btn btn-sm" data-browse="1">Browse...</button>
+                    <input type="text" class="offset" id="offset-1" value="${escapeHtml(initialSettings.rows[1].offset)}" placeholder="0x0" data-change="saveConfig">
                 </div>
                 <!-- Row 3 -->
                 <div class="binary-row advanced-only ${initialSettings.advanced ? '' : 'hidden-advanced'}" id="row-wrap-2">
-                    <input type="checkbox" id="check-2" ${initialSettings.rows[2].enabled ? 'checked' : ''} onchange="saveConfig()">
-                    <input type="text" class="file-path" id="path-2" value="${initialSettings.rows[2].path}" placeholder="Additional binary (e.g. partitions)..." onchange="saveConfig()">
-                    <button class="btn btn-sm" onclick="browseFile(2)">Browse...</button>
-                    <input type="text" class="offset" id="offset-2" value="${initialSettings.rows[2].offset}" placeholder="0x8000" onchange="saveConfig()">
+                    <input type="checkbox" id="check-2" ${initialSettings.rows[2].enabled ? 'checked' : ''} data-change="saveConfig">
+                    <input type="text" class="file-path" id="path-2" value="${escapeHtml(initialSettings.rows[2].path)}" placeholder="Additional binary (e.g. partitions)..." data-change="saveConfig">
+                    <button class="btn btn-sm" data-browse="2">Browse...</button>
+                    <input type="text" class="offset" id="offset-2" value="${escapeHtml(initialSettings.rows[2].offset)}" placeholder="0x8000" data-change="saveConfig">
                 </div>
                 <!-- Row 4 -->
                 <div class="binary-row advanced-only ${initialSettings.advanced ? '' : 'hidden-advanced'}" id="row-wrap-3">
-                    <input type="checkbox" id="check-3" ${initialSettings.rows[3].enabled ? 'checked' : ''} onchange="saveConfig()">
-                    <input type="text" class="file-path" id="path-3" value="${initialSettings.rows[3].path}" placeholder="Additional binary (e.g. ota)..." onchange="saveConfig()">
-                    <button class="btn btn-sm" onclick="browseFile(3)">Browse...</button>
-                    <input type="text" class="offset" id="offset-3" value="${initialSettings.rows[3].offset}" placeholder="0xe000" onchange="saveConfig()">
+                    <input type="checkbox" id="check-3" ${initialSettings.rows[3].enabled ? 'checked' : ''} data-change="saveConfig">
+                    <input type="text" class="file-path" id="path-3" value="${escapeHtml(initialSettings.rows[3].path)}" placeholder="Additional binary (e.g. ota)..." data-change="saveConfig">
+                    <button class="btn btn-sm" data-browse="3">Browse...</button>
+                    <input type="text" class="offset" id="offset-3" value="${escapeHtml(initialSettings.rows[3].offset)}" placeholder="0xe000" data-change="saveConfig">
                 </div>
             </div>
         </div>
@@ -817,7 +872,7 @@ function getWebviewContent(ports, initialSettings) {
             <div class="form-grid">
                 <div class="form-item" style="grid-column: span 2;">
                     <label for="chip-type">Chip Type</label>
-                    <select id="chip-type" onchange="onChipTypeChange()">
+                    <select id="chip-type" data-change="onChipTypeChange">
                         <option value="esp32" ${initialSettings.chipType === 'esp32' ? 'selected' : ''}>ESP32</option>
                         <option value="esp32s2" ${initialSettings.chipType === 'esp32s2' ? 'selected' : ''}>ESP32-S2</option>
                         <option value="esp32s3" ${initialSettings.chipType === 'esp32s3' ? 'selected' : ''}>ESP32-S3</option>
@@ -827,23 +882,23 @@ function getWebviewContent(ports, initialSettings) {
                         <option value="esp32c5" ${initialSettings.chipType === 'esp32c5' ? 'selected' : ''}>ESP32-C5</option>
                         <option value="esp32p4" ${initialSettings.chipType === 'esp32p4' ? 'selected' : ''}>ESP32-P4</option>
                         <option value="esp32h2" ${initialSettings.chipType === 'esp32h2' ? 'selected' : ''}>ESP32-H2</option>
-                        <option value="esp8266" ${initialSettings.chipType === 'esp8826' ? 'selected' : ''}>ESP8266</option>
+                        <option value="esp8266" ${initialSettings.chipType === 'esp8266' ? 'selected' : ''}>ESP8266</option>
                     </select>
                 </div>
                 <div class="form-item">
                     <label for="com-port">COM Port</label>
                     <div class="select-row">
-                        <select id="com-port" onchange="saveConfig()">
+                        <select id="com-port" data-change="saveConfig">
                             ${finalPortOptions}
                         </select>
-                        <button class="btn" onclick="refreshPorts()" title="Rescan Ports">
+                        <button class="btn" data-click="refreshPorts" title="Rescan Ports">
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
                         </button>
                     </div>
                 </div>
                 <div class="form-item">
                     <label for="baud-rate">Baud Rate</label>
-                    <select id="baud-rate" onchange="saveConfig()">
+                    <select id="baud-rate" data-change="saveConfig">
                         <option value="115200" ${initialSettings.baudRate === '115200' ? 'selected' : ''}>115200</option>
                         <option value="230400" ${initialSettings.baudRate === '230400' ? 'selected' : ''}>230400</option>
                         <option value="460800" ${initialSettings.baudRate === '460800' ? 'selected' : ''}>460800</option>
@@ -864,7 +919,7 @@ function getWebviewContent(ports, initialSettings) {
             <div class="form-grid">
                 <div class="form-item" style="grid-column: span 2;">
                     <label for="flash-size">Flash Size</label>
-                    <select id="flash-size" onchange="saveConfig()">
+                    <select id="flash-size" data-change="saveConfig">
                         <option value="detect" ${initialSettings.flashSize === 'detect' ? 'selected' : ''}>Detect automatically</option>
                         <option value="1MB" ${initialSettings.flashSize === '1MB' ? 'selected' : ''}>1 MB</option>
                         <option value="2MB" ${initialSettings.flashSize === '2MB' ? 'selected' : ''}>2 MB</option>
@@ -876,7 +931,7 @@ function getWebviewContent(ports, initialSettings) {
                 </div>
                 <div class="form-item">
                     <label for="spi-speed">SPI Speed</label>
-                    <select id="spi-speed" onchange="saveConfig()">
+                    <select id="spi-speed" data-change="saveConfig">
                         <option value="40m" ${initialSettings.spiSpeed === '40m' ? 'selected' : ''}>40 MHz</option>
                         <option value="26m" ${initialSettings.spiSpeed === '26m' ? 'selected' : ''}>26 MHz</option>
                         <option value="20m" ${initialSettings.spiSpeed === '20m' ? 'selected' : ''}>20 MHz</option>
@@ -885,7 +940,7 @@ function getWebviewContent(ports, initialSettings) {
                 </div>
                 <div class="form-item">
                     <label for="spi-mode">SPI Mode</label>
-                    <select id="spi-mode" onchange="saveConfig()">
+                    <select id="spi-mode" data-change="saveConfig">
                         <option value="dio" ${initialSettings.spiMode === 'dio' ? 'selected' : ''}>DIO</option>
                         <option value="dout" ${initialSettings.spiMode === 'dout' ? 'selected' : ''}>DOUT</option>
                         <option value="qio" ${initialSettings.spiMode === 'qio' ? 'selected' : ''}>QIO</option>
@@ -903,7 +958,7 @@ function getWebviewContent(ports, initialSettings) {
             </h2>
             <div class="progress-section">
                 <div class="progress-header">
-                    <span id="progress-status">Idle</span>
+                    <span id="progress-status">${writesAllowed ? 'Idle' : 'Writing disabled'}</span>
                     <span id="progress-percent">0%</span>
                 </div>
                 <div class="progress-bar-bg">
@@ -911,19 +966,20 @@ function getWebviewContent(ports, initialSettings) {
                 </div>
             </div>
             <div class="console-wrap">
-                <div class="console-container" id="console-output">ESP Flash Download Tool initialized. Ready to flash...</div>
+                <div class="console-container" id="console-output">${writesAllowed ? 'ESP Flash Download Tool initialized.' : 'Settings only. No firmware will be written.'}</div>
             </div>
             
             <div class="actions-bar">
-                <button class="btn btn-warning" id="btn-erase" onclick="eraseFlash()">Erase Flash</button>
-                <button class="btn btn-danger" id="btn-stop" onclick="stopProcess()" disabled>STOP</button>
-                <button class="btn btn-primary" id="btn-start" onclick="startFlash()">START</button>
+                <button class="btn btn-warning" id="btn-erase" data-click="eraseFlash" ${writesAllowed ? '' : 'disabled'}>Erase Flash</button>
+                <button class="btn btn-danger" id="btn-stop" data-click="stopProcess" disabled>STOP</button>
+                <button class="btn btn-primary" id="btn-start" data-click="startFlash" ${writesAllowed ? '' : 'disabled'}>START</button>
             </div>
         </div>
     </div>
 
-    <script>
+    <script nonce="${nonce}">
         const vscode = acquireVsCodeApi();
+        const writesAllowed = ${writesAllowed};
 
         function getConfig() {
             return {
@@ -975,13 +1031,14 @@ function getWebviewContent(ports, initialSettings) {
         }
 
         function refreshPorts() {
-            const btn = document.querySelector('button[onclick="refreshPorts()"]');
+            const btn = document.querySelector('button[data-click="refreshPorts"]');
             btn.innerHTML = '<span class="spinner"></span>';
             btn.disabled = true;
             vscode.postMessage({ command: 'refreshPorts' });
         }
 
         function startFlash() {
+            if (!writesAllowed) return;
             clearConsole();
             saveConfig();
             vscode.postMessage({
@@ -991,6 +1048,7 @@ function getWebviewContent(ports, initialSettings) {
         }
 
         function eraseFlash() {
+            if (!writesAllowed) return;
             clearConsole();
             saveConfig();
             vscode.postMessage({
@@ -1056,12 +1114,25 @@ function getWebviewContent(ports, initialSettings) {
             saveConfig();
         }
 
+        // Fixed handlers only; no inline event code or dynamic evaluation.
+        const changes = {saveConfig, toggleAdvancedMode, onChipTypeChange};
+        document.querySelectorAll('[data-change]').forEach(el => {
+            el.addEventListener('change', changes[el.dataset.change]);
+        });
+        const clicks = {refreshPorts, startFlash, eraseFlash, stopProcess};
+        document.querySelectorAll('[data-click]').forEach(el => {
+            el.addEventListener('click', clicks[el.dataset.click]);
+        });
+        document.querySelectorAll('[data-browse]').forEach(el => {
+            el.addEventListener('click', () => browseFile(Number(el.dataset.browse)));
+        });
+
         // Receive messages from extension
         window.addEventListener('message', event => {
             const message = event.data;
             switch (message.type) {
                 case 'portsUpdated':
-                    const btn = document.querySelector('button[onclick="refreshPorts()"]');
+                    const btn = document.querySelector('button[data-click="refreshPorts"]');
                     btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>';
                     btn.disabled = false;
                     
@@ -1069,9 +1140,11 @@ function getWebviewContent(ports, initialSettings) {
                     const currentVal = select.value;
                     select.innerHTML = '';
                     
-                    if (message.ports.length === 0) {
-                        select.innerHTML = '<option value="">No ports detected</option>';
-                    } else {
+                    const placeholder = document.createElement('option');
+                    placeholder.value = '';
+                    placeholder.textContent = 'Select your USB port';
+                    select.appendChild(placeholder);
+                    if (Array.isArray(message.ports)) {
                         message.ports.forEach(p => {
                             const option = document.createElement('option');
                             option.value = p.port;
@@ -1082,6 +1155,8 @@ function getWebviewContent(ports, initialSettings) {
                             select.appendChild(option);
                         });
                     }
+                    // Keep an explicit selection only if still present.
+                    select.value = Array.from(select.options).some(option => option.value === currentVal) ? currentVal : '';
                     saveConfig();
                     break;
 
@@ -1102,9 +1177,9 @@ function getWebviewContent(ports, initialSettings) {
                     break;
 
                 case 'processState':
-                    document.getElementById('btn-start').disabled = message.running;
-                    document.getElementById('btn-erase').disabled = message.running;
-                    document.getElementById('btn-stop').disabled = !message.running;
+                    document.getElementById('btn-start').disabled = !writesAllowed || message.running;
+                    document.getElementById('btn-erase').disabled = !writesAllowed || message.running;
+                    document.getElementById('btn-stop').disabled = !writesAllowed || !message.running;
                     
                     document.querySelectorAll('.binary-row input, .binary-row button, select').forEach(el => {
                         // Skip the abort button

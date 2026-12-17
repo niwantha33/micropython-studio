@@ -2082,6 +2082,11 @@ function activate(context) {
                     type: 'recovery'
                 },
                 {
+                    label: '$(tools) ESP Flash Download Tool',
+                    description: 'Choose ESP32 chip, COM port and binary — writing is disabled',
+                    type: 'esp-flash'
+                },
+                {
                     label: '$(shield) Install or erase firmware',
                     description: 'Not available — use the board instructions',
                     type: 'blocked'
@@ -2113,6 +2118,13 @@ function activate(context) {
                         'Show Recovery Folder');
                     if (action === 'Show Recovery Folder') await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(folder));
                 } catch (error) { vscode.window.showErrorMessage('Recovery export failed: ' + error.message); }
+            } else if (pick.type === 'esp-flash') {
+                try {
+                    const { openEspFlashTool } = require('./espFlashTool');
+                    await openEspFlashTool(context, outputChannel, gRemoteDevicePort);
+                } catch (error) {
+                    vscode.window.showErrorMessage('Cannot open ESP Flash Tool: ' + error.message);
+                }
             } else if (pick.type === 'inspect') {
                 const { inspectDebugFirmware } = require('./flashFirmware');
                 await inspectDebugFirmware(outputChannel);
