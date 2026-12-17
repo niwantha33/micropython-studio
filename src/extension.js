@@ -868,7 +868,15 @@ function activate(context) {
                     !samePort(connectionManager.portName, gRemoteDevicePort))) {
                     throw new Error('Device busy. Try Shell again after the operation.');
                 }
-                await openDeviceTerminal(context, gRemoteDevicePort);
+                const port = gRemoteDevicePort;
+                if (connectionManager.requiresSharedReset(port)) {
+                    const confirmed = await vscode.commands.executeCommand('micropython-ide.confirmSharedSerialReset', port);
+                    if (!confirmed) return false;
+                    if (!samePort(port, gRemoteDevicePort) || wsQueue.pending ||
+                        connectionManager.daemonProcess || connectionManager.isConnected)
+                        throw new Error('Device selection or USB ownership changed. Open Shell again.');
+                }
+                await openDeviceTerminal(context, port);
                 return true;
             } catch (error) {
                 if (/busy|access is denied|in use|permissionerror/i.test(error.message)) {
@@ -1584,14 +1592,20 @@ function activate(context) {
                 vscode.window.showErrorMessage('Shared serial: ' + error.message);
             }
         }),
-        vscode.commands.registerCommand('micropython-ide.confirmSharedSerialReset', async () => {
-            if (!gRemoteDevicePort) return;
+        vscode.commands.registerCommand('micropython-ide.confirmSharedSerialReset', async (requestedPort) => {
+            const port = typeof requestedPort === 'string' ? requestedPort : gRemoteDevicePort;
+            if (!port || !samePort(port, gRemoteDevicePort)) return false;
+            if (!connectionManager.requiresSharedReset(port)) return true;
+            if (connectionManager.daemonProcess || connectionManager.isConnected || connectionManager._connectPromise) {
+                vscode.window.showErrorMessage('Wait for the debugger to disconnect before resetting the board.');
+                return false;
+            }
             const consent = await vscode.window.showWarningMessage(
                 'Reset your board first.',
-                { modal: true, detail: '[1] Disconnect Studio.\n[2] Press the board RESET button.\n[3] Click Board Reset Completed.' }, 'Board Reset Completed');
-            if (consent !== 'Board Reset Completed') return;
-            try { connectionManager.confirmSharedReset(gRemoteDevicePort); }
-            catch (error) { vscode.window.showErrorMessage(error.message); }
+                { modal: true, detail: '[1] Press the board RESET button.\n[2] Click Board Reset Completed.' }, 'Board Reset Completed');
+            if (consent !== 'Board Reset Completed' || !samePort(port, gRemoteDevicePort)) return false;
+            try { connectionManager.confirmSharedReset(port); return true; }
+            catch (error) { vscode.window.showErrorMessage(error.message); return false; }
         }),
         vscode.commands.registerCommand('micropython-ide.disconnectSharedSerial', async () => {
             if (!connectionManager.sharedSerial) return;
