@@ -123,7 +123,7 @@ function esp(root,failure) {
 }
 
 suite('Firmware workflow fault injection (host only)',()=>{
-    test('shipped policy blocks direct Pico and ESP entry points before any device or UI access',async()=>{
+    test('shipped policy blocks Pico flashing before any device or UI access',async()=>{
         const policy=require('../src/firmwareReleasePolicy');
         assert.strictEqual(policy.destructiveFirmwareAllowed(),false);
         assert.throws(()=>policy.requireDestructiveFirmwareAllowed(),/disabled/);
@@ -133,12 +133,102 @@ suite('Firmware workflow fault injection (host only)',()=>{
             './environmentUse':{execFile:deny,spawn:deny},'./connectionManager':{},
             './commonFxn':{getVenvPythonPathFolder:deny,getVenvToolPath:deny,getVenvPythonPath:deny}};
         await load('flashFirmware.js',mock).flashFirmware(null,null);
-        await load('espFlashTool.js',mock).openEspFlashTool(null,null,'COM22');
-        assert.strictEqual(warnings.length,2);
+        assert.strictEqual(warnings.length,1);
         assert.ok(warnings.every(x=>x===policy.BLOCKED_MESSAGE));
         const ext=fs.readFileSync(path.resolve(__dirname,'../src/extension.js'),'utf8');
         assert.ok(!ext.includes('await flashFirmware(outputChannel, context)'));
-        assert.ok(!ext.includes('openEspFlashTool(context, outputChannel, gRemoteDevicePort)'));
+        assert.ok(ext.includes('openEspFlashTool(context, outputChannel, gRemoteDevicePort)'));
+    });
+
+    test('ESP configuration panel opens while shipped policy blocks all flash and erase messages', async () => {
+        const policy = require('../src/firmwareReleasePolicy');
+        let handler, dispose, panels = 0, scans = 0, reveals = 0;
+        const warnings = [], posted = [], saved = [];
+        const deny = () => { throw Error('Unexpected hardware or writer access'); };
+        const panel = {webview:{html:'',postMessage(msg){posted.push(msg);},
+            onDidReceiveMessage(fn){handler=fn;}},onDidDispose(fn){dispose=fn;},reveal(){reveals++;}};
+        const malicious = '"><img src=x onerror=alert(1)>';
+        const context = {extensionPath:'/test',globalState:{
+            get(key, fallback){
+                if(key==='espFlash.rows') return [{enabled:true,path:malicious,offset:'0x0'}];
+                if(key==='espFlash.port') return 'ws:192.0.2.1,secret';
+                if(key==='espFlash.chipType') return 'esp32c3';
+                return fallback;
+            },
+            async update(key,value){saved.push({key,value});}
+        }};
+        const mock = {vscode:{ViewColumn:{One:1},window:{
+            createWebviewPanel(){panels++;return panel;},
+            showWarningMessage(message){warnings.push(message);},showOpenDialog:deny}},
+            './environmentUse':{execFile(_exe,args,_opts,cb){
+                scans++;assert.ok(args[0].endsWith('fast_port_scan.py'));
+                cb(null,JSON.stringify([{port:'COM29',desc:malicious},{port:'COM30',desc:'Other board'},
+                    {port:'ws:192.0.2.1,secret',desc:'Invalid'}]));
+            },spawn:deny},
+            fs:{existsSync:()=>true},
+            './commonFxn':{getVenvPythonPathFolder:()=>'/test',getVenvPythonPath:()=>'/test/python'},
+            './connectionManager':{},'./firmwareIdentity':{scanUsb:deny,usbIdentity:deny,sameUsbIdentity:deny},
+            './firmwareRuntime':{probeRuntime:deny},'./firmwareBackup':{createBackup:deny,journal:deny},
+            './firmwareOperation':{acquireFirmwareOperation:deny}
+        };
+        const tool = load('espFlashTool.js',mock);
+        await tool.openEspFlashTool(context,output(),'COM29');
+        assert.strictEqual(panels,1);assert.strictEqual(scans,1);
+        assert.ok(panel.webview.html.includes('Flashing and erasing are disabled.'));
+        assert.match(panel.webview.html,/id="btn-start"[^>]*disabled/);
+        assert.match(panel.webview.html,/id="btn-erase"[^>]*disabled/);
+        assert.match(panel.webview.html,/value="COM29" selected/);
+        assert.ok(!panel.webview.html.includes(malicious));
+        assert.ok(panel.webview.html.includes('&lt;img'));
+        assert.ok(!panel.webview.html.includes('192.0.2.1,secret'));
+        assert.ok(panel.webview.html.includes("default-src 'none'; script-src 'nonce-"));
+        assert.ok(!/\s(?:onclick|onchange)=/.test(panel.webview.html));
+        const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(panel.webview.html);
+        assert.ok(script && panel.webview.html.includes("'nonce-"+script[1]+"'"));
+        new vm.Script(script[2]);
+        await tool.openEspFlashTool(context,output(),'COM30');
+        assert.strictEqual(reveals,1);assert.strictEqual(scans,1);
+        for(const command of ['startFlash','eraseFlash']) {
+            await handler({command,settings:{port:'COM29',chipType:'esp32c3',rows:[]}});
+            await handler({command});
+        }
+        assert.strictEqual(warnings.length,4);
+        assert.ok(warnings.every(message=>message===policy.BLOCKED_MESSAGE));
+        await handler(null);await handler({command:'browseFile',rowIndex:9});
+        await handler({command:'refreshPorts'});
+        assert.strictEqual(scans,2);
+        assert.deepStrictEqual(posted[0].ports.map(row=>row.port),['COM29','COM30']);
+        await handler({command:'saveSettings',settings:{port:'ws:192.0.2.1,secret',chipType:'esp32c3',rows:[]}});
+        assert.strictEqual(saved.find(row=>row.key==='espFlash.port').value,'');
+        assert.strictEqual(saved.find(row=>row.key==='espFlash.rows').value[0].offset,'0x0');
+        dispose();
+        await handler({command:'refreshPorts'});
+        assert.strictEqual(scans,2);
+    });
+
+    test('Firmware Manager restores the existing ESP tool without enabling writes', async () => {
+        const ext = fs.readFileSync(path.resolve(__dirname,'../src/extension.js'),'utf8');
+        const prefix = "vscode.commands.registerCommand('micropython-ide.flashFirmware', ";
+        const start=ext.indexOf(prefix);
+        const end=ext.indexOf('\n        })',start);
+        assert.ok(start>=0&&end>start);
+        const opened=[],context={},outputChannel=output();
+        const manager = vm.runInNewContext('('+ext.slice(start+prefix.length,end)+'\n        })',{
+            vscode:{window:{showQuickPick:async items=>{
+                const item=items.find(row=>row.type==='esp-flash');
+                assert.ok(item && item.label.includes('ESP Flash Download Tool'));
+                assert.match(item.description,/writing is disabled/);
+                return item;
+            },showErrorMessage:message=>{throw Error(message);}}},
+            require(name){
+                assert.strictEqual(name,'./espFlashTool');
+                return {openEspFlashTool:async(...args)=>opened.push(args)};
+            },
+            context,outputChannel,gRemoteDevicePort:'COM29'
+        });
+        await manager();
+        assert.deepStrictEqual(opened,[[context,outputChannel,'COM29']]);
+        assert.strictEqual(require('../src/firmwareReleasePolicy').destructiveFirmwareAllowed(),false);
     });
 
     test('standard firmware opens only exact official board page, with no serial or subprocess access',async()=>{
