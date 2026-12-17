@@ -11,13 +11,19 @@ class RunLifecycle {
         const owner = {
             port, stoppable, managedBackend, cancelled: false,
             done: new Promise(r => { resolve = r; }),
-            resolve, stopBackend: null, stopTask: null,
+            resolve, stopBackend: null, stopTask: null, stopSent: false,
             check() {
                 if (this.cancelled) throw new Error('Run cancelled before execution.');
             },
             attachStop(callback) {
                 this.stopBackend = callback;
-                if (this.cancelled) callback();
+                if (this.cancelled) this.signalBackend();
+            },
+            signalBackend() {
+                if (this.stopBackend && !this.stopSent) {
+                    this.stopSent = true;
+                    this.stopBackend();
+                }
             }
         };
         this.active = owner;
@@ -35,15 +41,16 @@ class RunLifecycle {
     }
 
     stop(port, samePort, recover) {
-        const owner = this.active;
-        if (!owner) return recover();
-        if (!samePort(owner.port, port)) throw new Error('Run belongs to another board. Select its port first.');
+        const existing = this.active;
+        if (existing && !samePort(existing.port, port)) throw new Error('Run belongs to another board. Select its port first.');
+        const owner = existing || this.begin(port, { stoppable: true });
+        if (!existing) owner.resolve();
         if (!owner.stoppable) throw new Error('Stop is unavailable for this execution transport.');
         if (owner.stopTask) return owner.stopTask;
         owner.cancelled = true;
         // Publish the stop task before any async work can finish the Run.
         owner.stopTask = Promise.resolve().then(async () => {
-            if (owner.stopBackend) owner.stopBackend();
+            owner.signalBackend();
             await owner.done;
             await recover();
         }).finally(() => {
