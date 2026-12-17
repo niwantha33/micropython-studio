@@ -1480,7 +1480,9 @@ function activate(context) {
                 return;
             }
             const pick = await vscode.window.showQuickPick(routes,
-                { placeHolder: 'Select exact board and firmware channel — no automatic flashing' });
+                { title: 'Debugger firmware • Select your exact board',
+                    placeHolder: 'Choose a board and firmware status — no automatic flashing',
+                    matchOnDescription: true });
             if (!pick) return;
             const board = pick.board;
             if (pick.kind === 'unavailable') {
@@ -2027,14 +2029,9 @@ function activate(context) {
                     type: 'download'
                 },
                 {
-                    label: '$(debug) Approved debugger firmware — verified download',
-                    description: 'Choose the exact board and version. Studio checks the download.',
+                    label: '$(debug) Debugger firmware — all boards',
+                    description: 'Approved releases, previews, test builds and unavailable boards',
                     type: 'debug'
-                },
-                {
-                    label: '$(beaker) Experimental debugger firmware — documentation only',
-                    description: 'Unvalidated candidates; no direct download or automatic flash',
-                    type: 'experimental'
                 },
                 {
                     label: '$(search) Inspect installed Pico debugger firmware',
@@ -2083,8 +2080,10 @@ function activate(context) {
             } else if (pick.type === 'inspect') {
                 const { inspectDebugFirmware } = require('./flashFirmware');
                 await inspectDebugFirmware(outputChannel);
-            } else if (pick.type === 'debug' || pick.type === 'experimental') {
-                await vscode.commands.executeCommand('micropython-ide.flashDebugFirmware', pick.type);
+            } else if (pick.type === 'debug') {
+                // The manager must show the entire validated catalog. Keep
+                // explicit channel filters for existing internal callers only.
+                await vscode.commands.executeCommand('micropython-ide.flashDebugFirmware');
             } else {
                 vscode.window.showWarningMessage(BLOCKED_MESSAGE);
             }
