@@ -23,6 +23,21 @@ function assertPath(p){
     return p;
 }
 
+// Preserve recovery bytes using the existing explicit, backed-up Rename action.
+// Never auto-delete, overwrite, or rename a directory or an unrelated file.
+function isRecoveryRename(action,entry){
+    return action?.kind==='rename' && entry?.type==='file' &&
+        validPath(entry.path) && recoveryName.test(entry.path) &&
+        action.from===entry.path && action.to===entry.path+'.recovered' &&
+        validPath(action.to);
+}
+function assertRecoveryClear(record,action){
+    const pending=record.entries.filter(e=>recoveryName.test(e.path));
+    if(pending.length&&!pending.some(e=>isRecoveryRename(action,e)))
+        throw Error('Unresolved MCU staging files: inspect '+pending[0].path+
+            ' and rename it by appending .recovered after reviewing the backup. Other writes are blocked.');
+}
+
 function localFile(local,remote){
     assertPath(remote);
     const stat=fs.lstatSync(local);
@@ -55,7 +70,7 @@ function collectUploads(sources){
 }
 function planMutation(record,action){
     validateRecord(record);
-    if(record.entries.some(e=>recoveryName.test(e.path)))throw Error('Unresolved MCU staging files; inspect recovery artifacts first');
+    assertRecoveryClear(record,action);
     const current=new Map(record.entries.map(e=>[e.path,e]));
     const expected=new Map(current);
     const operations=[];
@@ -77,7 +92,8 @@ function planMutation(record,action){
             expected.delete(entry.path);
         }
     }else if(action.kind==='rename'){
-        const src=assertPath(action.from),dst=assertPath(action.to),entry=current.get(src);
+        const entry=current.get(action.from);
+        const src=isRecoveryRename(action,entry)?entry.path:assertPath(action.from),dst=assertPath(action.to);
         if(src===dst)return {operations:[],expected:record.entries};
         if(!entry||dst.startsWith(src+'/')||[...current.keys()].some(p=>p.toLowerCase()===dst.toLowerCase())||
             (parent(dst)&&current.get(parent(dst))?.type!=='directory'))throw Error('MCU rename destination conflicts or source is missing');
@@ -101,7 +117,7 @@ function planMutation(record,action){
 
 function buildRemoveOrRename(op,deviceId,tag){
     const e=op.entry;
-    assertPath(e.path);
+    if(!isRecoveryRename({kind:op.kind,from:e.path,to:op.to},e))assertPath(e.path);
     if(op.kind==='rename')assertPath(op.to);
     if(!['delete','rename'].includes(op.kind)||!/^[0-9a-f]{64}$/.test(deviceId)||
         !/^MPS_MUTATION_[0-9a-f]{24}=$/.test(tag)||!['file','directory'].includes(e.type))
@@ -162,7 +178,7 @@ async function protectMutation({connection,root,action,guard,backupFn=backupConn
     const sealed=await readRecord(backup.file);
     if(sealed.recordSha256!==backup.record.recordSha256)throw Error('Pre-operation backup changed');
     const deviceId=sealed.deviceId;
-    if(sealed.entries.some(e=>recoveryName.test(e.path)))throw Error('Unresolved MCU staging files; inspect recovery artifacts first');
+    assertRecoveryClear(sealed,action);
     const snapshot=snapshotFn||(()=>readSnapshot((op,p,offset)=>request(connection,op,p,offset,deviceId,guard),guard));
     const plan=external?null:planMutation(sealed,action);
     if(plan&&!plan.operations.length)return {status:'unchanged',backup};

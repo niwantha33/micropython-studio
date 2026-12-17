@@ -454,6 +454,43 @@ suite('REG-04E automatic pre-mutation backup gate',()=>{
             assert.throws(()=>collectUploads([{local,remote:'/a'},{local,remote:'/a'}]),/Duplicate/);
         }finally{fs.rmSync(root,{recursive:true,force:true});}
     });
+    test('staging deadlock permits only a verified preservation rename of the selected artifact',async()=>{
+        const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-staging-recovery-'));
+        const artifact='/lib/.mps-'+'a'.repeat(24)+'.tmp';
+        const second='/lib/.mps-'+'b'.repeat(24)+'.bak';
+        const entries=[...baseline,file(artifact,'partial'),file(second,'original')];
+        const action={kind:'rename',from:artifact,to:artifact+'.recovered'};
+        try{
+            const backup=await makeBackup(root,entries);
+            const plan=planMutation(backup.record,action);
+            assert.strictEqual(plan.operations.length,1);
+            assert.ok(plan.expected.some(e=>e.path===second));
+            assert.strictEqual(plan.expected.find(e=>e.path===action.to).sha256,hash(Buffer.from('partial')));
+            for(const blocked of [
+                {kind:'upload',entries:[file('/new.py','new')]},
+                {kind:'delete',path:artifact,recursive:false},
+                {kind:'rename',from:artifact,to:'/lib/other'},
+                {kind:'rename',from:'/main.py',to:'/other.py'}
+            ])assert.throws(()=>planMutation(backup.record,blocked),/Unresolved MCU staging/);
+            const code=buildRemoveOrRename(plan.operations[0],deviceId,'MPS_MUTATION_'+'c'.repeat(24)+'=');
+            assert.ok(code.includes('os.rename(p,dest)'));
+            assert.ok(code.includes(plan.operations[0].entry.sha256));
+            let calls=0,snapshots=0;
+            const result=await protectMutation({connection:{},root,action,guard,backupFn:async()=>backup,
+                snapshotFn:async()=>++snapshots===1?entries:plan.expected,
+                apply:async(_,op)=>{
+                    assert.ok(fs.existsSync(path.join(backup.folder,'write-started.json')));
+                    assert.strictEqual(op.entry.path,artifact);
+                    calls++;
+                }});
+            assert.strictEqual(calls,1);
+            assert.strictEqual(result.status,'verified');
+            assert.ok((await readRecord(backup.file)).entries.some(e=>e.path===artifact));
+            await assert.rejects(protectMutation({connection:{},root,guard,action:{kind:'package'},
+                backupFn:async()=>backup,external:async()=>{throw Error('must not run');}}),/Unresolved MCU staging/);
+            assert.throws(()=>planMutation(record([...entries,file(action.to,'existing')]),action),/conflicts/);
+        }finally{fs.rmSync(root,{recursive:true,force:true});}
+    });
     test('backup failure or changed preflight means no mutation',async()=>{
         const root=fs.mkdtempSync(path.join(os.tmpdir(),'mps-auto-backup-'));
         let calls=0;
