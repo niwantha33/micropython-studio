@@ -98,7 +98,7 @@ class ConnectionManager extends EventEmitter {
         if (options.sharedSerial === true && options.confirmIdle !== true) throw new Error('Confirm idle friendly REPL before shared serial activation.');
         if (this.sharedSerial && this.isConnected && require('./devicePortSelection').samePort(this.portName, portName)) return;
         if (this.sharedSerial && this.isConnected) throw new Error('Disconnect shared serial before changing ports.');
-        if (this._sharedResetRequired.has(String(portName).trim().toUpperCase())) throw new Error('Shared serial session ended. Reset the board and use Confirm Shared Serial Reset before reconnecting.');
+        if (this.requiresSharedReset(portName)) throw new Error('Shared serial session ended. Press RESET on the board, then open Shell and confirm the reset.');
         if (this._connectPromise) {
             if (this._connectingPort === portName) {
                 if (options.sharedSerial === true) throw new Error('Wait for the existing connection attempt before changing transport.');
@@ -530,6 +530,10 @@ class ConnectionManager extends EventEmitter {
                 reject(error);
             }
         });
+    }
+
+    requiresSharedReset(port) {
+        return this._sharedResetRequired.has(String(port || '').trim().toUpperCase());
     }
 
     confirmSharedReset(port) {
