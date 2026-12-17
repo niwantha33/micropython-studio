@@ -616,6 +616,9 @@ class MpyDaemon:
         finally:
             pass
 
+        # Recheck cancellation after the last payload write: Stop can arrive
+        # during that write, before EOT commits the source for execution.
+        self._check_upload(deadline)
         # End of data
         self._paced_serial_write(b'\x04')
         self._raw_payload_open = False
@@ -814,11 +817,13 @@ class MpyDaemon:
                         raise ValueError("Invalid raw execution timeout")
                     stdout, stderr = (self.exec_raw_paste(code) if timeout == 5
                                       else self.exec_raw_paste(code, timeout=timeout))
-                    if self.shared_serial:
-                        # Never acknowledge successful file/run operation until
-                        # the friendly prompt has been observed.
-                        self.exit_raw_repl()
-                        recovered = True
+                    # Both dedicated and shared transports must establish the
+                    # friendly prompt before reporting command completion.
+                    recovered = self.exit_raw_repl() is True
+                    if not recovered:
+                        raise OSError("MCU friendly REPL prompt not confirmed")
+                    if generation != self._stop_generation:
+                        raise InterruptedError("Device operation cancelled by Stop")
                     self.send_event("run_result", {
                         "id": req_id,
                         "success": True,
@@ -834,11 +839,20 @@ class MpyDaemon:
                 finally:
                     try:
                         if not recovered and (not self.shared_serial or self.mux.active):
-                            self.exit_raw_repl()
-                    except:
-                        pass
+                            recovered = self.exit_raw_repl() is True
+                    except Exception:
+                        recovered = False
                     self.in_raw_repl = False
-                    self._flush_terminal_input()
+                    if recovered:
+                        # The protocol reader consumed the prompt. Explicit Stop
+                        # observers need to see the confirmed idle state too.
+                        if generation != self._stop_generation:
+                            self._stream_terminal_bytes(b"\r\n>>> ")
+                        self._flush_terminal_input()
+                    else:
+                        # Never inject buffered input into an unknown REPL mode.
+                        self._terminal_input_buffer = b""
+                        self.send_event("error", {"message": "MCU REPL recovery failed. Reopen Shell."})
         elif action == "run_in_terminal":
             code = cmd.get("code", "")
             with self._state_lock:

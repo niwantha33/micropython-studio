@@ -124,6 +124,46 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         self.assertFalse(results[0]["success"])
         self.assertFalse(results[0]["prompt_confirmed"])
 
+    def test_raw_query_missing_friendly_prompt_is_failure(self):
+        self.daemon.exit_raw_repl = lambda: False
+        self.daemon._terminal_input_buffer = b"unsafe input"
+        self.daemon.process_command({"action": "run_code", "id": 91, "code": "print(1)"})
+        results = [msg for evt, msg in self.events if evt == "run_result"]
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]["success"])
+        self.assertIn("prompt not confirmed", results[0]["error"])
+        self.assertNotIn(b"unsafe input", self.port.writes)
+        self.assertEqual(self.daemon._terminal_input_buffer, b"")
+
+    def test_stop_during_raw_query_reports_confirmed_idle_prompt(self):
+        self.daemon.enter_raw_repl = lambda: None
+        self.daemon.exit_raw_repl = lambda: True
+        def interrupted_query(code):
+            self.daemon.interrupt()
+            return "", "KeyboardInterrupt"
+        self.daemon.exec_raw_paste = interrupted_query
+        self.daemon.process_command({"action": "run_code", "id": 92, "code": "loop()"})
+        results = [msg for evt, msg in self.events if evt == "run_result"]
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]["success"])
+        self.assertIn("cancelled by Stop", results[0]["error"])
+        terminal = b"".join(base64.b64decode(msg["data"])
+                            for evt, msg in self.events if evt == "terminal_data")
+        self.assertTrue(terminal.endswith(b">>> "))
+
+    def test_stop_during_final_payload_write_does_not_commit_source(self):
+        original = self.port.write
+        def write(data):
+            result = original(data)
+            if data == b"print(1)":
+                self.daemon.interrupt()
+            return result
+        self.port.write = write
+        with self.assertRaises(InterruptedError):
+            self.daemon._do_raw_paste("print(1)")
+        self.assertNotIn(b"\x04", self.port.writes)
+        self.assertIn(b"\x03\x04", self.port.writes)
+
     def test_explicit_stop_uses_two_ctrl_c_bytes_without_reset(self):
         self.daemon.interrupt()
         self.assertEqual(self.port.writes, [b'\x03', b'\x03'])
