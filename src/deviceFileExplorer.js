@@ -11,6 +11,7 @@
 const vscode = require('vscode');
 const { execFile } = require('./environmentUse');
 const { promisify } = require('util');
+const { randomBytes } = require('crypto');
 const fs = require('fs');
 const pathMod = require('path');
 const { getVenvPythonPathFolder, getVenvPythonPath, redactDevicePort } = require('./commonFxn');
@@ -69,6 +70,10 @@ class DeviceFileItem extends vscode.TreeItem {
             this.contextValue = 'deviceFolder';
             this.tooltip = `📁 ${devicePath}`;
         } else {
+            // VS Code's native tree drag metadata uses TreeItem.id. An opaque
+            // per-listing file ID prevents a stale / foreign path from being
+            // interpreted as a current source file.
+            this.id = 'mps-file-' + randomBytes(16).toString('hex');
             this.iconPath = this._getFileIcon(name);
             this.contextValue = 'deviceFile';
             this.tooltip = `📄 ${devicePath} (${this._formatSize(size)})`;
@@ -143,7 +148,30 @@ class DeviceFileExplorerProvider {
         this._onDidChangeTreeData.fire();
     }
 
+    // Renew a consumed native-only drag identity from the *cached* list.
+    // Rebuilding these leaf items does not query, reset or otherwise touch
+    // the MCU, even if the user cancelled the local folder picker.
+    renewGuardedDragSources(sourceItems) {
+        const consumed = new Set(sourceItems);
+        let changed = false;
+        for (const [folder, items] of this._cache) {
+            const renewed = items.map(item => {
+                if (!consumed.has(item)) return item;
+                changed = true;
+                return new DeviceFileItem(item.label, item.size, false, item.devicePath);
+            });
+            if (renewed.some((item, index) => item !== items[index])) this._cache.set(folder, renewed);
+        }
+        if (changed) this._onDidChangeTreeData.fire();
+    }
+
     getTreeItem(element) {
+        // Only actual files in the current listing may authorize a native
+        // source fallback. Never register synthetic error/status rows.
+        if (element instanceof DeviceFileItem && !element.isDirectory &&
+            this._cache.get(pathMod.posix.dirname(element.devicePath))?.includes(element)) {
+            this.observeGuardedDragSource?.(element);
+        }
         return element;
     }
 
