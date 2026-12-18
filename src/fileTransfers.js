@@ -10,13 +10,53 @@ const { writeNewLocal } = require('./fileRecovery');
 
 const URI_LIST = 'text/uri-list';
 const DEVICE_MIME = 'application/vnd.mps-guarded-transfer';
+// The workbench writes this native source identity synchronously at drag
+// start, independently of the extension's asynchronously supplied MIME data.
+const DEVICE_VIEW_ID = 'micropython-ide-device-files';
+const SOURCE_MIME = 'application/vnd.code.tree.' + DEVICE_VIEW_ID;
+const NATIVE_HANDLE = /^1\/mps-file-[0-9a-f]{32}$/;
+const MAX_NATIVE_SOURCES = 4096;
 const LEGACY_MIME = 'application/vnd.mps-device-file';
 const DRAG_TTL_MS = 5 * 60 * 1000;
 const MAX_DRAG_TICKETS = 32;
 
 function registerFileTransfers(context, { recovery, legacy, refresh }) {
     const tickets = new Map();
-    let busy = false;
+    const renderedSources = new Map();
+    const usedSourceItems = new WeakSet();
+    const nativeConsumedItems = new WeakSet();
+    let busy = false, disposed = false;
+    function sourceHandle(item) {
+        const handle = '1/' + item?.id;
+        return NATIVE_HANDLE.test(handle) ? handle : undefined;
+    }
+    function sourceKey(handles) {
+        return JSON.stringify([...handles].sort());
+    }
+    function observeSource(item) {
+        const handle = sourceHandle(item);
+        if (disposed || !handle || item.isDirectory || renderedSources.has(handle)) return;
+        const record = { item, used: usedSourceItems.has(item) };
+        try {
+            record.path = validatePath(item.devicePath);
+            record.session = recovery.capture();
+        } catch (error) { record.error = error.message; }
+        while (renderedSources.size >= MAX_NATIVE_SOURCES) renderedSources.delete(renderedSources.keys().next().value);
+        renderedSources.set(handle, record);
+    }
+    legacy.observeGuardedDragSource = observeSource;
+    // A refresh / device change invalidates all rendered source capabilities.
+    const sourceSubscription = legacy.onDidChangeTreeData?.(() => renderedSources.clear());
+    if (sourceSubscription) context.subscriptions.push(sourceSubscription);
+    function markSources(handles) {
+        for (const handle of handles) {
+            const record = renderedSources.get(handle);
+            if (record) {
+                record.used = true;
+                usedSourceItems.add(record.item);
+            }
+        }
+    }
     function pruneTickets() {
         const now = Date.now();
         for (const [id, entry] of tickets) {
@@ -28,8 +68,19 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         while (tickets.size >= MAX_DRAG_TICKETS) tickets.delete(tickets.keys().next().value);
         const id = randomBytes(16).toString('hex');
         const entry = { expires: Date.now() + DRAG_TTL_MS };
+        const handles = source.map(sourceHandle);
+        for (const item of source) {
+            if (item && typeof item === 'object') usedSourceItems.add(item);
+        }
+        markSources(handles);
+        if (handles.length && handles.every(Boolean) && new Set(handles).size === handles.length) {
+            entry.sourceKey = sourceKey(handles);
+        }
         try {
             if (!source.length) throw new Error('Select at least one MCU file.');
+            if (source.some(item => item && typeof item === 'object' && nativeConsumedItems.has(item))) {
+                throw new Error('Source files were refreshed. Drag again from Device Files.');
+            }
             entry.paths = source.map(item => {
                 if (item.isDirectory) throw new Error('Select MCU files, not folders, for download.');
                 return validatePath(item.devicePath);
@@ -44,8 +95,9 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         tickets.set(id, entry);
         dataTransfer.set(DEVICE_MIME, new vscode.DataTransferItem(id));
     }
-    function invalidDrag() {
-        return new Error('Invalid or expired device drag. Drag again from Device Files.');
+    function invalidDrag(reason) {
+        const detail = reason ? ' (' + reason + ')' : '';
+        return new Error('Invalid or expired device drag' + detail + '. Drag again from Device Files.');
     }
     async function readTicketId(dataTransfer) {
         // VS Code advertises drag MIME types with empty DOM placeholders, then
@@ -62,14 +114,82 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         }
         return id;
     }
+    async function readSourceHandles(dataTransfer) {
+        let payload;
+        for (const [mime, item] of dataTransfer) {
+            if (mime.toLowerCase() !== SOURCE_MIME) continue;
+            const value = await item.asString();
+            if (value === '') continue;
+            if (typeof value !== 'string' || value.length > 65536 ||
+                (payload !== undefined && payload !== value)) throw invalidDrag();
+            payload = value;
+        }
+        if (payload === undefined) return undefined;
+        let meta;
+        try { meta = JSON.parse(payload); } catch (_) { throw invalidDrag(); }
+        if (meta?.id !== DEVICE_VIEW_ID || !Array.isArray(meta.itemHandles) || !meta.itemHandles.length ||
+            meta.itemHandles.length > MAX_NATIVE_SOURCES ||
+            !meta.itemHandles.every(handle => typeof handle === 'string' && handle.length <= 512) ||
+            new Set(meta.itemHandles).size !== meta.itemHandles.length) throw invalidDrag();
+        return meta.itemHandles;
+    }
+    function matchingTickets(handles) {
+        if (!handles?.length) return [];
+        const key = sourceKey(handles);
+        return [...tickets].filter(([, entry]) => entry.sourceKey === key);
+    }
     async function takeTicket(dataTransfer) {
-        if (!dataTransfer.get(DEVICE_MIME)) throw new Error('Drag files from Device Files to the MCU download area.');
+        if (disposed) throw invalidDrag();
+        if (!dataTransfer.get(DEVICE_MIME) && !dataTransfer.get(SOURCE_MIME)) {
+            throw new Error('Drag files from Device Files to the MCU download area.');
+        }
         const id = await readTicketId(dataTransfer);
+        const handles = await readSourceHandles(dataTransfer);
         pruneTickets();
-        const entry = tickets.get(id);
-        if (!entry) throw invalidDrag();
-        tickets.delete(id);
-        return entry;
+        if (disposed) throw invalidDrag();
+
+        // A real custom payload is authoritative. Never substitute another
+        // source if a supplied ticket is malformed, stale or already consumed.
+        if (id !== undefined) {
+            const entry = tickets.get(id);
+            if (!entry) throw invalidDrag('ticket no longer exists');
+            if (handles && entry.sourceKey && entry.sourceKey !== sourceKey(handles)) throw invalidDrag('source does not match ticket');
+            tickets.delete(id);
+            return entry;
+        }
+        if (!handles) throw invalidDrag('VS Code did not provide a source identity');
+
+        // Some workbench versions pass the native tree metadata but omit the
+        // custom item (or deliver only its empty placeholder). Match the
+        // exact opaque native handles to a single issued ticket.
+        const matches = matchingTickets(handles);
+        if (matches.length > 1) throw new Error('Multiple matching device drags. Refresh Device Files and drag once.');
+        if (matches.length === 1) {
+            const [ticket, entry] = matches[0];
+            tickets.delete(ticket);
+            return entry;
+        }
+        // If the extension drag callback itself was not delivered, a current
+        // rendered file can still authorize a copy. The proof was captured
+        // from the real source tree, never from a dragged path or selection.
+        // Once a drag was issued/consumed, this route cannot replay it.
+        const sources = handles.map(handle => NATIVE_HANDLE.test(handle) && renderedSources.get(handle));
+        if (sources.some(record => !record || record.used)) {
+            throw new Error('Device drag could not be verified. Refresh Device Files or use Download MCU File Copy.');
+        }
+        markSources(handles);
+        const nativeItems = sources.map(record => record.item);
+        for (const item of nativeItems) nativeConsumedItems.add(item);
+        try {
+            const error = sources.find(record => record.error)?.error;
+            if (error) throw new Error(error);
+            for (const record of sources) recovery.assertSession(record.session);
+            const paths = sources.map(record => record.path);
+            assertUnique(paths);
+            return { paths, session: sources[0].session, nativeItems };
+        } catch (error) {
+            return { error: error.message, nativeItems };
+        }
     }
     function notifyError(error) { void vscode.window.showErrorMessage('MCU transfer: ' + error.message); }
     async function exclusive(operation) {
@@ -165,7 +285,8 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         assertLocalFolder(folder);
         const confirm = await vscode.window.showWarningMessage(
             'Copy ' + remotes.length + ' MCU file(s) to the chosen local folder? Existing local files will not be overwritten. Confirm the MCU is idle.',
-            { modal: true }, 'Download Copies');
+            { modal: true, detail: remotes.slice(0, 20).join('\n') +
+                (remotes.length > 20 ? '\n… and ' + (remotes.length - 20) + ' more' : '') }, 'Download Copies');
         if (confirm !== 'Download Copies' || token?.isCancellationRequested) return;
         const copies = await recovery.run(session, 'Read MCU download copies', async () => {
             const result = [];
@@ -208,7 +329,7 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         dragMimeTypes: [...legacy.dragMimeTypes, DEVICE_MIME],
         dropMimeTypes: [...legacy.dropMimeTypes, URI_LIST],
         handleDrag(source, dataTransfer, token) {
-            if (token?.isCancellationRequested) return;
+            if (disposed || token?.isCancellationRequested) return;
             // Keep legacy moves independent from guarded download tickets.
             legacy.handleDrag(source, dataTransfer);
             issueTicket(source, dataTransfer);
@@ -217,15 +338,22 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
             // Do not interpret a drag from the device tree as a host upload.
             if (token?.isCancellationRequested) return;
             const guarded = dataTransfer.get(DEVICE_MIME);
-            if (dataTransfer.get(LEGACY_MIME) || guarded) {
-                if (guarded) {
-                    try {
-                        const id = await readTicketId(dataTransfer);
-                        if (id !== undefined) tickets.delete(id);
-                    } catch (error) {
-                        notifyError(error);
-                        return;
+            if (dataTransfer.get(LEGACY_MIME) || guarded || dataTransfer.get(SOURCE_MIME)) {
+                try {
+                    const id = await readTicketId(dataTransfer);
+                    const handles = await readSourceHandles(dataTransfer);
+                    if (id !== undefined) {
+                        const entry = tickets.get(id);
+                        if (handles && entry?.sourceKey && entry.sourceKey !== sourceKey(handles)) throw invalidDrag();
+                        tickets.delete(id);
                     }
+                    if (handles) {
+                        markSources(handles);
+                        for (const [ticket] of matchingTickets(handles)) tickets.delete(ticket);
+                    }
+                } catch (error) {
+                    notifyError(error);
+                    return;
                 }
                 if (token?.isCancellationRequested) return;
                 return legacy.handleDrop(target, dataTransfer, token);
@@ -242,15 +370,22 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
     };
     const localController = {
         dragMimeTypes: [],
-        dropMimeTypes: [DEVICE_MIME],
+        // Accept the native source MIME even when VS Code omits custom data.
+        dropMimeTypes: [DEVICE_MIME, SOURCE_MIME],
         async handleDrop(_target, dataTransfer, token) {
             await exclusive(async () => {
                 if (token?.isCancellationRequested) return;
                 const captured = await takeTicket(dataTransfer);
-                if (token?.isCancellationRequested) return;
-                if (captured.error) throw new Error(captured.error);
-                recovery.assertSession(captured.session);
-                await download(captured.paths, captured.session, token);
+                try {
+                    if (token?.isCancellationRequested) return;
+                    if (captured.error) throw new Error(captured.error);
+                    recovery.assertSession(captured.session);
+                    await download(captured.paths, captured.session, token);
+                } finally {
+                    // Re-arm only the consumed source items using the cached
+                    // list. Cancel must not cause a serial file-list request.
+                    if (captured.nativeItems) legacy.renewGuardedDragSources?.(captured.nativeItems);
+                }
             });
         }
     };
@@ -267,7 +402,12 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         },
         dragAndDropController: localController
     });
-    context.subscriptions.push(localView, { dispose() { tickets.clear(); } },
+    context.subscriptions.push(localView, { dispose() {
+        disposed = true;
+        tickets.clear();
+        renderedSources.clear();
+        if (legacy.observeGuardedDragSource === observeSource) legacy.observeGuardedDragSource = undefined;
+    } },
         vscode.commands.registerCommand('micropython-ide.uploadFileCopies', item => exclusive(async () => {
             const session = recovery.capture();
             const folder = item?.devicePath ? targetFolder(item) :
