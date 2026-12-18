@@ -1,7 +1,39 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const connectionManager = require('../src/connectionManager');
+const vm = require('vm');
+
+// Test the real connection manager in isolation: never open a COM port or
+// signal a host process, and never alter the active extension singleton.
+function managerFixture(lock) {
+    const filename = path.join(__dirname, '../src/connectionManager.js');
+    const module = { exports: {} };
+    const signals = [], removed = [], spawns = [];
+    const dependencies = {
+        fs: {
+            existsSync: () => lock !== undefined,
+            readFileSync: () => lock,
+            unlinkSync: file => removed.push(file)
+        },
+        './environmentUse': {
+            assertAvailable() {},
+            spawn(...args) { spawns.push(args); throw new Error('Unexpected daemon spawn'); }
+        },
+        './commonFxn': {},
+        './firmwareOperation': require('../src/firmwareOperation'),
+        './devicePortSelection': require('../src/devicePortSelection'),
+        './studioOutput': { getStudioOutputChannel: () => ({ appendLine() {} }) }
+    };
+    vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+        module, __dirname: path.dirname(filename), Buffer, setTimeout, clearTimeout,
+        console: { log() {}, error() {} },
+        process: { pid: 123, kill(pid, signal) { signals.push([pid, signal]); } },
+        require(name) {
+            return Object.hasOwn(dependencies, name) ? dependencies[name] : require(name);
+        }
+    }, { filename });
+    return { manager: module.exports, signals, removed, spawns };
+}
 
 suite('Passive and reliable MicroPython REPL', () => {
     const root = path.join(__dirname, '..');
@@ -23,11 +55,31 @@ suite('Passive and reliable MicroPython REPL', () => {
         assert.ok(!terminal.includes('connectionManager.disconnect()'));
         assert.ok(terminal.includes('!samePort(connectionManager.portName, devicePort)'));
     });
-    test('connect does not kill another process based only on a live lock', () => {
-        assert.ok(manager.includes('is already owned by PID'));
-        assert.ok(!manager.includes("process.kill(pid, 'SIGKILL')"));
-        assert.ok(manager.includes('this._connectingPort === portName'));
+    test('connect does not kill another process based only on a live lock', async () => {
+        const f = managerFixture('456:daemon');
+        await assert.rejects(f.manager.connect('COM29'), /already owned by PID 456/);
+        assert.deepStrictEqual(f.signals, [[456, 0]]);
+        assert.deepStrictEqual(f.removed, []);
+        assert.deepStrictEqual(f.spawns, []);
+        assert.strictEqual(f.manager._connectPromise, null);
         assert.ok(manager.includes('Timed out connecting to'));
+    });
+    test('concurrent connect calls for the same COM port ignore letter case', async () => {
+        const f = managerFixture();
+        const requests = [];
+        let finish;
+        const pending = new Promise(resolve => { finish = resolve; });
+        f.manager._connectInternal = port => {
+            requests.push(port);
+            return pending;
+        };
+        const first = f.manager.connect('COM29');
+        const second = f.manager.connect('com29');
+        finish();
+        await Promise.all([first, second]);
+        assert.deepStrictEqual(requests, ['COM29']);
+        assert.strictEqual(f.manager._connectPromise, null);
+        assert.strictEqual(f.manager._connectingPort, null);
     });
     test('suspend and resume cannot run indefinitely or pretend successful ack', () => {
         assert.ok(manager.includes('REPL ${action} timed out'));
@@ -50,31 +102,21 @@ suite('Passive and reliable MicroPython REPL', () => {
         assert.ok(extension.includes('[SUCCESS] Task complete.'));
     });
     test('acknowledged transitions resolve and duplicate requests share same pending operation', async () => {
-        const original = {
-            process: connectionManager.daemonProcess,
-            connected: connectionManager.isConnected,
-            suspended: connectionManager.isSuspended,
-            pending: connectionManager._suspendPending,
-        };
+        const { manager: connectionManager } = managerFixture();
         const sent = [];
+        connectionManager.isConnected = true;
+        connectionManager.daemonProcess = {
+            stdin: { write(data, callback) { sent.push(JSON.parse(data)); if (callback) callback(null); } }
+        };
+        const first = connectionManager._requestTransition('suspend');
+        const second = connectionManager._requestTransition('suspend');
         try {
-            connectionManager.isConnected = true;
-            connectionManager.isSuspended = false;
-            connectionManager.daemonProcess = {
-                stdin: { write(data, callback) { sent.push(JSON.parse(data)); if (callback) callback(null); } }
-            };
-            const first = connectionManager._requestTransition('suspend');
-            const second = connectionManager._requestTransition('suspend');
             assert.strictEqual(first, second);
             assert.strictEqual(sent.length, 1);
             assert.strictEqual(sent[0].action, 'suspend');
+        } finally {
             connectionManager._resolveTransition('suspend');
             await first;
-        } finally {
-            connectionManager.daemonProcess = original.process;
-            connectionManager.isConnected = original.connected;
-            connectionManager.isSuspended = original.suspended;
-            connectionManager._suspendPending = original.pending;
         }
     });
 });

@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ports = require('../src/devicePortSelection');
+const { RunLifecycle } = require('../src/runLifecycle');
 
 function load(name, dependencies, extra = {}) {
     const filename = path.join(__dirname, '..', 'src', name);
@@ -22,6 +23,7 @@ function fixture() {
     let lock = null, clock = 0;
     const reservation = '123:suspended_lock:' + require('crypto').randomUUID();
     const calls = [];
+    const lifecycle = new RunLifecycle();
     const manager = {
         portName: 'COM7', isConnected: true, isSuspended: false,
         daemonProcess: { pid: 234 }, daemonOwnerPid: 234,
@@ -32,6 +34,7 @@ function fixture() {
     };
     const queue = load('wsQueue.js', {
         './connectionManager': manager, './devicePortSelection': ports,
+        './runLifecycle': lifecycle,
         './firmwareOperation': require('../src/firmwareOperation'),
         './environmentUse': { beginUse: () => () => {} },
         fs: { existsSync() { return lock !== null; }, readFileSync() { return lock; } }
@@ -63,7 +66,7 @@ function fixture() {
         './pathSafety': {}, './devicePortSelection': ports,
         './deviceUploadPaths': {}, './deviceOperationLog': {}
     });
-    return { queue, manager, calls, explorer, shown, errors,
+    return { queue, manager, calls, explorer, shown, errors, lifecycle,
         setLock(value) { lock = value; }, reservation, backendCalls() { return backendCalls; } };
 }
 
@@ -101,6 +104,31 @@ suite('Serial file access and queued port handoff', () => {
         assert.strictEqual(await f.queue.run(async () => 'recovered', 'Read File', false, 'COM7'), 'recovered');
         assert.deepStrictEqual(f.calls, ['suspend', 'resume']);
         assert.strictEqual(f.queue.pending, 0);
+    });
+
+    test('Run ownership blocks unrelated serial work and allows only the current owner', async () => {
+        const f = fixture();
+        const owner = f.lifecycle.begin('COM7', { stoppable: true });
+        try {
+            await assert.rejects(f.queue.run(async () => f.calls.push('unsafe'), 'Read File'), /Run or Stop is in progress/);
+            assert.deepStrictEqual(f.calls, []);
+            assert.strictEqual(f.queue.pending, 0);
+            await f.queue.run(async () => f.calls.push('owned'), 'Run', false, 'COM7', owner);
+            assert.deepStrictEqual(f.calls, ['suspend', 'owned', 'resume']);
+        } finally { f.lifecycle.finish(owner); }
+        assert.strictEqual(await f.queue.run(async () => 'recovered', 'Read File'), 'recovered');
+        assert.strictEqual(f.queue.pending, 0);
+    });
+
+    test('cancelled Run never reaches the serial callback', async () => {
+        const f = fixture();
+        const owner = f.lifecycle.begin('COM7', { stoppable: true });
+        try {
+            owner.cancelled = true;
+            await assert.rejects(f.queue.run(async () => f.calls.push('unsafe'), 'Run', false, 'COM7', owner), /Run cancelled/);
+            assert.deepStrictEqual(f.calls, []);
+            assert.strictEqual(f.queue.pending, 0);
+        } finally { f.lifecycle.finish(owner); }
     });
 
     test('same host PID cannot authorize a different suspension reservation', async () => {
@@ -213,19 +241,33 @@ suite('Serial file access and queued port handoff', () => {
     for (const fails of [false, true]) {
         test('read clicked during upload uses restored REPL after ' + (fails ? 'failure' : 'success'), async () => {
             const f = fixture();
-            let finish;
+            let finish, signalStarted, deadline;
+            const started = new Promise(resolve => { signalStarted = resolve; });
             const transfer = f.queue.run(() => new Promise((resolve, reject) => {
                 finish = () => fails ? reject(new Error('upload failed')) : resolve();
+                signalStarted();
             }), 'Upload');
-            // Wait until the simulated child transfer owns the suspended port.
-            while (!finish) await Promise.resolve();
-            assert.strictEqual(f.manager.isSuspended, true);
-            const read = f.explorer.readDeviceFile('COM7', '/main.py');
-            const settled = transfer.catch(error => error);
-            assert.deepStrictEqual(f.shown, []);
-            finish();
-            await settled;
-            await read;
+            // Observe an early queue rejection immediately. An unbounded
+            // microtask poll would starve Mocha's timeout and every later suite.
+            const settled = transfer.then(value => ({ ok: true, value }), error => ({ ok: false, error }));
+            try {
+                await Promise.race([
+                    started,
+                    settled.then(result => { throw result.ok ? new Error('Upload ended before handoff') : result.error; }),
+                    new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error('Upload did not reach handoff')), 1000); })
+                ]);
+                assert.strictEqual(f.manager.isSuspended, true);
+                const read = f.explorer.readDeviceFile('COM7', '/main.py');
+                assert.deepStrictEqual(f.shown, []);
+                finish();
+                const result = await settled;
+                assert.strictEqual(result.ok, !fails);
+                if (fails) assert.match(result.error.message, /upload failed/);
+                await read;
+            } finally {
+                clearTimeout(deadline);
+                finish?.();
+            }
             assert.deepStrictEqual(f.calls, ['suspend', 'resume', 'cat:/main.py']);
             assert.deepStrictEqual(f.shown, ['print(7)']);
             assert.deepStrictEqual(f.errors, []);

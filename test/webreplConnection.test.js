@@ -351,6 +351,7 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
     test('wireless queue releases reservation after success or failure without USB handoff',async()=>{
         const vm=require('vm'),module={exports:{}};
         let owned=false,claims=0,releases=0;
+        const lifecycle = new (require('../src/runLifecycle').RunLifecycle)();
         const manager={portName:'COM29',isConnected:true,suspend(){throw Error('Unexpected USB suspension');}};
         vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/wsQueue.js'),'utf8'),{
             module,exports:module.exports,console:{log(){}},process,setTimeout,
@@ -358,6 +359,7 @@ suite('WebREPL terminal handshake, authentication and lifecycle', function() {
                 if(name==='./connectionManager')return manager;
                 if(name==='./devicePortSelection')return require('../src/devicePortSelection');
                 if(name==='./firmwareOperation')return require('../src/firmwareOperation');
+                if(name==='./runLifecycle')return lifecycle;
                 if(name==='./environmentUse')return {beginUse:()=>()=>{}};
                 if(name==='./webreplBridge')return {reserveNetworkOperation(port){
                     assert.strictEqual(port,'ws:board.local');
