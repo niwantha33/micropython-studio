@@ -63,6 +63,26 @@ suite('USB identity and pinned firmware integrity', () => {
             assert.throws(()=>versionFields(Buffer.concat([version,Buffer.from('\nboard: duplicate')])));
         }
     });
+    test('C3 weekly audit accepts only the reviewed test-only candidate metadata', () => {
+        const { C3_WEEKLY, validateC3WeeklyMetadata } = require('./qualification/firmware-distribution.cjs');
+        const row = { ...C3_WEEKLY, hardware_validated: false, scope_step_revision: null };
+        const fields = {
+            board: 'ESP32_GENERIC_C3', source_commit: row.source_commit,
+            micropython_commit: 'a129b2fba1a3348088c94d0462eef16d20874dea',
+            built_at: row.built_at, sha256: row.sha256, physical_transport: 'usb-serial-jtag',
+            flash_frequency: '40m', flash_mode: 'dio', flash_size: '4MB', user_startup: 'enabled',
+            serial_credit_revision: '2', pump_protocol: '5', transport_completion: 'UNVERIFIED',
+            qualification: 'UNVALIDATED_SHARED_SERIAL_DEBUGGER'
+        };
+        const version = obj => Buffer.from(Object.entries(obj).map(([k,v]) => k + ': ' + v).join('\n'));
+        validateC3WeeklyMetadata(row, version(fields));
+        for (const change of [{ sha256: 'a'.repeat(64) }, { hardware_validated: true },
+            { path: 'TestBuilds/other.bin' }, { source_commit: 'a'.repeat(40) }]) {
+            assert.throws(() => validateC3WeeklyMetadata({ ...row, ...change }, version(fields)));
+        }
+        assert.throws(() => validateC3WeeklyMetadata(row, version({ ...fields, board: 'ESP32_GENERIC_S3' })));
+        assert.throws(() => validateC3WeeklyMetadata(row, version({ ...fields, qualification: 'APPROVED' })));
+    });
     test('digest mismatch, missing digest, empty and oversized buffers fail closed', () => {
         const good = Buffer.from('fixture');
         const digest = crypto.createHash('sha256').update(good).digest('hex');

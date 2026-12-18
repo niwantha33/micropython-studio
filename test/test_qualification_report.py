@@ -418,6 +418,29 @@ class QualificationReportTests(unittest.TestCase):
             self.assertIn("known.test.js", out.getvalue())
             self.assertNotIn("sensitive detail", out.getvalue())
 
+    def test_timeout_diagnostics_preserve_partial_output_without_public_leak(self):
+        error = runner.subprocess.TimeoutExpired(
+            ["test"], 600, output=b"private partial stdout", stderr=b"private stderr")
+        with patch.object(runner.subprocess, "run", side_effect=error):
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = runner.run_job("VS Code suite", ["test"])
+        self.assertEqual(result["status"], "ERROR")
+        self.assertEqual(result["failure_kind"], "TIMEOUT")
+        self.assertIn("private partial stdout", result["log"])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "known.test.js").write_text("", encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                runner.safe_js_diagnostics(["known.test.js"], [], root, [], result,
+                    {"stage": "RUN_TESTS", "file": "known.test.js", "ordinal": 3})
+                runner.safe_js_diagnostics(["known.test.js"], [], root, [], result,
+                    {"stage": "private phase", "file": "private file", "ordinal": 4})
+            self.assertIn("VS Code termination: TIMEOUT", out.getvalue())
+            self.assertIn("VS Code diagnostic stage: RUN_TESTS", out.getvalue())
+            self.assertIn('"ordinal": 3', out.getvalue())
+            self.assertNotIn("private", out.getvalue())
+
     def test_js_evidence_is_per_file(self):
         records = [{"file": "a.test.js", "status": "pass"},
                    {"file": "b.test.js", "status": "fail"}]
