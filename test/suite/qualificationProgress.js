@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const STAGES = new Set(['PREPARE_FIXTURE', 'PREPARE_PYTHON', 'DOWNLOAD_VSCODE',
-    'LAUNCH_VSCODE', 'LOAD_TESTS', 'RUN_TESTS', 'COMPLETE', 'TEST_FAILURES', 'HOST_EXITED']);
+    'LAUNCH_VSCODE', 'LOAD_TESTS', 'RUN_TESTS', 'COMPLETE', 'TEST_FAILURES', 'HOST_EXITED', 'FIXTURE_CLEANUP_FAILED', 'HOST_CLEANED']);
 function atomicJson(file, value) {
     if (!file) return;
     const tmp = file + '.' + process.pid + '.tmp';

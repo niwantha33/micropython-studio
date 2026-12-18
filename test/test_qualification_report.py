@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -15,6 +16,21 @@ spec.loader.exec_module(runner)
 
 
 class QualificationReportTests(unittest.TestCase):
+
+    def test_vscode_fixture_cleanup_regressions(self):
+        result = subprocess.run(
+            ["node", "--test", str(SOURCE.parent.parent / "suite" / "qualificationCleanup.test.js")],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_cleanup_stage_diagnostics(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                runner.safe_js_diagnostics([], [], root, [], {"log": ""},
+                                           {"stage": "FIXTURE_CLEANUP_FAILED"})
+            self.assertIn("VS Code diagnostic stage: FIXTURE_CLEANUP_FAILED", out.getvalue())
 
     def test_qualification_python_preserves_explicit_override_and_regular_path(self):
         with patch.object(runner.subprocess, "run") as run:

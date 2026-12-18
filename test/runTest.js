@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const { runTests, downloadAndUnzipVSCode } = require('@vscode/test-electron');
 const { recordStage } = require('./suite/qualificationProgress');
+const { cleanupFixture } = require('./suite/qualificationCleanup');
 const { spawnSync } = require('child_process');
 
 // Build an offline, disposable interpreter at the production Studio path.
@@ -35,6 +36,8 @@ function prepareHostPython(home) {
 async function main() {
     recordStage('PREPARE_FIXTURE');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-ui-'));
+    let hostExited = false;
+    let runError;
     try {
         const home = path.join(root, 'home');
         fs.mkdirSync(home);
@@ -68,10 +71,21 @@ async function main() {
                 '--disable-extensions', '--skip-welcome', '--skip-release-notes',
                 '--disable-workspace-trust', '--locale=en'],
         });
+        hostExited = true;
         recordStage('HOST_EXITED');
+    } catch (error) {
+        runError = error;
+        throw error;
     } finally {
-        fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        try {
+            await cleanupFixture(root);
+        } catch (error) {
+            if (hostExited) recordStage('FIXTURE_CLEANUP_FAILED');
+            if (runError) throw new AggregateError([runError, error], 'Host run and fixture cleanup failed');
+            throw error;
+        }
     }
+    recordStage('HOST_CLEANED');
 }
 
 main().catch(error => {

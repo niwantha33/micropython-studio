@@ -173,7 +173,7 @@ def safe_js_diagnostics(files, records, source_dir, commands, job, progress=None
     if isinstance(progress, dict):
         phase = progress.get("stage")
         phases = {"PREPARE_FIXTURE", "PREPARE_PYTHON", "DOWNLOAD_VSCODE", "LAUNCH_VSCODE",
-                  "LOAD_TESTS", "RUN_TESTS", "COMPLETE", "TEST_FAILURES", "HOST_EXITED"}
+                  "LOAD_TESTS", "RUN_TESTS", "COMPLETE", "TEST_FAILURES", "HOST_EXITED", "FIXTURE_CLEANUP_FAILED", "HOST_CLEANED"}
         if isinstance(phase, str) and phase in phases:
             stage = phase
             file = progress.get("file")
