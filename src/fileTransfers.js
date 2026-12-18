@@ -44,12 +44,30 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         tickets.set(id, entry);
         dataTransfer.set(DEVICE_MIME, new vscode.DataTransferItem(id));
     }
-    async function takeTicket(item) {
-        if (!item) throw new Error('Drag files from Device Files to the MCU download area.');
-        const id = await item.asString();
+    function invalidDrag() {
+        return new Error('Invalid or expired device drag. Drag again from Device Files.');
+    }
+    async function readTicketId(dataTransfer) {
+        // VS Code advertises drag MIME types with empty DOM placeholders, then
+        // appends the extension's real items on drop. get() may return only
+        // the first (empty) item. Iterate all items without trusting paths or
+        // falling back to another outstanding drag.
+        let id;
+        for (const [mime, item] of dataTransfer) {
+            if (mime.toLowerCase() !== DEVICE_MIME) continue;
+            const value = await item.asString();
+            if (value === '') continue;
+            if (typeof value !== 'string' || (id !== undefined && id !== value)) throw invalidDrag();
+            id = value;
+        }
+        return id;
+    }
+    async function takeTicket(dataTransfer) {
+        if (!dataTransfer.get(DEVICE_MIME)) throw new Error('Drag files from Device Files to the MCU download area.');
+        const id = await readTicketId(dataTransfer);
         pruneTickets();
         const entry = tickets.get(id);
-        if (!entry) throw new Error('Invalid or expired device drag. Drag again from Device Files.');
+        if (!entry) throw invalidDrag();
         tickets.delete(id);
         return entry;
     }
@@ -200,7 +218,15 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
             if (token?.isCancellationRequested) return;
             const guarded = dataTransfer.get(DEVICE_MIME);
             if (dataTransfer.get(LEGACY_MIME) || guarded) {
-                if (guarded) tickets.delete(await guarded.asString());
+                if (guarded) {
+                    try {
+                        const id = await readTicketId(dataTransfer);
+                        if (id !== undefined) tickets.delete(id);
+                    } catch (error) {
+                        notifyError(error);
+                        return;
+                    }
+                }
                 if (token?.isCancellationRequested) return;
                 return legacy.handleDrop(target, dataTransfer, token);
             }
@@ -220,7 +246,7 @@ function registerFileTransfers(context, { recovery, legacy, refresh }) {
         async handleDrop(_target, dataTransfer, token) {
             await exclusive(async () => {
                 if (token?.isCancellationRequested) return;
-                const captured = await takeTicket(dataTransfer.get(DEVICE_MIME));
+                const captured = await takeTicket(dataTransfer);
                 if (token?.isCancellationRequested) return;
                 if (captured.error) throw new Error(captured.error);
                 recovery.assertSession(captured.session);
