@@ -158,4 +158,59 @@ MPFlash is no longer installed or used by the public download/inspection paths: 
 
 ## Owner-authorized main ESP tool restoration (FW-09 pending)
 
-The existing manual ESP Flash Download Tool is available in main/local VSIX builds for ESP32, S2, S3 and C3. START and Erase require explicit consent and stable USB identity. The user may explicitly choose flashing or erasing without a backup, including a blank board; the bootloader path does not probe MicroPython. If the user chooses backup first, the previous verified filesystem backup, journal and runtime checks remain mandatory and failure blocks the operation. START validates the image header and offset, stages the image, checks the chip with esptool 5, writes using write-flash with flash-size keep and independently runs verify-flash. Runtime and exact image approval are not implied by readback. No automatic full erase, unsupported multi-file writes or Pico writer activation. The public download-only release gate rejects a VSIX with the ESP expert policy enabled until FW-09 is reviewed. Host mocks do not prove physical qualification.
+The existing manual ESP Flash Download Tool is available in main/local VSIX builds for ESP32, S2, S3 and C3. START and Erase require explicit consent and stable USB identity. The user may explicitly choose flashing or erasing without a backup, including a blank board; the bootloader path does not probe MicroPython. If the user chooses backup first, the previous verified filesystem backup, journal and runtime checks remain mandatory and failure blocks the operation. START validates the image header and offset, stages the image, checks the chip with esptool 5, writes using write-flash with flash-size keep and independently runs verify-flash. Runtime and exact image approval are not implied by readback. No automatic full erase, unsupported multi-file writes or Pico writer activation. Public release with the manual ESP tool enabled requires FW-09 owner-attested physical acceptance for each enabled chip, bound to the exact installed VSIX. Host mocks do not prove physical qualification.
+
+
+## FW-09 — public manual ESP release qualification
+
+The existing firmware download routes and manual START/Erase actions remain
+unchanged. No managed, automatic or legacy Pico writer is promoted. All runtime
+guards remain in place. The release verifier accepts the existing manual ESP
+policy only when the private owner approval contains a complete physical receipt
+for ESP32, ESP32-S2, ESP32-S3 and ESP32-C3. Download-only approval cannot
+authorize an ESP-enabled package; host mocks cannot substitute for physical tests.
+
+Use **dedicated, disposable test boards** of each chip family, not customer
+devices. Record the model, actual flash capacity, publisher image and its
+checksum, and a private log for each chip. Use compatible firmware and a
+recoverable test filesystem; keep a known-good recovery image and an independent
+backup. Record these scenarios separately for each chip:
+
+| Scenario | Physical acceptance |
+| --- | --- |
+| backup_and_recovery | Create a verified filesystem backup, recover it locally and compare file contents. |
+| flash_and_readback | Manually START a compatible image with explicit consent and confirm independent flash verification. |
+| runtime_after_flash | Reconnect and confirm expected runtime identity and a basic REPL/file workflow. |
+| wrong_chip_rejected | Select an incompatible image/chip combination and confirm refusal before a write. |
+| cancel_preserves_device | Cancel at the destructive confirmation and verify existing files and firmware remain unchanged. |
+| erase_and_blank_board_recovery | On the expendable board only, confirm the erase warning, then recover the known-good compatible image from blank flash and verify runtime. |
+
+Use the exact VSIX from the passing main CI artifact, not a separately rebuilt
+package. Install it and restore the generated tracked build-info file in the
+checkout if necessary so the checkout is clean. After completing the physical
+tests, run the read-only owner-local recorder (repeat `--board` once per chip):
+
+```powershell
+python test/qualification/record_fw09.py `
+  --vsix "$vsix" --installed-extension "$installed" `
+  --board esp32 "$esp32Model" $esp32Bytes "$esp32Image" "$esp32Log" `
+  --board esp32s2 "$s2Model" $s2Bytes "$s2Image" "$s2Log" `
+  --board esp32s3 "$s3Model" $s3Bytes "$s3Image" "$s3Log" `
+  --board esp32c3 "$c3Model" $c3Bytes "$c3Image" "$c3Log" `
+  --confirm-dedicated-boards
+```
+
+The command records private hashes and explicit owner attestations; it does not
+drive hardware, interpret raw logs as PASS, install anything or perform a write.
+For the release approval secret, set `firmware_policy` to
+`ESP_MANUAL_QUALIFIED` and `fw09_receipt` to the parsed generated JSON object.
+Do not commit private logs, backups, credentials or the release approval secret.
+A failed, missing, stale or incomplete physical record blocks publication, not
+the use of the existing flashing tools in a locally installed candidate.
+
+REL-14 remains independently required: use the existing
+`test/qualification/installed_upgrade.py` baseline and verify workflow in a
+disposable Windows account to record a real 2.7.1 → 2.8.0 installed upgrade.
+Provide the receipt as `environment_upgrade_receipt` along with its SHA-256 in
+`environment_upgrade_evidence_sha256`. A healthy already-upgraded environment or
+passing host simulation alone is not a legacy-upgrade receipt.
