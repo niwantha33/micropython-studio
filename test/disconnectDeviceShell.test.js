@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { disconnectIdleShell } = require('../src/disconnectDeviceShell');
+const { disconnectIdleShell, prepareEnvironmentSetup, environmentSetupBlocker } = require('../src/disconnectDeviceShell');
 
 suite('FW-C3-09 explicit idle device disconnect', () => {
     function fixture() {
@@ -46,6 +46,43 @@ suite('FW-C3-09 explicit idle device disconnect', () => {
         await assert.rejects(disconnectIdleShell(f.connection, f.queue, f.active, async () => {
             f.connection.daemonProcess = {}; return true;
         }), /connection changed/);
+    });
+    test('environment setup offers a direct disconnect before progress and waits for release', async () => {
+        const f = fixture();
+        const notices = [];
+        const ready = await prepareEnvironmentSetup(f.connection, f.queue, f.active, () => false,
+            async (message, action) => { notices.push([message, action]); return action; });
+        assert.strictEqual(ready, true);
+        assert.strictEqual(f.connection.daemonProcess, null);
+        assert.strictEqual(notices.length, 1);
+        assert.strictEqual(notices[0][1], 'Disconnect Device');
+    });
+    test('declined setup disconnect never releases the connection', async () => {
+        const f = fixture();
+        assert.strictEqual(await prepareEnvironmentSetup(f.connection, f.queue, f.active, () => false,
+            async () => undefined), false);
+        assert.ok(f.connection.isConnected);
+    });
+    test('busy environment setup explains the blocker without offering disconnect', async () => {
+        for (const [key, message] of [['isScriptRunning', /Press Stop/], ['isReconnecting', /settle/],
+            ['sharedSerial', /Disconnect Shared Serial/], ['isSuspended', /device operations/]]) {
+            const f = fixture();
+            f.connection[key] = true;
+            const notices = [];
+            assert.strictEqual(await prepareEnvironmentSetup(f.connection, f.queue, f.active, () => false,
+                async (text, action) => { notices.push(text); assert.strictEqual(action, undefined); }), false);
+            assert.match(notices[0], message);
+            assert.ok(f.connection.isConnected);
+        }
+        const f = fixture();
+        assert.match(environmentSetupBlocker(f.connection, f.queue, true).message, /Stop debugging/);
+        assert.match(environmentSetupBlocker(f.connection, f.queue, false, true).message, /Close the MicroPython Studio terminal/);
+    });
+    test('environment setup refuses a disconnect if a transfer starts during consent', async () => {
+        const f = fixture();
+        await assert.rejects(prepareEnvironmentSetup(f.connection, f.queue, f.active, () => false,
+            async (_message, action) => { f.queue.pending = 1; return action; }), /wait for device operations/);
+        assert.ok(f.connection.isConnected);
     });
     test('does not report success if daemon remains connected', async () => {
         const f = fixture();
