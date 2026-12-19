@@ -148,8 +148,9 @@ def validate_host_evidence(commit, report_dir):
 def validate_firmware_policy(policy, source_policy, approved_scope="DOWNLOAD_ONLY"):
     require(policy == source_policy, "VSIX firmware policy differs from reviewed source")
     require(approved_scope in ("DOWNLOAD_ONLY", FW09_POLICY), "Unapproved firmware scope")
-    generic = re.findall(rb"^const DESTRUCTIVE_FIRMWARE_ENABLED = (true|false);$", policy, re.M)
-    esp = re.findall(rb"^const ESP_EXPERT_FIRMWARE_ENABLED = (true|false);$", policy, re.M)
+    # Windows Git checkouts may use CRLF; retain exact byte equality above.
+    generic = re.findall(rb"^const DESTRUCTIVE_FIRMWARE_ENABLED = (true|false);\r?$", policy, re.M)
+    esp = re.findall(rb"^const ESP_EXPERT_FIRMWARE_ENABLED = (true|false);\r?$", policy, re.M)
     expected = b"true" if approved_scope == FW09_POLICY else b"false"
     require(generic == [b"false"] and esp == [expected],
             "FW-09 packaged firmware policy does not match owner-qualified scope")
