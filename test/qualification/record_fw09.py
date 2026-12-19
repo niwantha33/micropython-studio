@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import sys
+import subprocess
 
 from installed_upgrade import (
     assert_clean_candidate, hash_file, output, package_identity, plain_entry, private_dir, require,
@@ -30,9 +31,13 @@ def main():
     root, evidence_dir = private_dir()
     package = package_identity(args.vsix, args.installed_extension, "2.8.0")
     assert_clean_candidate(package["commit"])
+    # Compare with the committed Git blob, not Windows' transformed checkout.
+    committed_policy = subprocess.check_output(
+        ["git", "show", package["commit"] + ":src/firmwareReleasePolicy.js"],
+        cwd=root, stderr=subprocess.DEVNULL)
     validate_firmware_policy(
         (args.installed_extension / "src" / "firmwareReleasePolicy.js").read_bytes(),
-        (root / "src" / "firmwareReleasePolicy.js").read_bytes(), FW09_POLICY)
+        committed_policy, FW09_POLICY)
     require(len(args.board) == len(FW09_CHIPS)
             and {row[0] for row in args.board} == set(FW09_CHIPS),
             "A separate physical record is required for all four enabled chips.")
