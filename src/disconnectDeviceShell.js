@@ -31,4 +31,43 @@ async function disconnectIdleShell(connection, queue, isDebugActive, confirm) {
     return 'disconnected';
 }
 
-module.exports = { disconnectIdleShell, assertIdle };
+// The same preflight is used before opening progress and during setup itself.
+function environmentSetupBlocker(connection, queue, debugActive, terminalActive = false) {
+    if (debugActive) return { message: 'Stop debugging before updating the Python environment.' };
+    if (connection.isScriptRunning || connection._foregroundPending || connection._runCodeRequests?.size)
+        return { message: 'Press Stop and wait for the script to finish before updating the Python environment.' };
+    if (queue.pending || connection._suspendPending || connection._resumePending || connection.isSuspended)
+        return { message: 'Wait for device operations to finish before updating the Python environment.' };
+    if (connection._connectPromise || connection.isReconnecting)
+        return { message: 'Wait for the serial connection to settle before updating the Python environment.' };
+    if (terminalActive) return { message: 'Close the MicroPython Studio terminal before updating the Python environment.' };
+    if (connection.sharedSerial) return { message: 'Disconnect Shared Serial before updating the Python environment.' };
+    if (connection.isConnected || connection.daemonProcess)
+        return { message: 'Disconnect the device before updating the Python environment.', disconnect: true };
+    return null;
+}
+
+async function prepareEnvironmentSetup(connection, queue, isDebugActive, isTerminalActive, notify) {
+    const blocker = () => environmentSetupBlocker(connection, queue, isDebugActive(), isTerminalActive());
+    const initial = blocker();
+    if (!initial) return true;
+    if (!initial.disconnect) {
+        await notify(initial.message);
+        return false;
+    }
+    // Capture and recheck the actual connection owner using the existing idle
+    // disconnect guard; the notification button is explicit user consent.
+    const result = await disconnectIdleShell(connection, queue, isDebugActive, async () => {
+        if (isTerminalActive()) return false;
+        return (await notify(initial.message, 'Disconnect Device')) === 'Disconnect Device' && !isTerminalActive();
+    });
+    if (result !== 'disconnected') return false;
+    const remaining = blocker();
+    if (remaining) {
+        await notify(remaining.message);
+        return false;
+    }
+    return true;
+}
+
+module.exports = { disconnectIdleShell, assertIdle, environmentSetupBlocker, prepareEnvironmentSetup };
