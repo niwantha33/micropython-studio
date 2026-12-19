@@ -6,6 +6,12 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [2.8.0] — Release candidate (not yet published)
 
+### Important upgrade instructions for existing users
+
+- Before using Studio v2.8.0, stop active device tools and run **MicroPython: Setup Development Environment** from the Command Palette. Approve the environment update if prompted.
+- If setup fails or reports an incompatible environment, run **MicroPython: Repair Development Environment**, confirm the repair and wait for **Environment ready**. Keep the automatically preserved backup until the replacement works. No manual environment-folder deletion is required.
+- See the [upgrade instructions in the README](README.md#important-upgrading-from-an-older-studio-version). This is a release candidate notice, not a public release approval.
+
 ### Added
 - Unified local/MCU file workflow: live device text editing, guarded direct save, opt-in per-file synchronization, read-only comparison, local syntax diagnostics, backup history and guarded copy transfers.
 - Searchable Studio feature hub, native quick-access actions, compact/full toolbar and device lifecycle status.
