@@ -34,6 +34,17 @@ The example uses the named LED on Pico 2 W; other boards may require a different
 
 **Working with the 2.8.0 source?** The main branch is in defect-fix and qualification mode. The instructions below distinguish existing published firmware from test-only builds and local development functionality; they do not announce a new Marketplace release.
 
+### Important: upgrading from an older Studio version
+
+When upgrading to **v2.8.0**, update the Studio Python development environment before connecting, running or debugging a board. Older environments may contain incompatible Python packages.
+
+1. Stop running scripts and debugging, disconnect Device Shell, and close other Studio windows.
+2. In VS Code, open the Command Palette (`Ctrl+Shift+P` on Windows/Linux, `Cmd+Shift+P` on macOS).
+3. Run **MicroPython: Setup Development Environment** and approve the update if prompted. If setup fails or the old environment is incompatible, use **MicroPython: Repair Development Environment**.
+4. Wait for **Environment ready** before reconnecting your board.
+
+Keep the old environment backup until the replacement is working. Studio preserves the old environment when you confirm repair; you do not need to manually delete or rename its folder. An internet connection may be required to install Python packages. If the update fails, use **Repair Development Environment** again after resolving the error; do not use a rejected environment.
+
 ## Supported boards and workflows
 
 | Target | Everyday development | Live debugging |
