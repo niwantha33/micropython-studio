@@ -122,6 +122,20 @@ class ReleaseApprovalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_firmware_policy(self.locked_policy, self.current_policy)
 
+    def test_firmware_policy_accepts_lf_and_crlf_without_relaxing_exact_byte_match(self):
+        for scope, original in (("DOWNLOAD_ONLY", self.locked_policy),
+                                (FW09_POLICY, self.current_policy)):
+            lf = original.replace(b"\r\n", b"\n")
+            crlf = lf.replace(b"\n", b"\r\n")
+            for data in (lf, crlf):
+                with self.subTest(scope=scope, crlf=b"\r\n" in data):
+                    validate_firmware_policy(data, data, scope)
+                    duplicate = data + b"\nconst ESP_EXPERT_FIRMWARE_ENABLED = true;\n"
+                    with self.assertRaisesRegex(ValueError, "FW-09"):
+                        validate_firmware_policy(duplicate, duplicate, scope)
+            with self.assertRaisesRegex(ValueError, "differs from reviewed source"):
+                validate_firmware_policy(lf, crlf, scope)
+
     def test_esp_policy_requires_exact_all_chip_physical_evidence(self):
         self.enable_esp_approval()
         validate_approval(self.approval, self.commit, "2.8.0")
@@ -211,12 +225,13 @@ class ReleaseApprovalTests(unittest.TestCase):
             installed = root / "installed"
             (installed / "src").mkdir(parents=True)
             (root / "src").mkdir()
-            (root / "src" / "firmwareReleasePolicy.js").write_bytes(self.current_policy)
+            committed = self.current_policy.replace(b"\r\n", b"\n")
+            (root / "src" / "firmwareReleasePolicy.js").write_bytes(committed.replace(b"\n", b"\r\n"))
             files = {
                 "package.json": json.dumps({"publisher": "niwantha33", "name": "micropython-studio",
                                             "version": "2.8.0"}).encode(),
                 "src/build_info.json": json.dumps({"commit": self.commit, "version": "2.8.0"}).encode(),
-                "src/firmwareReleasePolicy.js": self.current_policy,
+                "src/firmwareReleasePolicy.js": committed,
             }
             vsix = root / "candidate.vsix"
             with zipfile.ZipFile(vsix, "w") as archive:
@@ -232,6 +247,7 @@ class ReleaseApprovalTests(unittest.TestCase):
                 args.extend(["--board", chip, chip, "4194304", str(image), str(log)])
             with patch.object(record_fw09, "private_dir", return_value=(root, root)), \
                     patch.object(record_fw09, "assert_clean_candidate"), \
+                    patch.object(record_fw09.subprocess, "check_output", return_value=committed) as git_show, \
                     patch.object(record_fw09, "output") as output, \
                     patch.object(sys, "argv", args), \
                     patch.dict("os.environ", {"CI": "", "GITHUB_ACTIONS": ""}):
@@ -242,6 +258,7 @@ class ReleaseApprovalTests(unittest.TestCase):
                     record_fw09.main()
                     self.assertEqual(prompt.call_count, len(FW09_CHIPS) * len(FW09_SCENARIOS))
                 receipt = output.call_args.args[2]
+                self.assertEqual(git_show.call_args.args[0], ["git", "show", self.commit + ":src/firmwareReleasePolicy.js"])
                 self.assertEqual(receipt["vsix_sha256"], hashlib.sha256(vsix.read_bytes()).hexdigest())
                 output.reset_mock()
                 (installed / "src" / "build_info.json").write_bytes(b"modified")
