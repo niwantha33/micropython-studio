@@ -13,17 +13,15 @@ const { inspectEnvironment, verifyBasePython, withSetupLock, prepareEnvironment 
 const { readJournal, writeJournal, newAttempt, requiresRestart, requiresRepair, failureState } = require('./environmentRecovery');
 const connectionManager = require('./connectionManager');
 const wsQueue = require('./wsQueue');
+const { environmentSetupBlocker } = require('./disconnectDeviceShell');
 
 function getConfiguredPythonPath() {
     return vscode.workspace.getConfiguration('micropython-ide').get('pythonPath', '');
 }
 
 function ensureIdle() {
-    if (connectionManager.isConnected || connectionManager.daemonProcess ||
-        connectionManager.isReconnecting || connectionManager._connectPromise ||
-        wsQueue.pending || vscode.debug.activeDebugSession) {
-        throw new Error('Disconnect devices and stop debugging or device operations before setting up the environment.');
-    }
+    const blocker = environmentSetupBlocker(connectionManager, wsQueue, !!vscode.debug.activeDebugSession);
+    if (blocker) throw new Error(blocker.message);
 }
 
 async function setupVirtualEnv(context, outputChannel, options = {}) {

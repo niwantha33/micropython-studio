@@ -777,6 +777,20 @@ function activate(context) {
 
     // Setup and explicit repair share the same recovery and maintenance path.
     async function runEnvironmentSetup(forceRepair) {
+        const terminalActive = () => !!(gMpremoteTerminal && !gMpremoteTerminal.exitStatus);
+        try {
+            const ready = await require('./disconnectDeviceShell').prepareEnvironmentSetup(
+                connectionManager, wsQueue, () => !!vscode.debug.activeDebugSession, terminalActive,
+                (message, action) => action
+                    ? vscode.window.showWarningMessage(message, action)
+                    : vscode.window.showWarningMessage(message)
+            );
+            updateDeviceStatusBar();
+            if (!ready) return null;
+        } catch (error) {
+            vscode.window.showErrorMessage(error.message);
+            return null;
+        }
         return vscode.window.withProgress({
             location: vscode.ProgressLocation.Notification,
             title: forceRepair ? 'MicroPython Studio: Repair Environment' : 'MicroPython Studio: Setup Environment',
@@ -1651,7 +1665,7 @@ function activate(context) {
                 );
                 if (result === 'disconnected') {
                     updateDeviceStatusBar();
-                    vscode.window.showInformationMessage('Shell disconnected. Now click Connect Shared Serial Debugger.');
+                    vscode.window.showInformationMessage('Device Shell disconnected.');
                 }
             } catch (error) {
                 vscode.window.showErrorMessage('Disconnect device: ' + error.message);
@@ -2567,6 +2581,11 @@ function createStatusBar(context) {
                 { label: 'Detect / Select Device', command: 'micropython-ide.refreshMcuFolder' },
                 { label: 'Set Device Port', command: 'micropython-ide.updateDevicePort' },
                 { label: 'Open Shell / REPL', command: 'micropython-ide.openShell' },
+                ...(connectionManager.sharedSerial
+                    ? [{ label: 'Disconnect Shared Serial', command: 'micropython-ide.disconnectSharedSerial' }]
+                    : connectionManager.isConnected || connectionManager.daemonProcess
+                        ? [{ label: 'Disconnect Device Shell', command: 'micropython-ide.disconnectDeviceShell' }]
+                        : []),
                 { label: 'Choose Run Transport', command: 'micropython-ide.chooseRunPort' },
                 { label: 'Open Device Dashboard', command: 'micropython-ide.openDeviceDashboard' }
             ];
