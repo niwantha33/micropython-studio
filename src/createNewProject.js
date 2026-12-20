@@ -98,7 +98,7 @@ async function selectMcuAndBoard() {
 
     // 1. Project name
     const projectName = await vscode.window.showInputBox({
-        prompt: 'Enter project name',
+        prompt: 'Enter project name (CPython 3.10+ with venv recommended for development tools)',
         placeHolder: 'e.g. my-micropython-project',
         validateInput: value => {
             if (!value) return 'Project name is required';
@@ -174,12 +174,13 @@ async function detectAndSelectDevice() {
         }));
         if (scanFailed) options.push({ label: 'Set up development environment', action: 'setup' });
         options.push({ label: 'Rescan connected devices', action: 'rescan' },
-            { label: 'Continue offline', description: 'Configure the port later', action: 'offline' });
+            { label: 'Continue offline', description: 'Create local project files without a board',
+                detail: 'Connect a board later to run or debug. QEMU is disabled in 2.8.0 pending verified assets.', action: 'offline' });
         const selected = await vscode.window.showQuickPick(options, {
             title: 'Connect your board (USB)',
             placeHolder: scanFailed ? 'Device tools unavailable. Set up the environment or continue offline.'
                 : devices.length ? 'Select the REPL/upload port; exact board is not verified.'
-                    : 'No serial ports found. Connect a data-capable USB cable and rescan.',
+                    : 'No serial ports found. Connect a board and rescan, or continue offline.',
             ignoreFocusOut: true
         });
         if (!selected) return undefined;
@@ -192,6 +193,26 @@ async function detectAndSelectDevice() {
                 // Setup reports the actual error; the user can retry or continue offline.
             }
         }
+    }
+}
+
+/**
+ * Ask the same interpreter configured for Pylance for its actual purelib.
+ * A missing or broken environment must not prevent offline scaffolding.
+ */
+async function resolveSitePackages(venvPython) {
+    try {
+        const stdout = await new Promise((resolve, reject) => {
+            execFile(venvPython, ['-I', '-c', 'import json, sysconfig; print(json.dumps(sysconfig.get_path("purelib")))'],
+                { timeout: 5000, maxBuffer: 64 * 1024, windowsHide: true, shell: false },
+                (error, output) => error ? reject(error) : resolve(output));
+        });
+        const directory = JSON.parse(stdout);
+        if (typeof directory !== 'string' || !path.isAbsolute(directory)) return null;
+        return (await fs.stat(directory)).isDirectory() ? directory : null;
+    } catch (_) {
+        // Setup/repair may be incomplete or the interpreter unavailable.
+        return null;
     }
 }
 
@@ -229,7 +250,7 @@ async function createNewProject(context, services = {}) {
         const isCircuitPython = config.progLanguage === 'CircuitPython';
 
         // Get virtual environment paths
-        const venvFolder = getVenvPythonPathFolder();
+        const venvFolder = (services.getVenvPythonPathFolder || getVenvPythonPathFolder)();
         const venvPython = getVenvPythonPath(venvFolder);
 
         // For CircuitPython: find the device drive (has boot_out.txt in root)
@@ -384,14 +405,15 @@ async function createNewProject(context, services = {}) {
         }
 
 
-        // Site-packages path for the venv (platform-aware)
-        const sitePackagesPath = process.platform === 'win32'
-            ? path.join(venvFolder, 'Lib', 'site-packages')
-            : path.join(venvFolder, 'lib', 'python3', 'site-packages');
+        // Never guess the Python minor version or platform's install scheme.
+        const sitePackagesPath = await resolveSitePackages(venvPython);
 
         // Determine specific stubs for this board
         const stubPackage = getStubPackageForBoard(config.selectedMcuTarget, config.selectedMcuFamily, isCircuitPython);
         const stubsDir = path.join(getMicropythonStudioPath(), 'stubs', stubPackage);
+        const extraPaths = [stubsDir];
+        if (stubPackage === 'xbee-stubs') extraPaths.push(path.join(stubsDir, 'common'));
+        if (sitePackagesPath) extraPaths.push(sitePackagesPath);
 
         // Quietly install the stubs in the background if they don't exist
         const installMissingStubs = () => fs.access(stubsDir).catch(async () => {
@@ -422,8 +444,8 @@ async function createNewProject(context, services = {}) {
             'python.languageServer': 'Pylance',
             'python.analysis.typeCheckingMode': 'basic',
             // Point Pylance at the board-specific stubs folder
-            'python.analysis.extraPaths': stubPackage === 'xbee-stubs' ? [stubsDir, path.join(stubsDir, 'common'), sitePackagesPath] : [stubsDir, sitePackagesPath],
-            'python.autoComplete.extraPaths': stubPackage === 'xbee-stubs' ? [stubsDir, path.join(stubsDir, 'common'), sitePackagesPath] : [stubsDir, sitePackagesPath],
+            'python.analysis.extraPaths': extraPaths,
+            'python.autoComplete.extraPaths': extraPaths,
             'python.defaultInterpreterPath': venvPython,
             'python.analysis.useLibraryCodeForTypes': true,
             'python.analysis.diagnosticSeverityOverrides': {
@@ -488,7 +510,9 @@ async function createNewProject(context, services = {}) {
         // Open the workspace
         if (services.openWorkspace) await services.openWorkspace(workspacePath);
         else await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(workspacePath), true);
-        vscode.window.showInformationMessage(`${config.progLanguage} project "${config.projectName}" created successfully!`);
+        vscode.window.showInformationMessage(`${config.progLanguage} project "${config.projectName}" created successfully!` +
+            (device.port ? '' : ' Local files only; connect a board to run or debug.') +
+            (sitePackagesPath ? '' : ' Run Setup Development Environment (CPython 3.10+ with venv) if Python tools are unavailable.'));
         return true;
 
     } catch (error) {
@@ -497,4 +521,4 @@ async function createNewProject(context, services = {}) {
     }
 }
 
-module.exports = { createNewProject, buildProjectConfig, getStubPackageForBoard };
+module.exports = { createNewProject, buildProjectConfig, getStubPackageForBoard, resolveSitePackages };
