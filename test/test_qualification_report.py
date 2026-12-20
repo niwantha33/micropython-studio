@@ -23,6 +23,12 @@ class QualificationReportTests(unittest.TestCase):
             capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_vscode_progress_checkpoint_regressions(self):
+        result = subprocess.run(
+            ["node", "--test", str(SOURCE.parent.parent / "suite" / "qualificationProgress.test.js")],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_cleanup_stage_diagnostics(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
