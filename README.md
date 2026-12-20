@@ -17,7 +17,7 @@
 3. Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) and run **MicroPython: Setup Development Environment**.
 4. Run **MicroPython: Create New Project**, select your board and COM/serial port, or choose **Continue offline** to create local project files without a board. Save this example in a Python file.
 
-**No board?** You can create and edit projects offline. Running the LED example or debugging requires a connected board; QEMU is disabled in v2.8.0 pending verified QEMU and firmware assets.
+**No board?** You can create and edit projects offline. Running the LED example or debugging requires a connected board; QEMU is disabled in v2.8.1 pending verified QEMU and firmware assets.
 
 ```python
 from machine import Pin
@@ -34,11 +34,11 @@ for _ in range(10):
 
 The example uses the named LED on Pico 2 W; other boards may require a different GPIO or API. Ordinary editing, running and USB file transfer do not require special debugger firmware. To explore board files, run **MicroPython: Refresh Device Files**. For an interactive prompt, run **MicroPython: Open Device Shell**. To interrupt a running program, use **MicroPython: Stop Running Script**. If the board does not respond, close other serial tools, check the selected USB port and read the Studio output before retrying.
 
-**Working with the 2.8.0 source?** The main branch is in defect-fix and qualification mode. The instructions below distinguish existing published firmware from test-only builds and local development functionality; they do not announce a new Marketplace release.
+**Working with the source?** `main` is **2.8.1**, maintainer hardware-tested and kept stable until 3.0. Version 3.0 development happens on the `develop/3.0` branch; nothing there is a release announcement. The instructions below distinguish existing published firmware from test-only builds and local development functionality; they do not announce a new Marketplace release.
 
 ### Important: upgrading from an older Studio version
 
-When upgrading to **v2.8.0**, update the Studio Python development environment before connecting, running or debugging a board. Older environments may contain incompatible Python packages.
+When upgrading to **v2.8.1**, update the Studio Python development environment before connecting, running or debugging a board. Older environments may contain incompatible Python packages.
 
 1. Stop running scripts and debugging, disconnect Device Shell, and close other Studio windows.
 2. In VS Code, open the Command Palette (`Ctrl+Shift+P` on Windows/Linux, `Cmd+Shift+P` on macOS).

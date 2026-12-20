@@ -4,6 +4,19 @@ All notable changes to the "micropython-studio" extension will be documented in 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [Unreleased] — 3.0 development
+
+- 3.0 work happens on the `develop/3.0` branch. `main` stays at **2.8.1**,
+  maintainer hardware-tested and working, until the 3.0 release decision.
+- No 3.0 release, tag or Marketplace publish is announced by entries here.
+- Board status single source of truth: `docs/BOARD_MATRIX.md`.
+
+## [2.8.1] — Current stable on main
+
+- Version bump from 2.8.0 with qualification checkpoint fixes.
+- Maintainer hardware-tested 2.8.1 and reported it working perfectly.
+- Kept as the stable version until 3.0.
+
 ## [2.8.0] — Release candidate (not yet published)
 
 ### Important upgrade instructions for existing users
