@@ -28,23 +28,41 @@ async function run() {
     return new Promise((resolve, reject) => {
         const results = [];
         let ordinal = 0;
+        let checkpointError;
         const runner = mocha.run(failures => {
-            recordResults(results);
-            recordStage(failures > 0 ? 'TEST_FAILURES' : 'COMPLETE');
-            if (failures > 0) {
-                reject(new Error(`${failures} test(s) failed.`));
-            } else {
-                resolve();
+            if (checkpointError) {
+                reject(checkpointError);
+                return;
+            }
+            try {
+                recordResults(results);
+                recordStage(failures > 0 ? 'TEST_FAILURES' : 'COMPLETE');
+                if (failures > 0) reject(new Error(`${failures} test(s) failed.`));
+                else resolve();
+            } catch (error) {
+                reject(new Error('Qualification progress checkpoint failed', { cause: error }));
             }
         });
-        runner.on('test', test => recordStage('RUN_TESTS', test.file, ++ordinal));
+        // EventEmitter does not await listeners. An exception from a progress
+        // checkpoint must fail the runner explicitly rather than escape as an
+        // unhandled rejection from Mocha, or be mistaken for a test failure.
+        function persist(checkpoint) {
+            if (checkpointError) return;
+            try {
+                checkpoint();
+            } catch (error) {
+                checkpointError = new Error('Qualification progress checkpoint failed', { cause: error });
+                runner.abort();
+            }
+        }
+        runner.on('test', test => persist(() => recordStage('RUN_TESTS', test.file, ++ordinal)));
         for (const status of ['pass', 'fail', 'pending']) {
-            runner.on(status, (test, error) => {
+            runner.on(status, (test, error) => persist(() => {
                 results.push({ file: test.file ? path.basename(test.file) : null,
                     title: test.fullTitle(), status,
                     error: error ? String(error.message || error) : '' });
                 recordResults(results);
-            });
+            }));
         }
     });
 }
