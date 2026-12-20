@@ -62,12 +62,12 @@
       {
         "id": "micropythonStudio.getStarted",
         "title": "Get Started with MicroPython Studio",
-        "description": "Set up Python, connect a board and run your first script.",
+        "description": "Set up Python, create a project offline or connect a board to run your first script.",
         "steps": [
           {
             "id": "setup",
             "title": "Prepare development tools",
-            "description": "Install host CPython 3 first, then [Set Up Environment](command:micropython-ide.setupEnvironment). Wait for the success notification before continuing.",
+            "description": "Install host CPython 3.10 or newer with venv support first, then [Set Up Environment](command:micropython-ide.setupEnvironment). Wait for the success notification before continuing.",
             "media": {
               "markdown": "resource/onboarding/setup.md"
             }
@@ -75,7 +75,7 @@
           {
             "id": "project",
             "title": "Create or open a project",
-            "description": "[Create New Project](command:micropython-ide.createNewProject) or [Open Existing Project](command:micropython-ide.openExistingProjectFolder). Choose the exact board and REPL/upload port; offline projects are supported.",
+            "description": "[Create New Project](command:micropython-ide.createNewProject) or [Open Existing Project](command:micropython-ide.openExistingProjectFolder). Choose the exact board and REPL/upload port, or Continue offline to create local files without a board. QEMU is disabled in 2.8.0 pending verified assets.",
             "media": {
               "markdown": "resource/onboarding/project.md"
             }

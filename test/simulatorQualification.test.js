@@ -15,6 +15,14 @@ suite('Simulator qualification safety boundary', () => {
             await action(dir, manifest);
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
+    test('shipped 2.8.0 manifest blocks simulator startup without device or binary access', async () => {
+        const context = { extensionPath: path.resolve(__dirname, '..') };
+        const manifest = require('../resource/simulator-manifest.json');
+        assert.strictEqual(manifest.enabled, false);
+        await assert.rejects(startSimulator(context, {
+            appendLine() { throw Error('Launch must not be attempted'); }
+        }, () => { throw Error('Must not connect'); }), /disabled/);
+    });
     test('disabled or missing manifest prevents launch before any binary access', async () => {
         await fixture(async (dir, manifest) => {
             const context = { extensionPath: dir };
