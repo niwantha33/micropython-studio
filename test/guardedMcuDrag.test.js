@@ -40,7 +40,8 @@ function actualProvider() {
                 portName: 'COM29', isConnected: true,
                 async listDir() { listCalls++; return 'main.py|False|10\nhelper.py|False|10\nlib|True|0'; }
             };
-            if (name === './devicePortSelection') return { samePort: (a, b) => a === b };
+            if (name === './devicePortSelection') return { samePort: (a, b) => a === b, isSimulatorPort: () => false };
+            if (name === './simulatorFileSession') return require('../src/simulatorFileSession');
             if (['./pathSafety', './deviceUploadPaths', './deviceOperationLog'].includes(name)) return {};
             return require(name);
         }

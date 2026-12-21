@@ -1,4 +1,5 @@
 'use strict';
+const virtualFiles = require('./simulatorFileSession');
 
 const crypto=require('crypto');
 const fs=require('fs');
@@ -15,7 +16,7 @@ const same=(a,b)=>a&&b&&a.type===b.type&&(a.type==='directory'||a.sha256===b.sha
 
 function assertProtectedTarget(scope,port){
     if(!scope||scope.firmware!=='MicroPython'||scope.deviceRoot!=='/'||
-        !port||/^(?:wss?|tcp):/i.test(port)||!samePort(scope.port,port))
+        !virtualFiles.transferPort(port)||!samePort(scope.port,port))
         throw Error('Verified automatic backup requires the selected supported MicroPython USB Shell');
 }
 function assertPath(p){
@@ -185,7 +186,7 @@ async function applyOperation(connection,op,deviceId,guard){
     const result=await connection.runCodeSilently(buildRemoveOrRename(op,deviceId,tag),45);
     guard();
     const lines=String(result?.stdout||'').split(/\r?\n/).filter(l=>l.startsWith(tag));
-    if(!result||result.stderr?.trim()||lines.length!==1||uidDigest(lines[0].slice(tag.length))!==deviceId)
+    if(!result||result.stderr?.trim()||lines.length!==1||uidDigest(lines[0].slice(tag.length), Boolean(virtualFiles.diskFor(connection.portName)))!==deviceId)
         throw Error('MCU mutation not acknowledged');
 }
 

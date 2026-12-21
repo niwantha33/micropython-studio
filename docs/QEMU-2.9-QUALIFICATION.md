@@ -103,3 +103,29 @@ checkout at the pinned commit using `scripts/build-qemu-2.9-firmware.py` with
 desired ELF. The script patches startup in the disposable checkout.
 The custom board configurations are in `scripts/qemu-boards`. Record
 compiler version and resulting SHA-256 before updating the manifest.
+
+## Persistent virtual filesystem candidate
+
+ESP32 and ESP32-C3 now use a per-workspace, per-target, per-firmware mutable
+flash image, outside the extracted runtime. The persistent image is never
+silently reseeded. A simulator must own the console and pass a real guest
+filesystem capacity and SHA-256 probe before Studio permits guarded file
+transfers. Backups and recovery history are isolated by virtual disk;
+identical emulated device IDs cannot authorize a restore to a different disk
+or to USB hardware. Stopping, changing target or restarting invalidates the
+session. The local package stage downloads source libraries on the host,
+then uses the normal guarded upload path rather than a second guest socket.
+Whole-device downloads use the verified backup/export path.
+
+This is a candidate, not evidence that all targets have working flash.
+Cortex-M3/M4/M7 require writable firmware; Pico/Pico 2 require verified guest
+flash programming and persistence; the adapted S3 firmware still lacks
+physical flash/NVS initialization. These targets must not advertise writable
+virtual device files until implemented and qualified.
+
+For ESP32 and ESP32-C3, the opt-in live acceptance gate
+`MPS_QUALIFY_VFS=1` extends `simulator-live.cjs` with actual guest write,
+capacity, import after restart, deletion, protected upload/readback,
+backup, rename and restore checks. Run on both Linux and Windows with the
+pinned assets. A failure is a VFS release blocker. Mock host tests alone
+do not qualify a virtual filesystem.

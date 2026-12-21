@@ -16,12 +16,12 @@ const PROBE = [
     'del _mps_fw_probe'
 ].join('\n');
 
-function parseRuntime(stdout) {
+function parseRuntime(stdout, { allowVirtualUid = false } = {}) {
     const lines = String(stdout).split(/\r?\n/).filter(line => line.startsWith('MPS_FW_ID='));
     if (lines.length !== 1) throw new Error('Missing or ambiguous runtime identity');
     const value = JSON.parse(lines[0].slice('MPS_FW_ID='.length));
     if (value.implementation !== 'micropython' || !/^(?:[a-f0-9]{2}){4,64}$/i.test(value.uid || '') ||
-        /^0+$/.test(value.uid) || !Array.isArray(value.version) || value.version.length !== 3 ||
+        (!allowVirtualUid && /^0+$/.test(value.uid)) || !Array.isArray(value.version) || value.version.length !== 3 ||
         !value.version.every(v => Number.isInteger(v) && v >= 0) ||
         typeof value.machine !== 'string' || !value.machine || value.machine.length > 200 ||
         typeof value.release !== 'string' || typeof value.debug_present !== 'boolean') throw new Error('Invalid MicroPython runtime identity');

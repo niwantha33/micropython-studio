@@ -1,4 +1,5 @@
 'use strict';
+const virtualFiles = require('./simulatorFileSession');
 
 const vscode = require('vscode');
 const path = require('path');
@@ -21,10 +22,11 @@ function assertTransferReady(scope, connection, { disposed, trusted, debugActive
     if (!trusted) throw new Error('Trust this workspace before MCU transfers.');
     // Package installs target the verified connected MCU, not local project files.
     // All project-bound transfers retain the configured-project requirement.
-    if (scope.firmware !== 'MicroPython' || (!scope.configPath && !deviceOnlyPackage)) {
+    if (scope.firmware !== 'MicroPython' || (!scope.configPath && !deviceOnlyPackage && !virtualFiles.diskFor(scope.port))) {
         throw new Error('Open a configured MicroPython project before MCU transfers.');
     }
-    if (!scope.port || /^(ws:|wss:|tcp:)/i.test(scope.port)) {
+    if (!virtualFiles.transferPort(scope.port)) {
+        if (/^tcp:/i.test(scope.port || '')) throw new Error('Select the USB device or open Simulator Shell and verify its persistent filesystem first.');
         throw new Error('Select the USB device using Refresh Device Files.');
     }
     if (debugActive) {
@@ -42,22 +44,33 @@ function assertTransferReady(scope, connection, { disposed, trusted, debugActive
 }
 
 function registerFileRecovery(context, { connection, queue, getSelection, refresh, output }) {
-    require('./backupBrowser').registerBackupBrowser(context, { restore: restoreFilesystem });
-    const store = new BackupStore(path.join(context.globalStorageUri.fsPath, 'mcu-file-backups-v1'));
-    const writer = createGuardedWriter(connection, store);
+    const rootFor = (port, name = 'firmware-backups') => virtualFiles.backupRoot(context, port, name);
+    require('./backupBrowser').registerBackupBrowser(context, {
+        restore: restoreFilesystem, getRoot: () => rootFor(getSelection().port)
+    });
+    const writers = new Map();
+    function writerFor(port) {
+        const directory = rootFor(port, 'mcu-file-backups-v1');
+        if (!writers.has(directory)) writers.set(directory, createGuardedWriter(connection, new BackupStore(directory)));
+        return writers.get(directory);
+    }
+    const writer = { write(...args) {
+        const scope = assertSession();
+        return writerFor(scope.port).write(...args);
+    }};
     let generation = 0, disposed = false, busy = false;
-    let observedScope = { ...getSelection() };
+    let observedScope = { ...virtualFiles.selection(getSelection()) };
     const invalidate = () => { generation++; };
     for (const event of ['connected', 'disconnected', 'run-started']) connection.on(event, invalidate);
     function assertSession(session, deviceOnlyPackage = session?.deviceOnlyPackage === true) {
-        const scope = getSelection();
+        const scope = virtualFiles.selection(getSelection());
         assertTransferReady(scope, connection, { disposed, trusted: vscode.workspace.isTrusted, debugActive: !!vscode.debug.activeDebugSession }, { deviceOnlyPackage });
         if (session && (session.generation !== generation || session.daemon !== connection.daemonProcess ||
             !sameScope(session.scope, scope))) throw new Error('Selected device or project changed.');
         return scope;
     }
     function selectionChanged() {
-        const next = { ...getSelection() };
+        const next = { ...virtualFiles.selection(getSelection()) };
         if (!sameScope(observedScope, next)) invalidate();
         observedScope = next;
     }
@@ -77,6 +90,8 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
         busy = true;
         try {
             if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before managing device backups.');
+            const selectedScope = virtualFiles.selection(getSelection());
+            const store = new BackupStore(rootFor(selectedScope.port, 'mcu-file-backups-v1'));
             const { records, invalid } = store.list();
             if (invalid) void vscode.window.showWarningMessage(invalid + ' backup record(s) are invalid; inspect the local backup directory before removing them.');
             if (!records.length) {
@@ -125,6 +140,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
                 return;
             }
             const session = capture();
+            if (!sameScope(selectedScope, session.scope)) throw new Error('Device selection changed; reopen backup history.');
             const inspect = await vscode.window.showWarningMessage(
                 'Inspect ' + record.remote + ' on the original board? Confirm the MCU is idle; raw REPL may interrupt code.',
                 { modal: true }, 'Inspect MCU');
@@ -166,7 +182,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
                 { modal: true }, 'Create Backup');
             if (consent !== 'Create Backup') return;
             assertSession(session);
-            const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+            const root = rootFor(session.scope.port);
             const backup = await vscode.window.withProgress({
                 location: vscode.ProgressLocation.Notification, title: 'Verifying MCU filesystem backup',
                 cancellable: true
@@ -197,14 +213,15 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             if (!disposed) void vscode.window.showErrorMessage('MCU filesystem backup: ' + error.message);
         } finally { busy = false; }
     }
-    async function restoreFilesystem(summary, mode) {
+    async function restoreFilesystem(summary, mode, browserRoot) {
         if (busy) throw new Error('Another backup or recovery operation is active');
         busy = true;
         let attempted = false;
         try {
             const session = capture();
             if (session.scope.deviceRoot !== '/') throw new Error('Restore requires the root MicroPython filesystem.');
-            const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+            const root = rootFor(session.scope.port);
+            if (browserRoot && browserRoot !== root) throw new Error('Backup belongs to a different device storage.');
             const { loadBackup } = require('./backupBrowserCore');
             const source = await loadBackup(root, summary.id, summary.digest);
             assertSession(session);
@@ -288,6 +305,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             const session = capture(deviceOnlyPackage);
             const { assertProtectedTarget, protectMutation } = require('./protectedFileMutation');
             assertProtectedTarget(session.scope, port);
+            if (action.virtualSession && action.virtualSession !== session.scope.virtualSession) throw new Error('Simulator session changed. Retry the operation.');
             if (external && connection.sharedSerial) throw new Error('Package installation requires the normal USB Shell; disconnect shared debugger first.');
             const answer = await vscode.window.showWarningMessage(
                 'Before ' + action.kind + ', Studio must save a verified full MCU filesystem backup on this PC. ' +
@@ -299,7 +317,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
             assertSession(session);
             await vscode.commands.executeCommand('micropython-ide.stopAllFileAutoSync');
             assertSession(session);
-            const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+            const root = rootFor(session.scope.port);
             const result = await vscode.window.withProgress({
                 location:vscode.ProgressLocation.Notification, title:'Verified backup before MCU '+action.kind, cancellable:!external
             }, (_progress, token) => run(session, 'Backup and '+action.kind, () => protectMutation({
@@ -317,7 +335,7 @@ function registerFileRecovery(context, { connection, queue, getSelection, refres
     async function openFilesystemBackups() {
         try {
             if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before opening device backups.');
-            const root = path.join(context.globalStorageUri.fsPath, 'firmware-backups');
+            const root = rootFor(getSelection().port);
             await fs.promises.mkdir(root,{recursive:true,mode:0o700});
             await vscode.commands.executeCommand('revealFileInOS',vscode.Uri.file(root));
         } catch (error) {

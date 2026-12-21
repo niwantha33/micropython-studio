@@ -10,8 +10,7 @@ const SCHEME='mps-backup-preview';
 const MAX_OPEN=32;
 const icons={added:'$(diff-added)',removed:'$(diff-removed)',changed:'$(diff-modified)',unchanged:'$(check)'};
 
-function registerBackupBrowser(context, { restore } = {}) {
-    const root=path.join(context.globalStorageUri.fsPath,'firmware-backups');
+function registerBackupBrowser(context, { restore, getRoot = () => path.join(context.globalStorageUri.fsPath,'firmware-backups') } = {}) {
     const documents=new Map();
     let disposed=false,busy=false;
 
@@ -114,7 +113,7 @@ function registerBackupBrowser(context, { restore } = {}) {
         if (choice?.action==='metadata') await inspect('entry-metadata.txt',entry.path+'\n'+metadata(entry));
         if (choice?.action==='text' && await consentToView()) await inspect(path.posix.basename(entry.path),text);
     }
-    async function compare(first, second) {
+    async function compare(root, first, second) {
         const before=await loadBackup(root,first.id,first.digest);
         guard();
         const after=await loadBackup(root,second.id,second.digest);
@@ -168,6 +167,7 @@ function registerBackupBrowser(context, { restore } = {}) {
         busy=true;
         try {
             guard();
+            const root=getRoot();
             const inventory=await vscode.window.withProgress({
                 location:vscode.ProgressLocation.Notification,title:'Verifying local MCU backup history',cancellable:true
             },(_progress,token)=>listBackups(root,()=>{
@@ -208,11 +208,11 @@ function registerBackupBrowser(context, { restore } = {}) {
                     return;
                 }
                 const second=await chooseSnapshot(same,'Select second snapshot — changes are first → second');
-                if (second) await compare(first,second);
+                if (second) await compare(root,first,second);
                 return;
             }
             if (action.value==='restore-selective'||action.value==='restore-full') {
-                await restore(first,action.value==='restore-full'?'full':'selective');
+                await restore(first,action.value==='restore-full'?'full':'selective',root);
                 return;
             }
             const record=await loadBackup(root,first.id,first.digest);

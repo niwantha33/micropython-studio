@@ -1,4 +1,5 @@
 'use strict';
+const virtualFiles = require('./simulatorFileSession');
 
 const vscode = require('vscode');
 const path = require('path');
@@ -27,9 +28,9 @@ function registerFileCompare(context, { connection, queue, getSelection }) {
     const debug = vscode.debug.onDidStartDebugSession(invalidate);
 
     function assertSession(session) {
-        const scope = getSelection();
+        const scope = virtualFiles.selection(getSelection());
         if (disposed || !vscode.workspace.isTrusted || scope.firmware !== 'MicroPython' ||
-            !scope.port || /^(ws:|wss:|tcp:)/i.test(scope.port) ||
+            !virtualFiles.transferPort(scope.port) ||
             !connection.isConnected || !connection.daemonProcess ||
             connection.isSuspended || connection.isReconnecting ||
             connection.isScriptRunning || connection._foregroundPending ||

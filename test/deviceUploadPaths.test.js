@@ -95,7 +95,7 @@ suite('MicroPython upload source and destination paths', () => {
         assert.ok(ext.includes('folderRemotePath(folderPath, gDeviceCodeDir, deviceRoot)'));
         assert.ok(ext.includes('samePort(connectionManager.portName, gRemoteDevicePort)'));
         assert.ok(ext.includes('if (code !== 0)'));
-        assert.ok(ext.includes('await fileRecovery.protect(gRemoteDevicePort'));
+        assert.ok(ext.includes("await fileRecovery.protect(uploadPort,{kind:'upload',entries,virtualSession:uploadSession})"));
         assert.ok(ext.includes('await uploadFolderProtected('));
         assert.ok(!ext.includes('_runUploadQueued('));
         assert.ok(!ext.includes('const remoteFolder = isXBeeDevice() ? `/flash/${dest}` : `/${dest}`'));

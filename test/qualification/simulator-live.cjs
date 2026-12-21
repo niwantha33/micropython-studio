@@ -203,6 +203,45 @@ async function main() {
             const written = await repl.readUntil('\x04\x04>');
             assert.match(written, /MPS_VFS_WRITTEN 14/);
             assert.match(written, /MPS_VFS_CAPACITY [1-9][0-9]*/);
+            // Exercise production backup/mutation logic over the actual guest.
+            // The shim only adapts the raw REPL test client to the existing
+            // daemon interface; no synthetic filesystem or identity.
+            const virtualFiles = require('../../src/simulatorFileSession');
+            const disk = virtualFiles.diskFor('tcp:127.0.0.1:4444');
+            assert.ok(disk, 'Launcher did not publish owned virtual storage');
+            const connection = {
+                portName: 'tcp:127.0.0.1:4444', isConnected: true,
+                async runCodeSilently(code) {
+                    await repl.execute(code);
+                    const output = await repl.readUntil('\x04\x04>', 90000);
+                    return { stdout: output.slice(0, -3), stderr: '' };
+                }
+            };
+            await virtualFiles.probe(connection, connection.portName);
+            const guard = () => assert.strictEqual(virtualFiles.diskFor(connection.portName), disk);
+            const { collectUploads, protectMutation } = require('../../src/protectedFileMutation');
+            const { backupConnectedMcu } = require('../../src/fullMcuBackup');
+            const { restoreConnectedMcu } = require('../../src/fullMcuRestore');
+            const { readRemote } = require('../../src/liveDeviceProtocol');
+            const backupRoot = path.join(root, 'vfs-acceptance-backups');
+            const local = path.join(root, 'virtual-library.py');
+            fs.writeFileSync(local, 'value = 29018\n');
+            const upload = await protectMutation({ connection, root: backupRoot, guard,
+                action: {kind:'upload',entries:collectUploads([{local,remote:'/lib/mps_vfs_library.py'}])} });
+            assert.equal(upload.status, 'verified');
+            assert.equal((await readRemote(connection,'/lib/mps_vfs_library.py')).bytes.toString(), 'value = 29018\n');
+            const snapshot = await backupConnectedMcu({ connection,root:backupRoot,guard });
+            const renamed = await protectMutation({ connection,root:backupRoot,guard,
+                action:{kind:'rename',from:'/lib/mps_vfs_library.py',to:'/lib/mps_vfs_renamed.py'} });
+            assert.equal(renamed.status,'verified');
+            const restored = await restoreConnectedMcu({ connection,root:backupRoot,guard,
+                source:snapshot.record,selected:['/lib/mps_vfs_library.py'],confirm:async()=>true });
+            assert.equal(restored.status,'verified');
+            for (const remote of ['/lib/mps_vfs_library.py','/lib/mps_vfs_renamed.py']) {
+                assert.equal((await protectMutation({connection,root:backupRoot,guard,
+                    action:{kind:'delete',path:remote,recursive:false}})).status,'verified');
+            }
+            console.log('PASS: actual guest protected upload, readback, backup, rename, restore and delete');
         }
         await repl.execute('import time\nwhile True:\n print("MPS_RUN_A")\n time.sleep_ms(100)\n');
         await repl.readUntil('MPS_RUN_A');

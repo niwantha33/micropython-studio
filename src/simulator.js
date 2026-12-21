@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const net = require('net');
 const { adaptEsp32S3 } = require('./simulatorFirmware');
 const { PERSISTENT_TARGETS, preparePersistentFlash } = require('./simulatorStorage');
+const fileSession = require('./simulatorFileSession');
 const { DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 const { spawn, execFile } = require('./environmentUse');
 const { getVenvPythonPath, getVenvPythonPathFolder } = require('./commonFxn');
@@ -58,6 +59,7 @@ async function terminate(session) {
 function finishSession(session) {
     if (activeSession !== session || !session.startupDone ||
         (session.child && !session.closed)) return;
+    fileSession.clear(session);
     activeSession = null;
     if (session.runtimeDir) {
         try { fs.rmSync(session.runtimeDir, { recursive: true, force: true, maxRetries: 3 }); }
@@ -318,6 +320,7 @@ async function startSimulator(context, outputChannel, onConnect, onExit, targetI
     } catch (error) {
         if (session.cancelled) return false;
         session.cancelled = true;
+        fileSession.clear(session);
         session.controller.abort();
         await terminate(session);
         throw error;
@@ -420,6 +423,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
         let flash;
         if (persistent) {
             flash = preparePersistentFlash(context, target.id, assets.firmware.sha256, source);
+            session.persistentFlash = flash;
         } else {
             // The adapted S3 guest has no usable physical flash driver yet.
             // Keep its boot image disposable until native filesystem support is qualified.
@@ -464,6 +468,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     child.once('close', code => {
         if (visible()) outputChannel.appendLine('QEMU exited with code ' + code);
         session.closed = true;
+        fileSession.clear(session);
         session.controller.abort();
         resolveClose();
         if (!session.stopTask) finishSession(session);
@@ -480,6 +485,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     checkSession(session);
     if (await portAvailable()) throw new Error('QEMU did not open its simulator TCP port.');
     checkSession(session);
+    if (session.persistentFlash) fileSession.publish(target.id, session.persistentFlash, session);
     await onConnect?.('tcp:127.0.0.1:4444', signal);
     checkSession(session);
     session.connected = true;
@@ -492,6 +498,7 @@ function stopSimulator() {
     if (!session) return Promise.resolve(false);
     if (session.stopTask) return session.stopTask;
     session.cancelled = true;
+    fileSession.clear(session);
     session.controller.abort();
     // Cancel output immediately, but hold ownership through startup, callbacks,
     // process close and port release. Concurrent Stop calls share one result.

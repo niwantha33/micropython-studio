@@ -56,8 +56,8 @@ function validPath(value) {
         part !== '.' && part !== '..' && !/[. ]$/.test(part) &&
         !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
 }
-function uidDigest(uid) {
-    if (typeof uid !== 'string' || !/^(?:[a-f0-9]{2}){4,64}$/i.test(uid) || /^0+$/.test(uid)) throw new Error('Invalid MCU identity');
+function uidDigest(uid, allowVirtualUid = false) {
+    if (typeof uid !== 'string' || !/^(?:[a-f0-9]{2}){4,64}$/i.test(uid) || (!allowVirtualUid && /^0+$/.test(uid))) throw new Error('Invalid MCU identity');
     return hash(Buffer.from(uid,'hex'));
 }
 function validateEntries(entries) {
@@ -214,3 +214,4 @@ async function exportBackup(record,destination) {
     return root;
 }
 module.exports={parseSnapshot,validateEntries,validateRecord,readRecord,createBackup,journal,exportBackup,diffEntries,compareAfter,createVerifiedBackup,validPath,uidDigest,MAX_BYTES,MAX_ENTRIES};
+
