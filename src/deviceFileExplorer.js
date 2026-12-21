@@ -17,7 +17,7 @@ const pathMod = require('path');
 const { getVenvPythonPathFolder, getVenvPythonPath, redactDevicePort } = require('./commonFxn');
 const wsQueue = require('./wsQueue');
 const { isSafeDeviceEntryName, resolveDeviceDrivePath } = require('./pathSafety');
-const { samePort } = require('./devicePortSelection');
+const { samePort, isSimulatorPort } = require('./devicePortSelection');
 const { remoteJoin } = require('./deviceUploadPaths');
 const { createDeviceOperation } = require('./deviceOperationLog');
 
@@ -137,7 +137,8 @@ class DeviceFileExplorerProvider {
         this._isCircuitPython = isCircuitPython;
         this._cache.clear();
         if (this._treeView) {
-            this._treeView.title = isCircuitPython ? 'Device Files (CircuitPython)' : 'Device Files (MicroPython)';
+            this._treeView.title = isSimulatorPort(port) ? 'Device Files (Simulator)' :
+                isCircuitPython ? 'Device Files (CircuitPython)' : 'Device Files (MicroPython)';
         }
         this._onDidChangeTreeData.fire();
     }
@@ -722,3 +723,4 @@ module.exports = {
     uploadToDeviceFolder,
     newDeviceFolder
 };
+

@@ -7,6 +7,7 @@ const https = require('https');
 const crypto = require('crypto');
 const net = require('net');
 const { adaptEsp32S3 } = require('./simulatorFirmware');
+const { PERSISTENT_TARGETS, preparePersistentFlash } = require('./simulatorStorage');
 const { DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 const { spawn, execFile } = require('./environmentUse');
 const { getVenvPythonPath, getVenvPythonPathFolder } = require('./commonFxn');
@@ -414,16 +415,24 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
         args = [path.join(__dirname, 'picoSimulatorBridge.js'), target.id, firmwarePath];
     } else {
         if (!session.runtimeDir) session.runtimeDir = fs.mkdtempSync(path.join(binDir, 'sim-run-'));
-        const flash = path.join(session.runtimeDir, 'flash.bin');
         const source = fs.readFileSync(firmwarePath);
-        const image = target.id === 'esp32s3' ? adaptEsp32S3(source) : source;
-        const offset = target.id === 'esp32' ? 0x1000 : 0;
-        if (image.length > 4 * 1024 * 1024 - offset) throw new Error('Firmware exceeds flash size.');
-        const contents = Buffer.alloc(4 * 1024 * 1024, 0xff);
-        image.copy(contents, offset);
-        fs.writeFileSync(flash, contents);
+        const persistent = PERSISTENT_TARGETS.includes(target.id);
+        let flash;
+        if (persistent) {
+            flash = preparePersistentFlash(context, target.id, assets.firmware.sha256, source);
+        } else {
+            // The adapted S3 guest has no usable physical flash driver yet.
+            // Keep its boot image disposable until native filesystem support is qualified.
+            flash = path.join(session.runtimeDir, 'flash.bin');
+            const image = adaptEsp32S3(source);
+            if (image.length > 4 * 1024 * 1024) throw new Error('Firmware exceeds flash size.');
+            const contents = Buffer.alloc(4 * 1024 * 1024, 0xff);
+            image.copy(contents);
+            fs.writeFileSync(flash, contents);
+        }
         args = ['-display', 'none', '-monitor', 'none', '-serial', 'tcp:127.0.0.1:4444,server,nowait',
-            '-machine', target.id, '-drive', 'file=' + flash.replace(/,/g, ',,') + ',if=mtd,format=raw'];
+            '-machine', target.id, '-drive', 'file=' + flash.replace(/,/g, ',,') + ',if=mtd,format=raw' +
+                (persistent ? ',cache=writethrough' : '')];
         if (target.id === 'esp32c3') args.push('-icount', '3');
         if (target.id === 'esp32s3') args.push('-m', '4M');
         if (assets.qemu.library && process.platform === 'linux') {
@@ -509,3 +518,4 @@ function simulatorState() {
 }
 
 module.exports = { startSimulator, stopSimulator, simulatorState, verifySha256, loadVerifiedManifest };
+

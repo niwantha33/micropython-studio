@@ -577,7 +577,7 @@ function updateSimulatorButton(state) {
     if (state !== 'idle') {
         simulatorButton.text = state === 'starting' ? '$(sync~spin) Starting Sim' :
             state === 'stopping' ? '$(sync~spin) Stopping Sim' : '$(check) Sim Active';
-        simulatorButton.tooltip = 'Stop QEMU MicroPython Simulator (Warning: Simulator filesystem is read-only)';
+        simulatorButton.tooltip = 'Stop MicroPython Simulator';
         simulatorButton.command = 'micropython-ide.stopSimulator';
         simulatorButton.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
     } else {
@@ -860,6 +860,18 @@ function activate(context) {
                     cancellable: false
                 },
                 async (progress) => {
+                    if (simulatorState() !== 'idle') {
+                        // Refresh must never silently replace an owned virtual port with USB.
+                        if (simulatorState() !== 'running' || !require('./devicePortSelection').isSimulatorPort(gRemoteDevicePort)) {
+                            vscode.window.showWarningMessage('Wait for the simulator to finish starting or stopping.');
+                            return;
+                        }
+                        progress.report({ message: 'Refreshing simulator files…' });
+                        const opened = await vscode.commands.executeCommand('micropython-ide.openShell');
+                        if (opened && simulatorState() === 'running' && require('./devicePortSelection').isSimulatorPort(gRemoteDevicePort))
+                            deviceFileExplorer?.refresh();
+                        return;
+                    }
                     progress.report({ message: '[1/2] Finding your board…' });
                     const comValues = await getValidDevicePort(resource);
                     gRemoteDevicePort = comValues[0];
@@ -1326,7 +1338,7 @@ function activate(context) {
                 return;
             }
             if (gRemoteDevicePort.startsWith('tcp:')) {
-                vscode.window.showWarningMessage('Simulator filesystem is read-only. Use Run MCU instead.');
+                vscode.window.showWarningMessage('Device file writes are not qualified for this simulator. Use Run MCU instead.');
                 return;
             }
             const operation = createDeviceOperation(outputChannel, 'File upload', filePath);
@@ -1383,7 +1395,7 @@ function activate(context) {
                 return;
             }
             if (gRemoteDevicePort.startsWith('tcp:')) {
-                vscode.window.showWarningMessage('Simulator filesystem is read-only. Use Run MCU instead.');
+                vscode.window.showWarningMessage('Device file writes are not qualified for this simulator. Use Run MCU instead.');
                 return;
             }
             const operation = createDeviceOperation(outputChannel, 'Folder upload', folderPath);
@@ -1443,7 +1455,7 @@ function activate(context) {
                 return;
             }
             if (gRemoteDevicePort.startsWith('tcp:')) {
-                vscode.window.showWarningMessage('Simulator filesystem is read-only. Use Run MCU instead.');
+                vscode.window.showWarningMessage('Device file writes are not qualified for this simulator. Use Run MCU instead.');
                 return;
             }
             const operation = createDeviceOperation(outputChannel, 'Project upload', gDeviceCodeDir);
@@ -2211,7 +2223,7 @@ function activate(context) {
                 } else {
                     if (gRemoteDevicePort && gRemoteDevicePort.startsWith('tcp:')) {
                         vscode.window.showWarningMessage(
-                            'Cannot install packages directly on the simulator because the emulated device\'s filesystem is read-only. ' +
+                            'Package installation is not yet qualified for this simulator. ' +
                             'Please install package libraries locally in a "lib/" folder inside your workspace instead.'
                         );
                         return;

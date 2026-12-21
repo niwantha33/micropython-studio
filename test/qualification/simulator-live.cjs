@@ -171,7 +171,7 @@ async function main() {
         }
         await assertPortFree();
         const output = { append() {}, appendLine() {} };
-        const start = () => simulator.startSimulator({ extensionPath: root }, output, undefined, undefined, targetId);
+        const start = () => simulator.startSimulator({ extensionPath: root, storageUri: { fsPath: path.join(root, 'workspace-storage') } }, output, undefined, undefined, targetId);
         const first = start();
         assert.equal(await start(), false, 'Duplicate Start was accepted');
         assert.equal(await first, true, 'Cold simulator startup failed');
@@ -187,6 +187,23 @@ async function main() {
         assert.ok(result.includes(identities[targetId] || targetId), 'Firmware machine identity mismatch: ' + result);
         assert.match(result, /micropython\r?\n[^\r\n]+\r?\n42\r?\n/);
         console.log('PASS: ' + (localArchive || seed ? 'preseeded assets' : 'cold download') + ', verified QEMU, real MicroPython raw REPL');
+        // Opt-in qualification for native writable flash. This must not pass
+        // when the guest has no filesystem or the host recreates the image.
+        const qualifyVfs = process.env.MPS_QUALIFY_VFS === '1';
+        if (qualifyVfs) {
+            assert.ok(['esp32', 'esp32c3'].includes(targetId), 'Native persistent VFS is not qualified for ' + targetId);
+            await repl.execute([
+                'import os',
+                'with open("/mps_vfs_probe.py", "w") as f:',
+                ' f.write("value = 29017\\n")',
+                'os.sync()',
+                'print("MPS_VFS_WRITTEN", os.stat("/mps_vfs_probe.py")[6])',
+                'print("MPS_VFS_CAPACITY", os.statvfs("/")[2])'
+            ].join('\n'));
+            const written = await repl.readUntil('\x04\x04>');
+            assert.match(written, /MPS_VFS_WRITTEN 14/);
+            assert.match(written, /MPS_VFS_CAPACITY [1-9][0-9]*/);
+        }
         await repl.execute('import time\nwhile True:\n print("MPS_RUN_A")\n time.sleep_ms(100)\n');
         await repl.readUntil('MPS_RUN_A');
         const stop = simulator.stopSimulator();
@@ -206,6 +223,13 @@ async function main() {
         const next = await repl.readUntil('\x04\x04>');
         assert.match(next, /MPS_RUN_B/);
         assert.doesNotMatch(repl.received.toString('utf8'), /MPS_RUN_A/);
+        if (qualifyVfs) {
+            await repl.execute('import mps_vfs_probe; print("MPS_VFS_PERSISTED", mps_vfs_probe.value)');
+            assert.match(await repl.readUntil('\x04\x04>'), /MPS_VFS_PERSISTED 29017/);
+            await repl.execute('import os; os.remove("/mps_vfs_probe.py"); os.sync(); print("MPS_VFS_REMOVED")');
+            assert.match(await repl.readUntil('\x04\x04>'), /MPS_VFS_REMOVED/);
+            console.log('PASS: guest filesystem write, capacity, restart/import and removal');
+        }
         socket.destroy();
         socket = null;
         console.log('PASS: verified warm restart, B output without stale A');
