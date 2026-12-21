@@ -4,9 +4,38 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { RP2040, RP2350 } = require('../src/vendor/rp2350js.cjs');
-const { attachPersistentFlash, romFlashFunctions } = require('../src/picoFlash');
+const { attachPersistentFlash, romFlashFunctions, discardPico2Uf2Padding } = require('../src/picoFlash');
 
 suite('Pico persistent NOR flash', () => {
+    test('Pico 2 absolute-family UF2 padding is not persistent application flash', () => {
+        const chip = new RP2350({coreArch: 'arm'});
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pico2-uf2-'));
+        const context = {storageUri: {fsPath: root}};
+        const marker = Buffer.alloc(512);
+        const words = [0x0a324655, 0x9e5d5157, 0xa000, 0x10ffff00,
+            256, 0, 2, 0xe48bff57];
+        words.forEach((word, i) => marker.writeUInt32LE(word, i * 4));
+        marker.fill(0xef, 32, 288);
+        marker.writeUInt32LE(0x0ab16f30, 508);
+        const offset = 0xffff00;
+        chip.flash.fill(0xef, offset, offset + 256);
+        try {
+            const invalid = Buffer.from(marker);
+            invalid.writeUInt32LE(0xe48bff59, 28);
+            discardPico2Uf2Padding(chip, 'rp2350', invalid);
+            assert.throws(() => attachPersistentFlash(chip, 'rp2350', context, 'c'.repeat(64)), /capacity/);
+            discardPico2Uf2Padding(chip, 'rp2040', marker);
+            assert.strictEqual(chip.flash[offset], 0xef);
+            discardPico2Uf2Padding(chip, 'rp2350', marker);
+            assert.strictEqual(chip.flash[offset], 0xff);
+            chip.flash[0x400000] = 0x42;
+            assert.throws(() => attachPersistentFlash(chip, 'rp2350', context, 'c'.repeat(64)), /capacity/);
+            chip.flash[0x400000] = 0xff;
+            const disk = attachPersistentFlash(chip, 'rp2350', context, 'c'.repeat(64));
+            try { assert.strictEqual(fs.statSync(disk.file).size, 4 * 1024 * 1024); }
+            finally { disk.close(); }
+        } finally { fs.rmSync(root, {recursive:true,force:true}); }
+    });
     for (const target of ['rp2040', 'rp2350']) {
         const create = () => target === 'rp2040' ? new RP2040() : new RP2350({coreArch: 'arm'});
         const size = (target === 'rp2040' ? 2 : 4) * 1024 * 1024;

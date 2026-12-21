@@ -64,7 +64,8 @@ function fixture() {
         './commonFxn': { getVenvPythonPathFolder() {}, getVenvPythonPath() { return 'python'; } },
         './wsQueue': queue, './connectionManager': manager,
         './pathSafety': {}, './devicePortSelection': ports,
-        './deviceUploadPaths': {}, './deviceOperationLog': {}
+        './deviceUploadPaths': {}, './deviceOperationLog': {},
+        './simulatorFileSession': require('../src/simulatorFileSession')
     });
     return { queue, manager, calls, explorer, shown, errors, lifecycle,
         setLock(value) { lock = value; }, reservation, backendCalls() { return backendCalls; } };

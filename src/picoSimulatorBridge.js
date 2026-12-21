@@ -6,14 +6,16 @@ const net = require('net');
 const fs = require('fs');
 const crypto = require('crypto');
 const { RP2040, RP2350, USBCDC } = require('./vendor/rp2350js.cjs');
-const { attachPersistentFlash } = require('./picoFlash');
+const { attachPersistentFlash, discardPico2Uf2Padding } = require('./picoFlash');
 const [target, firmware, storageRoot, firmwareHash] = process.argv.slice(2);
 if (!['rp2040', 'rp2350'].includes(target) || !firmware || !storageRoot || !firmwareHash) process.exit(2);
-if (crypto.createHash('sha256').update(fs.readFileSync(firmware)).digest('hex') !== firmwareHash)
+const image = fs.readFileSync(firmware);
+if (crypto.createHash('sha256').update(image).digest('hex') !== firmwareHash)
     throw new Error('Pico firmware checksum mismatch');
 const chip = target === 'rp2040' ? new RP2040() : new RP2350({ coreArch: 'arm' });
 chip.logger = { log() {}, error() {}, warn() {}, info() {}, debug() {}, trace() {}, write() {} };
 chip.loadFirmware(firmware, { initChip: false });
+discardPico2Uf2Padding(chip, target, image);
 const cdc = new USBCDC(chip.usbCtrl);
 let client = null;
 let ready = false;

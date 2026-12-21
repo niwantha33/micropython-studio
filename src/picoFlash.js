@@ -36,6 +36,30 @@ function romFlashFunctions(chip, target) {
     return result;
 }
 
+// Pico 2's official UF2 starts with an RP2350 absolute-family erratum
+// padding block. It is intended for the UF2 bootloader, not the board's
+// 4 MiB application flash. The emulator's generic loader copies it into
+// its 16 MiB backing array. Discard only this exact marker; all other
+// out-of-capacity data still fails the persistent-flash size guard.
+function discardPico2Uf2Padding(chip, target, image) {
+    const address = 0x10ffff00;
+    const offset = address - FLASH_BASE;
+    if (target !== 'rp2350' || image.length < 512 ||
+        image.readUInt32LE(0) !== 0x0a324655 ||
+        image.readUInt32LE(4) !== 0x9e5d5157 ||
+        image.readUInt32LE(8) !== 0xa000 ||
+        image.readUInt32LE(12) !== address ||
+        image.readUInt32LE(16) !== 256 ||
+        image.readUInt32LE(20) !== 0 ||
+        image.readUInt32LE(24) !== 2 ||
+        image.readUInt32LE(28) !== 0xe48bff57 ||
+        image.readUInt32LE(508) !== 0x0ab16f30 ||
+        !image.subarray(32, 288).every(byte => byte === 0xef) ||
+        !chip.flash.subarray(offset, offset + 256).every(byte => byte === 0xef) ||
+        chip.flash.length < offset + 256) return;
+    chip.flash.fill(0xff, offset, offset + 256);
+}
+
 function attachPersistentFlash(chip, target, context, firmwareHash) {
     if (!['rp2040', 'rp2350'].includes(target)) throw new Error('Invalid Pico flash target');
     const size = (target === 'rp2040' ? 2 : 4) * 1024 * 1024;
@@ -108,4 +132,4 @@ function attachPersistentFlash(chip, target, context, firmwareHash) {
         fs.closeSync(fd);
     } };
 }
-module.exports = { attachPersistentFlash, romFlashFunctions };
+module.exports = { attachPersistentFlash, romFlashFunctions, discardPico2Uf2Padding };
