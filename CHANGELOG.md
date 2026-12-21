@@ -4,6 +4,13 @@ All notable changes to the "micropython-studio" extension will be documented in 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [2.8.2]
+
+### Fixed
+- SIM-01–SIM-07: serialize simulator startup and shutdown, suppress stale output and callbacks, cancel pending startup, wait for confirmed process closure, reject occupied TCP port 4444 and prevent late connection completion from overriding Stop.
+- Restore the previous device selection on simulator exit and ignore queued file listings from obsolete selections.
+- Preserve the verified simulator asset manifest gate; this release does not enable unqualified QEMU assets.
+
 ## [2.8.0] — Release candidate (not yet published)
 
 ### Important upgrade instructions for existing users

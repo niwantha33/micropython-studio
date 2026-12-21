@@ -112,6 +112,7 @@ class DeviceFileExplorerProvider {
         this._onDidChangeTreeData = new vscode.EventEmitter();
         this.onDidChangeTreeData = this._onDidChangeTreeData.event;
         this._port = null;
+        this._selectionGeneration = 0;
         this._cache = new Map(); // cache directory listings
     }
 
@@ -130,6 +131,7 @@ class DeviceFileExplorerProvider {
      * @param {boolean} isCircuitPython
      */
     setPort(port, deviceCodeDir = null, isCircuitPython = false) {
+        this._selectionGeneration++;
         this._port = port;
         this._deviceCodeDir = deviceCodeDir;
         this._isCircuitPython = isCircuitPython;
@@ -241,11 +243,16 @@ class DeviceFileExplorerProvider {
             }
         }
 
+        const port = this._port;
+        const generation = this._selectionGeneration;
+        const isCurrent = () => generation === this._selectionGeneration;
         const lsOp = async () => {
+            if (!isCurrent()) return [];
             const connectionManager = require('./connectionManager');
-            if (canUseSharedSerial(connectionManager, this._port)) {
+            if (canUseSharedSerial(connectionManager, port)) {
                 try {
                     const stdout = await connectionManager.listDir(dirPath);
+                    if (!isCurrent()) return [];
                     const items = this._parseListOutput(stdout, dirPath);
                     this._cache.set(dirPath, items);
                     return items;
@@ -258,12 +265,13 @@ class DeviceFileExplorerProvider {
             }
 
             const scriptPath = pathMod.join(__dirname, 'mps_backend.py');
-            const args = [scriptPath, "--python", venvPython, "ls", "--port", this._port, "--path", dirPath];
+            const args = [scriptPath, "--python", venvPython, "ls", "--port", port, "--path", dirPath];
 
             let attempts = 0;
             const maxAttempts = 3;
 
             while (attempts < maxAttempts) {
+                if (!isCurrent()) return [];
                 const result = await new Promise((resolve) => {
                     backendExec(venvPython, args, { timeout: 15000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
                         if (error) {
@@ -279,6 +287,7 @@ class DeviceFileExplorerProvider {
                     });
                 });
 
+                if (!isCurrent()) return [];
                 if (result.success) {
                     const items = this._parseListOutput(result.stdout, dirPath);
                     if (items.length === 0 && result.stdout.trim().length > 0) {
@@ -302,7 +311,7 @@ class DeviceFileExplorerProvider {
             }
         };
 
-        return wsQueue.run(lsOp, 'List Files', true, this._port);
+        return wsQueue.run(lsOp, 'List Files', true, port);
     }
 
     /**
