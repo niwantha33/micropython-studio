@@ -42,6 +42,7 @@ const { fileRemotePath, folderRemotePath, countLocalUploadFiles } = require('./d
 const { createDeviceOperation } = require('./deviceOperationLog');
 const { openWebReplTerminal } = require('./webreplBridge.js');
 const { startSimulator, stopSimulator } = require('./simulator');
+const { registerVirtualHardwareLab } = require('./virtualHardwareLab');
 
 // Firmware downloads are now deliberate browser actions to board-specific CI artifacts.
 // Never automatically flash an unvalidated debugger firmware or overwrite device files.
@@ -1954,6 +1955,8 @@ function activate(context) {
         }),
         vscode.commands.registerCommand('micropython-ide.openMemoryAnalyzer', () => memoryAnalyzer.open())
     );
+
+    registerVirtualHardwareLab(context);
 
     // Start QEMU Simulator
     context.subscriptions.push(

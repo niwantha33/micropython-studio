@@ -58,7 +58,8 @@ const groups = {
         "runThisScriptOnMcuConsole",
         "stopRun",
         "startSimulator",
-        "stopSimulator"
+        "stopSimulator",
+        "openVirtualHardwareLab"
     ],
     "Debug & Runtime": [
         "startDebug",

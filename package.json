@@ -443,6 +443,12 @@
         "icon": "$(play-circle)"
       },
       {
+        "command": "micropython-ide.openVirtualHardwareLab",
+        "title": "MicroPython: Virtual Hardware Lab",
+        "category": "MicroPython Studio",
+        "icon": "$(circuit-board)"
+      },
+      {
         "command": "micropython-ide.stopSimulator",
         "title": "MicroPython: Stop Emulated Simulator",
         "category": "MicroPython Studio",

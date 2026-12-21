@@ -386,6 +386,21 @@
       "critical": true
     },
     {
+      "id": "VHL",
+      "name": "Virtual Hardware Lab LED preview and telemetry adapter",
+      "python": [],
+      "js": [
+        "virtualHardwareLab.test.js"
+      ],
+      "paths": [
+        "src/virtualHardwareLab.js",
+        "src/virtualHardwareLabCore.js",
+        "resource/virtual-hardware-lab/lab.js",
+        "resource/virtual-hardware-lab/lab.css"
+      ],
+      "critical": false
+    },
+    {
       "id": "QUAL",
       "name": "Qualification infrastructure",
       "python": [
