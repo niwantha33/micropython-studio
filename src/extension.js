@@ -2010,6 +2010,7 @@ function activate(context) {
                 return false;
             }
             const previousPort = gRemoteDevicePort;
+            const previousFirmware = gDeviceFirmware;
             let simulatorPort;
             updateSimulatorButton('starting');
             try {
@@ -2018,19 +2019,27 @@ function activate(context) {
                     // Simulator ports are temporary. Never replace saved USB COM.
                     simulatorPort = newPort;
                     gRemoteDevicePort = newPort;
+                    gDeviceFirmware = 'MicroPython';
                     fileSyncController?.selectionChanged();
                     fileRecovery?.selectionChanged();
                     updateDeviceStatusBar();
+                    updateRunTargetButton();
                     deviceFileExplorer?.setPort(newPort, gDeviceCodeDir, false);
                     updateSimulatorButton('running');
                 }, () => {
-                    if (simulatorPort) cancelSimulatorRun();
+                    if (simulatorPort) {
+                        cancelSimulatorRun();
+                        if (samePort(connectionManager.portName, simulatorPort))
+                            void connectionManager.disconnect().catch(error => console.warn('Simulator Shell disconnect:', error.message));
+                    }
                     // Restore only the selection this simulator owned.
                     if (simulatorPort && gRemoteDevicePort === simulatorPort) {
                         gRemoteDevicePort = previousPort;
+                        gDeviceFirmware = previousFirmware;
                         fileSyncController?.selectionChanged();
                         fileRecovery?.selectionChanged();
                         updateDeviceStatusBar();
+                        updateRunTargetButton();
                         const isCp = gDeviceFirmware === 'CircuitPython';
                         deviceFileExplorer?.setPort(gRemoteDevicePort, gDeviceCodeDir, isCp);
                     }
@@ -2052,6 +2061,8 @@ function activate(context) {
             try {
                 cancelSimulatorRun();
                 const owner = runLifecycle.active;
+                if (require('./devicePortSelection').isSimulatorPort(connectionManager.portName))
+                    await connectionManager.disconnect();
                 const stopped = await stopSimulator();
                 if (owner?.port === 'tcp:127.0.0.1:4444') await owner.done;
                 return stopped;

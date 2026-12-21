@@ -20,21 +20,21 @@
   },
   "firmware": {
     "bundled": "qemu/firmware.elf",
-    "sha256": "881631b3bc92a974b0fa6459fec09dae6c3db42b76099cdd09b5ecd5651e7c2a",
+    "sha256": "39d41868537d546f1ff83020cf6ab131499be10031080e2ead27a718728e2e06",
     "sourceCommit": "a129b2fba1a3348088c94d0462eef16d20874dea"
   },
   "targets": {
     "mps2-an386": {
       "firmware": {
         "bundled": "qemu/mps2-an386.elf",
-        "sha256": "cffda9a23879b749e43b5904bf67482580ce863caef249138748951b464efed6",
+        "sha256": "0925fbbc833a9dd56764a3e6a2b40c955a802531c40329772373f2c414d9ef50",
         "sourceCommit": "a129b2fba1a3348088c94d0462eef16d20874dea"
       }
     },
     "mps2-an500": {
       "firmware": {
         "bundled": "qemu/mps2-an500.elf",
-        "sha256": "8dbe1976905e8a4211a65bb659977c94ffc04125f52c5e215443bb18b0f1a503",
+        "sha256": "28a217b763e8519cf4cf2cfbb592d6e51ae03bb9340b37bcd24a0aeaf1e7e7e2",
         "sourceCommit": "a129b2fba1a3348088c94d0462eef16d20874dea"
       }
     },

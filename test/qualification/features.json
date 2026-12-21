@@ -387,6 +387,10 @@
         "src/simulatorTargets.js",
         "src/picoSimulatorBridge.js",
         "src/simulatorFirmware.js",
+        "src/simulatorSerial.py",
+        "src/deviceTerminal.js",
+        "test/qualification/simulator-shell.cjs",
+        "scripts/qemu-boards/console-interrupt.patch",
         "src/vendor/rp2350js.cjs",
         "src/safe_extract.py",
         "test/qualification/simulator-matrix.cjs"

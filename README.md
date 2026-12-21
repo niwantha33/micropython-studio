@@ -519,7 +519,8 @@ The optional clean-checkout gate refuses staged, modified or untracked files bef
 
 Use **MicroPython: Select Simulator Target** in the Command Palette, then
 **MicroPython: Start Emulated Simulator**. Stop the simulator before changing
-targets.
+targets. Open **Shell** after starting to use the interactive MicroPython
+`>>>` prompt. Run and Stop share the same console connection.
 
 | Target | Backend | Status |
 |--------|---------|--------|

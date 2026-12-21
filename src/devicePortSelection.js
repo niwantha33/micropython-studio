@@ -12,10 +12,14 @@ function normalizeSerialPort(port) {
     return com ? 'COM' + com[1] : value;
 }
 
+function isSimulatorPort(port) {
+    return typeof port === 'string' && port.trim().toLowerCase() === 'tcp:127.0.0.1:4444';
+}
+
 function isSavedUsbPort(port) {
     return typeof port === 'string' && port.trim() !== '' &&
         port.trim().toUpperCase() !== 'NOT_SET' &&
-        !/^wss?:/i.test(port.trim());
+        !/^(?:wss?|tcp):/i.test(port.trim());
 }
 
 function samePort(a, b) {
@@ -31,4 +35,4 @@ function selectConfiguredPort(savedPort, connectedDevices) {
     return { port: live ? normalizeSerialPort(live.port) : normalized, present: Boolean(live) };
 }
 
-module.exports = { normalizeSerialPort, isSavedUsbPort, samePort, selectConfiguredPort };
+module.exports = { isSimulatorPort, normalizeSerialPort, isSavedUsbPort, samePort, selectConfiguredPort };

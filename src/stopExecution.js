@@ -1,13 +1,13 @@
 'use strict';
 
 const connectionManager = require('./connectionManager');
-const { samePort, isSavedUsbPort, normalizeSerialPort } = require('./devicePortSelection');
+const { samePort, isSavedUsbPort, isSimulatorPort, normalizeSerialPort } = require('./devicePortSelection');
 const { getDebugExecutionState } = require('./debugExecutionState');
 
 let pendingStop;
 
 async function stopExecution(replPort) {
-    if (!isSavedUsbPort(replPort)) throw new Error('Select the board’s USB port first.');
+    if (!isSavedUsbPort(replPort) && !isSimulatorPort(replPort)) throw new Error('Select a board or simulator first.');
     if (pendingStop) {
         if (samePort(pendingStop.port, replPort)) return pendingStop.task;
         throw new Error('Wait for Stop to finish on the other board.');
@@ -49,7 +49,7 @@ async function interruptAndConfirm(replPort) {
 // is interrupted in place. Never switch a different live port implicitly.
 async function ensureStopped(replPort, options = {}) {
     replPort = normalizeSerialPort(replPort);
-    if (!isSavedUsbPort(replPort)) throw new Error('Select the board’s USB port first.');
+    if (!isSavedUsbPort(replPort) && !isSimulatorPort(replPort)) throw new Error('Select a board or simulator first.');
     if (connectionManager.isSuspended || connectionManager.isReconnecting)
         throw new Error('Wait for the transfer or reconnect to finish. Then press Stop again.');
     if (connectionManager.isConnected || connectionManager.daemonProcess) {

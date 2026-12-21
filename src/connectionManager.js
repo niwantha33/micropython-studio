@@ -93,6 +93,8 @@ class ConnectionManager extends EventEmitter {
     async connect(portName, baudRate = 115200, options = {}) {
         if (require('./firmwareOperation').isSerialReservedForFirmware()) throw new Error('Wait for ESP firmware operation to finish.');
         assertAvailable();
+        if (/^tcp:/i.test(String(portName || '').trim()) && !require('./devicePortSelection').isSimulatorPort(portName))
+            throw new Error('Only the Studio simulator loopback port is supported.');
         if (/^wss?:/i.test(String(portName || '').trim())) {
             throw new Error('WebREPL is not a serial port. Open the WebREPL console instead.');
         }

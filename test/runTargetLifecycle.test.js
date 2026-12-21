@@ -53,6 +53,8 @@ suite('Run target selection and extension shutdown', () => {
         assert.ok(!wifi.host && !wifi.direct);
         const sim=runTargetPolicy({port:'tcp:localhost:1234',firmware:'MicroPython'});
         assert.ok(sim.run && !sim.shell && !sim.direct);
+        const studioSim=runTargetPolicy({port:'tcp:127.0.0.1:4444',firmware:'MicroPython',codeDir:'C:\\'});
+        assert.ok(studioSim.run && studioSim.shell && studioSim.direct && !studioSim.host);
         const cp=runTargetPolicy({port:'COM7',firmware:'CircuitPython'});
         assert.ok(cp.run && !cp.shell && !cp.host && !cp.direct);
         assert.ok(!runTargetPolicy({port:'NOT_SET'}).run);

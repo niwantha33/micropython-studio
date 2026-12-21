@@ -202,6 +202,8 @@ async function main() {
         socket = null;
         console.log('PASS: verified warm restart, B output without stale A');
 
+        await require('./simulator-shell.cjs').qualifyShell(ROOT, python);
+
         // Exercise the same Python command used by Studio's Run action.
         const script = path.join(root, 'main.py');
         const backendArgs = [path.join(ROOT, 'src', 'mps_backend.py'), '--python', python,

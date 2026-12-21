@@ -171,7 +171,7 @@ suite('Interactive Shell output through the real terminal controller', () => {
         manager.connect = async () => { throw Error('COM unavailable'); };
         await assert.rejects(module.exports.openDeviceTerminal({},'COM7'),/COM unavailable/);
         terminal.dispose();
-        await assert.rejects(module.exports.openDeviceTerminal({},'tcp:localhost:1234'),/USB or WebREPL/);
+        await assert.rejects(module.exports.openDeviceTerminal({},'tcp:localhost:1234'),/USB, WebREPL or simulator/);
         assert.strictEqual(manager.listenerCount('data'),0);
     });
 });

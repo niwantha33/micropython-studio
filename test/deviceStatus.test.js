@@ -24,6 +24,12 @@ suite('UI03 device lifecycle status', () => {
         assert.strictEqual(state({ ...live, _runCodeRequests: new Map([[1, {}]]) }).state, 'busy');
         assert.strictEqual(state(live).state, 'connected');
     });
+    test('simulator status requires a matching live daemon', () => {
+        const port = 'tcp:127.0.0.1:4444';
+        assert.strictEqual(state({}, { port }).state, 'offline');
+        assert.strictEqual(state({ ...live, portName: port }, { port }).state, 'connected');
+        assert.strictEqual(state({ ...live, portName: port, isScriptRunning: true }, { port }).state, 'running');
+    });
     test('nonserial transport never invents liveness or exposes credentials', () => {
         for (const port of ['ws:192.168.1.2,secret', 'wss:host,secret', 'tcp:localhost:4444', 'custom:secret']) {
             const result = state(live, { port });

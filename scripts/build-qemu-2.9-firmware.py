@@ -21,6 +21,9 @@ def main():
         raise SystemExit("Wrong upstream MicroPython commit")
     if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=source, text=True).strip():
         raise SystemExit("Supply a clean, disposable source checkout")
+    patch = pathlib.Path(__file__).resolve().parent / "qemu-boards/console-interrupt.patch"
+    subprocess.run(["git", "apply", "--unidiff-zero", "--check", str(patch)], cwd=source, check=True)
+    subprocess.run(["git", "apply", "--unidiff-zero", str(patch)], cwd=source, check=True)
     startup = source / "ports/qemu/mcu/arm/startup.c"
     text = startup.read_text(encoding="utf-8")
     for old, new in [

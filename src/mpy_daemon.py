@@ -146,6 +146,7 @@ def _usb_identity(port):
 class MpyDaemon:
     def __init__(self, port: str, baudrate: int = 115200, shared_serial=False):
         self.port = port
+        self.is_simulator = port == "tcp:127.0.0.1:4444"
         self.baudrate = baudrate
         self.shared_serial = shared_serial is True
         self._connected_identity = None
@@ -272,6 +273,9 @@ class MpyDaemon:
 
     def _open_passive_serial(self):
         """Do not pulse reset lines on native Espressif USB or shared serial."""
+        if self.is_simulator:
+            self.serial.open()
+            return
         self.serial.dtr = False
         self.serial.rts = False
         self.serial.open()
@@ -356,14 +360,22 @@ class MpyDaemon:
             sys.exit(1)
         try:
             # We explicitly disable DTR/RTS on connect to avoid unwanted reset
-            self.serial = serial.Serial()
-            self.serial.port = self.port
+            if self.is_simulator:
+                if self.shared_serial:
+                    raise ValueError("Simulator does not support shared USB debugging")
+                from simulatorSerial import SimulatorSerial
+                self.serial = SimulatorSerial()
+            else:
+                if self.port.lower().startswith("tcp:"):
+                    raise ValueError("Only the Studio simulator loopback port is supported")
+                self.serial = serial.Serial()
+                self.serial.port = self.port
             self.serial.baudrate = self.baudrate
             self.serial.timeout = 0.1
             self.serial.write_timeout = 1.0
             self.serial.exclusive = True
             
-            self._connected_identity = _usb_identity(self.port)
+            self._connected_identity = None if self.is_simulator else _usb_identity(self.port)
             self._open_passive_serial()
             initial_tail = self._initial_idle_repl() or b""
 
@@ -452,6 +464,14 @@ class MpyDaemon:
     def _try_reconnect(self, retries=50, delay=0.1) -> bool:
         """Tries to reopen the serial port after a transient disconnect (e.g. USB CDC reboot)."""
         if self.shared_serial:
+            return False
+        if self.is_simulator:
+            self.running = False
+            self.send_event("transport_lost", {"message": "Simulator console disconnected. Restart the simulator or reopen Shell."})
+            try:
+                self.serial.close()
+            except OSError:
+                pass
             return False
         with self._lock:
             # RX recovery may have been queued before a suspend took the lock.

@@ -84,6 +84,12 @@ targets with the production launcher. The full qualification invokes this
 matrix. Port 4444 must be free and Studio's Python dependencies installed.
 Set `MPS_QEMU_TARGET` when running `simulator-live.cjs` to test one target.
 
+The interactive Shell uses the Studio daemon over the loopback simulator
+console. Run, Ctrl+C, Stop and reconnect are covered by the live matrix.
+Cortex-M firmware polls UART at VM branch boundaries to deliver Ctrl+C.
+The reproducible source patch is in `scripts/qemu-boards/console-interrupt.patch`.
+Native code that does not return to the VM cannot be interrupted by that poll.
+
 The Pico emulator runs in an isolated Node process and exposes the guest USB
 CDC REPL over loopback. The bundled rp2350js 2.0.1 CommonJS build was produced
 with esbuild 0.25.12 from `rp2350js/dist/cjs/index.js` using

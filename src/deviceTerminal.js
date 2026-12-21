@@ -25,8 +25,8 @@ function terminalNotice(message) {
  */
 async function openDeviceTerminal(_context, devicePort) {
     const transport = require('./deviceStatusModel').transportOf(devicePort);
-    if (!['serial','wireless'].includes(transport))
-        throw new Error('Select a USB or WebREPL port first.');
+    if (!['serial','wireless'].includes(transport) && !require('./devicePortSelection').isSimulatorPort(devicePort))
+        throw new Error('Select a USB, WebREPL or simulator port first.');
 
     // WebREPL is a network protocol, never a pyserial port. Reuse the
     // WebREPL panel rather than leaking its credential-bearing address to PTY logs.
@@ -151,7 +151,7 @@ async function openDeviceTerminal(_context, devicePort) {
         onDidWrite: emitter.event,
         open: () => {
             ptyReady = true;
-            emit(terminalNotice(`Opening REPL on ${devicePort} (first connection stops startup code; no reset).`));
+            emit(terminalNotice(`Opening REPL on ${transport === 'simulator' ? 'simulator' : devicePort} (first connection stops startup code; no reset).`));
             if (pendingOutput) { emitter.fire(pendingOutput); pendingOutput = ''; }
             onDebugState(getDebugExecutionState());
             if (connectionManager.isConnected && ownsPort()) {
