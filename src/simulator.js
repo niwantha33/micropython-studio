@@ -6,6 +6,7 @@ const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
 const net = require('net');
+const { DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 const { spawn, execFile } = require('./environmentUse');
 const { getVenvPythonPath, getVenvPythonPathFolder } = require('./commonFxn');
 
@@ -97,7 +98,7 @@ function validateAsset(asset, kind) {
     return asset;
 }
 
-function loadVerifiedManifest(context) {
+function loadVerifiedManifest(context, targetId = DEFAULT_TARGET) {
     const file = path.join(context.extensionPath, 'resource', 'simulator-manifest.json');
     let manifest;
     try { manifest = JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -106,10 +107,14 @@ function loadVerifiedManifest(context) {
         throw new Error('Simulator is disabled until verified QEMU and firmware releases are qualified. ' +
             String(manifest.reason || '').slice(0, 250));
     }
+    const target = getTarget(targetId);
+    if (!isTargetEnabled(target, manifest)) throw new Error('Simulator target is not qualified: ' + target.label);
     const platform = manifest.platforms && manifest.platforms[process.platform];
     const qemu = validateAsset(platform, 'QEMU');
-    const firmware = manifest.firmware?.bundled === 'qemu/firmware.elf'
-        ? manifest.firmware : validateAsset(manifest.firmware, 'firmware');
+    const selectedFirmware = targetId === DEFAULT_TARGET ? manifest.firmware : manifest.targets[targetId].firmware;
+    const bundled = selectedFirmware?.bundled;
+    if (bundled && !/^qemu\/[a-zA-Z0-9_-]+\.elf$/.test(bundled)) throw new Error('Invalid bundled firmware path.');
+    const firmware = bundled ? selectedFirmware : validateAsset(selectedFirmware, 'firmware');
     if (!SHA256.test(firmware.sha256 || '')) throw new Error('Missing pinned firmware checksum.');
     if (qemu.packagePath && (['.', '..'].includes(qemu.packagePath.split('/')[0]) || !/^[a-zA-Z0-9._-]+\/bin\/qemu-system-arm(?:\.exe)?$/.test(qemu.packagePath)
         || !['zip', 'tar.gz'].includes(qemu.archiveType))) throw new Error('Invalid QEMU package layout.');
@@ -249,7 +254,7 @@ function extractZip(zipPath, destDir) {
     });
 }
 
-async function startSimulator(context, outputChannel, onConnect, onExit) {
+async function startSimulator(context, outputChannel, onConnect, onExit, targetId = DEFAULT_TARGET) {
     if (activeSession) {
         vscode.window.showInformationMessage('Simulator is already starting, running or stopping.');
         return false;
@@ -260,7 +265,7 @@ async function startSimulator(context, outputChannel, onConnect, onExit) {
     };
     activeSession = session;
     // Reserve synchronously, before asset verification or any other await.
-    session.startup = Promise.resolve().then(() => launch(session, context, outputChannel, onConnect));
+    session.startup = Promise.resolve().then(() => launch(session, context, outputChannel, onConnect, targetId));
     try {
         return await session.startup;
     } catch (error) {
@@ -275,11 +280,12 @@ async function startSimulator(context, outputChannel, onConnect, onExit) {
     }
 }
 
-async function launch(session, context, outputChannel, onConnect) {
+async function launch(session, context, outputChannel, onConnect, targetId) {
     checkSession(session);
     const signal = session.controller.signal;
     // Fail *before* downloading or executing any old unverified binary.
-    const assets = loadVerifiedManifest(context);
+    const target = getTarget(targetId);
+    const assets = loadVerifiedManifest(context, targetId);
     const binDir = path.join(context.extensionPath, 'bin');
     const qemuDir = path.join(binDir, 'qemu');
     let qemuBin = path.join(qemuDir,
@@ -345,10 +351,10 @@ async function launch(session, context, outputChannel, onConnect) {
     checkSession(session);
     if (!await portAvailable()) throw new Error('Simulator TCP port 4444 is already in use. Close its owner before starting.');
     checkSession(session);
-    outputChannel.appendLine('Launching verified QEMU simulator with semihosting disabled.');
+    outputChannel.appendLine('Launching verified QEMU ' + target.label + ' with semihosting disabled.');
     const args = [
-        '-machine', 'mps2-an385',
-        '-cpu', 'cortex-m3',
+        '-machine', target.id,
+        '-cpu', target.cpu,
         '-kernel', firmwarePath,
         '-serial', 'tcp:127.0.0.1:4444,server,nowait',
         '-nographic',

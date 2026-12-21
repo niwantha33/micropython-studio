@@ -437,6 +437,11 @@
         "icon": "$(new-folder)"
       },
       {
+        "command": "micropython-ide.selectSimulatorTarget",
+        "title": "MicroPython: Select Simulator Target",
+        "category": "MicroPython Studio"
+      },
+      {
         "command": "micropython-ide.startSimulator",
         "title": "MicroPython: Start Emulated Simulator",
         "category": "MicroPython Studio",

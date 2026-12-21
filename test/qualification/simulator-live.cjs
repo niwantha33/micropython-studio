@@ -115,6 +115,7 @@ async function assertPortFree() {
 }
 
 async function main() {
+    const targetId = process.env.MPS_QEMU_TARGET || 'mps2-an385';
     const manifestPath = path.resolve(process.argv[2] || path.join(ROOT, 'resource', 'simulator-manifest.json'));
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     assert.equal(manifest.enabled, true, 'No enabled, approved simulator asset manifest; live qualification blocked');
@@ -127,13 +128,16 @@ async function main() {
     try {
         fs.mkdirSync(path.join(root, 'resource'));
         fs.copyFileSync(manifestPath, path.join(root, 'resource', 'simulator-manifest.json'));
-        if (manifest.firmware?.bundled === 'qemu/firmware.elf') {
-            fs.mkdirSync(path.join(root, 'resource', 'qemu'));
-            fs.copyFileSync(path.join(ROOT, 'resource', manifest.firmware.bundled),
-                path.join(root, 'resource', manifest.firmware.bundled));
+        const firmware = targetId === 'mps2-an385' ? manifest.firmware : manifest.targets?.[targetId]?.firmware;
+        assert.ok(firmware, 'Target firmware is missing: ' + targetId);
+        if (firmware.bundled) {
+            assert.match(firmware.bundled, /^qemu\/[a-zA-Z0-9_-]+\.elf$/);
+            fs.mkdirSync(path.join(root, 'resource', 'qemu'), { recursive: true });
+            fs.copyFileSync(path.join(ROOT, 'resource', firmware.bundled),
+                path.join(root, 'resource', firmware.bundled));
         }
         simulator = loadSimulator(python);
-        const assets = simulator.loadVerifiedManifest({ extensionPath: root });
+        const assets = simulator.loadVerifiedManifest({ extensionPath: root }, targetId);
         // Optional local archive seed for network-restricted build hosts. The
         // production launcher still verifies its complete SHA-256 before use.
         const localArchive = process.env.MPS_QEMU_QUALIFY_ARCHIVE;
@@ -145,16 +149,17 @@ async function main() {
         }
         await assertPortFree();
         const output = { append() {}, appendLine() {} };
-        const start = () => simulator.startSimulator({ extensionPath: root }, output);
+        const start = () => simulator.startSimulator({ extensionPath: root }, output, undefined, undefined, targetId);
         const first = start();
         assert.equal(await start(), false, 'Duplicate Start was accepted');
         assert.equal(await first, true, 'Cold simulator startup failed');
         socket = await connect();
         let repl = new RawRepl(socket);
         await repl.enter();
-        await repl.execute('import sys; print(sys.implementation.name); print(42)');
+        await repl.execute('import sys; print(sys.implementation.name); print(sys.implementation._machine); print(42)');
         const result = await repl.readUntil('\x04\x04>');
-        assert.match(result, /micropython\r?\n42\r?\n/);
+        assert.ok(result.includes(targetId), 'Firmware machine identity mismatch: ' + result);
+        assert.match(result, /micropython\r?\n[^\r\n]+\r?\n42\r?\n/);
         console.log('PASS: ' + (localArchive ? 'preseeded archive' : 'cold download') + ', verified QEMU, real MicroPython raw REPL');
         await repl.execute('import time\nwhile True:\n print("MPS_RUN_A")\n time.sleep_ms(100)\n');
         await repl.readUntil('MPS_RUN_A');

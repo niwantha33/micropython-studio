@@ -52,3 +52,23 @@ emulation: examples using physical board pins or peripherals are not supported.
 
 Candidate manifest: `test/qualification/qemu-2.9-candidate.json`.
 The dedicated branch-only workflow tests the enabled manifest and full regression suite on both Linux and Windows before activation. Only the dependent activation job has write permission; it fast-forwards this exact branch after both test jobs pass. It does not publish a release or change any v3 branch.
+
+## Multi-target candidate
+
+The target selector supports generic MPS2 AN385 (M3), AN386 (M4) and
+AN500 (M7). Each has its own pinned UART-only firmware. The ESP32,
+ESP32-S3, ESP32-C3, RP2040 and RP2350 entries are placeholders and cannot
+launch until a suitable emulator, firmware and qualification are supplied.
+These targets do not provide Pico or ESP32 peripheral emulation.
+
+Run `node test/qualification/simulator-matrix.cjs` to test every enabled
+target with the production launcher. The full qualification invokes this
+matrix. Port 4444 must be free and Studio's Python dependencies installed.
+Set `MPS_QEMU_TARGET` when running `simulator-live.cjs` to test one target.
+
+Build each firmware in a separate clean disposable MicroPython checkout at
+the pinned commit using `scripts/build-qemu-2.9-firmware.py` with
+`--target mps2-an386` or `--target mps2-an500` and `--output` pointing
+to the desired ELF. The script patches startup in the disposable checkout.
+The custom board configurations are in `scripts/qemu-boards`. Record
+compiler version and resulting SHA-256 before updating the manifest.

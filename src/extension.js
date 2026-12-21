@@ -42,6 +42,7 @@ const { fileRemotePath, folderRemotePath, countLocalUploadFiles } = require('./d
 const { createDeviceOperation } = require('./deviceOperationLog');
 const { openWebReplTerminal } = require('./webreplBridge.js');
 const { startSimulator, stopSimulator, simulatorState } = require('./simulator');
+const { TARGETS, DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 
 // Firmware downloads are now deliberate browser actions to board-specific CI artifacts.
 // Never automatically flash an unvalidated debugger firmware or overwrite device files.
@@ -569,6 +570,8 @@ function updateDeviceStatusBar() {
 /**
  * Update the simulator status bar button visual style and action.
  */
+let selectedSimulatorTarget = DEFAULT_TARGET;
+
 function updateSimulatorButton(state) {
     if (!simulatorButton) return;
     if (state !== 'idle') {
@@ -579,7 +582,7 @@ function updateSimulatorButton(state) {
         simulatorButton.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
     } else {
         simulatorButton.text = '$(play-circle) Simulator';
-        simulatorButton.tooltip = 'Start QEMU MicroPython Simulator';
+        simulatorButton.tooltip = 'Start ' + getTarget(selectedSimulatorTarget).label + ' simulator. Use Select Simulator Target to change it.';
         simulatorButton.command = 'micropython-ide.startSimulator';
         simulatorButton.backgroundColor = undefined;
     }
@@ -1963,6 +1966,39 @@ function activate(context) {
         vscode.commands.registerCommand('micropython-ide.openMemoryAnalyzer', () => memoryAnalyzer.open())
     );
 
+    try {
+        selectedSimulatorTarget = getTarget(context.workspaceState?.get('simulatorTarget', DEFAULT_TARGET)).id;
+    } catch (_) { selectedSimulatorTarget = DEFAULT_TARGET; }
+
+    context.subscriptions.push(vscode.commands.registerCommand('micropython-ide.selectSimulatorTarget', async () => {
+        if (simulatorState() !== 'idle') {
+            vscode.window.showWarningMessage('Stop the simulator before changing its target.');
+            return;
+        }
+        const fs = require('fs');
+        const path = require('path');
+        let manifest;
+        try {
+            manifest = JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'resource', 'simulator-manifest.json'), 'utf8'));
+        } catch (_) { manifest = null; }
+        const items = TARGETS.map(target => ({
+            label: target.label,
+            description: target.id === selectedSimulatorTarget ? 'Selected' : '',
+            detail: target.board + (isTargetEnabled(target, manifest) ? ' · Available' : ' · Not qualified'),
+            target
+        }));
+        const choice = await vscode.window.showQuickPick(items, { placeHolder: 'Select a simulator target' });
+        if (!choice) return;
+        if (simulatorState() !== 'idle') return;
+        if (!isTargetEnabled(choice.target, manifest)) {
+            vscode.window.showWarningMessage(choice.target.label + ' is not yet qualified for this release.');
+            return;
+        }
+        selectedSimulatorTarget = choice.target.id;
+        await context.workspaceState?.update('simulatorTarget', selectedSimulatorTarget);
+        updateSimulatorButton('idle');
+    }));
+
     // Start QEMU Simulator
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.startSimulator', async () => {
@@ -1999,7 +2035,7 @@ function activate(context) {
                         deviceFileExplorer?.setPort(gRemoteDevicePort, gDeviceCodeDir, isCp);
                     }
                     updateSimulatorButton('idle');
-                });
+                }, selectedSimulatorTarget);
             } catch (error) {
                 vscode.window.showErrorMessage('Simulator start failed: ' + error.message);
                 updateSimulatorButton(simulatorState());
@@ -2751,7 +2787,7 @@ function createStatusBar(context) {
     // 9. Simulator Button
     simulatorButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
     simulatorButton.text = '$(play-circle) Simulator';
-    simulatorButton.tooltip = 'Start QEMU MicroPython Simulator';
+    simulatorButton.tooltip = 'Start ' + getTarget(selectedSimulatorTarget).label + ' simulator. Use Select Simulator Target to change it.';
     simulatorButton.command = 'micropython-ide.startSimulator';
     simulatorButton.show();
     context.subscriptions.push(simulatorButton);

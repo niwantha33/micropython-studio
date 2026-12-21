@@ -514,6 +514,19 @@ The optional clean-checkout gate refuses staged, modified or untracked files bef
 
 ---
 
+## Simulator targets
+
+Use **MicroPython: Select Simulator Target** in the Command Palette, then
+**MicroPython: Start Emulated Simulator**. Stop the simulator before changing
+targets. Cortex-M3 (MPS2 AN385), M4 (AN386) and M7 (AN500) use separate
+UART-only MicroPython firmware. These are generic Arm boards. Physical Pico
+and ESP32 pin mappings, Wi-Fi and board peripherals are unavailable.
+
+ESP32, ESP32-S3, ESP32-C3, Pico and Pico 2 are shown as unqualified until
+their emulator runtimes and compatible firmware are integrated and tested.
+The simulator filesystem is read-only. Use the Shell for interactive REPL
+access and Run for scripts. See [qualification details](docs/QEMU-2.9-QUALIFICATION.md).
+
 ## Acknowledgements
 
 MicroPython Studio builds on excellent open source projects:
@@ -531,7 +544,9 @@ MicroPython Studio builds on excellent open source projects:
 | [xbee-micropython](https://github.com/digidotcom/xbee-micropython) | MIT | XBee stubs and helpers |
 | [esptool](https://github.com/espressif/esptool) | GPL-2.0 | ESP firmware flashing |
 | [pyserial](https://github.com/pyserial/pyserial) | BSD | Serial communication |
-| [QEMU](https://www.qemu.org) | GPL-2.0 | Simulator backend |
+| [QEMU](https://www.qemu.org) | GPL-2.0-or-later, with component-specific licences | Simulator backend |
+| [xPack QEMU Arm](https://github.com/xpack-dev-tools/qemu-arm-xpack) | QEMU and bundled dependency licences | Portable QEMU distribution |
+| [MicroPython QEMU firmware](resource/qemu/MICROPYTHON-LICENSE.txt) | MIT | Cortex-M simulator firmware |
 | [Ollama](https://ollama.com) | MIT | Local AI runtime |
 | [Gemma](https://ai.google.dev/gemma) | Gemma Terms | Local AI model option |
 

@@ -376,13 +376,16 @@
       "name": "Simulator safety / artifact verification (separate live QEMU release gate)",
       "python": [],
       "js": [
-        "simulatorQualification.test.js"
+        "simulatorQualification.test.js",
+        "simulatorTargets.test.js"
       ],
       "paths": [
         "src/extension.js",
         "src/simulator.js",
         "resource/simulator-manifest.json",
-        "test/qualification/simulator-live.cjs"
+        "test/qualification/simulator-live.cjs",
+        "src/simulatorTargets.js",
+        "test/qualification/simulator-matrix.cjs"
       ],
       "critical": true
     },

@@ -57,6 +57,7 @@ const groups = {
         "mountMainFolder",
         "runThisScriptOnMcuConsole",
         "stopRun",
+        "selectSimulatorTarget",
         "startSimulator",
         "stopSimulator"
     ],
