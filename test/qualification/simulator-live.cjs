@@ -1,0 +1,192 @@
+'use strict';
+
+// Real QEMU process / raw REPL acceptance. Only the VS Code UI and Python
+// discovery are replaced; downloads, checksum verification, spawn, and Stop
+// are the production implementation. Never substitutes a CPython simulator.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
+const { execFileSync } = require('node:child_process');
+const { once } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const ROOT = path.resolve(__dirname, '../..');
+const HOST = '127.0.0.1';
+const PORT = 4444;
+
+function loadSimulator(python) {
+    const source = path.join(ROOT, 'src', 'simulator.js');
+    const realRequire = createRequire(source);
+    const module = { exports: {} };
+    const vscode = {
+        ProgressLocation: { Notification: 1 },
+        window: {
+            showInformationMessage() {},
+            withProgress: (_options, fn) => fn({ report() {} })
+        }
+    };
+    vm.runInNewContext(fs.readFileSync(source, 'utf8'), {
+        module, __dirname: path.dirname(source), process, URL, AbortController,
+        setTimeout, clearTimeout,
+        require(name) {
+            if (name === 'vscode') return vscode;
+            if (name === './commonFxn') return {
+                getVenvPythonPath: () => python,
+                getVenvPythonPathFolder: () => path.dirname(python)
+            };
+            return realRequire(name);
+        }
+    }, { filename: source });
+    return module.exports;
+}
+
+async function connect() {
+    const socket = net.createConnection({ host: HOST, port: PORT });
+    socket.on('error', () => {}); // Errors are observed by the awaiting operation.
+    try {
+        await Promise.race([
+            once(socket, 'connect'),
+            delay(5000, null, { ref: false }).then(() => { throw Error('TCP connect timeout'); })
+        ]);
+        return socket;
+    } catch (error) {
+        socket.destroy();
+        throw error;
+    }
+}
+
+class RawRepl {
+    constructor(socket) {
+        this.socket = socket;
+        this.buffer = Buffer.alloc(0);
+        this.closed = false;
+        this.received = Buffer.alloc(0);
+        socket.on('data', data => {
+            this.buffer = Buffer.concat([this.buffer, data]);
+            this.received = Buffer.concat([this.received, data]);
+            if (this.received.length > 1024 * 1024) socket.destroy();
+        });
+        socket.on('close', () => { this.closed = true; });
+    }
+    async readUntil(marker, timeout = 10000) {
+        const deadline = Date.now() + timeout;
+        marker = Buffer.from(marker);
+        while (Date.now() < deadline) {
+            const index = this.buffer.indexOf(marker);
+            if (index >= 0) {
+                const end = index + marker.length;
+                const result = this.buffer.subarray(0, end);
+                this.buffer = this.buffer.subarray(end);
+                return result.toString('utf8');
+            }
+            if (this.closed) throw Error('REPL closed before expected response');
+            await delay(20);
+        }
+        throw Error('MicroPython raw REPL response timed out');
+    }
+    async enter() {
+        this.socket.write('\r\x03\x03');
+        await delay(150);
+        this.socket.write('\r\x01');
+        await this.readUntil('raw REPL; CTRL-B to exit\r\n>');
+        this.buffer = Buffer.alloc(0);
+    }
+    async execute(source) {
+        this.socket.write(source + '\x04');
+        await this.readUntil('OK');
+    }
+}
+
+async function assertPortFree() {
+    const server = net.createServer();
+    try {
+        await new Promise((resolve, reject) => {
+            server.once('error', reject);
+            server.listen({ host: HOST, port: PORT, exclusive: true }, resolve);
+        });
+    } finally {
+        if (server.listening) await new Promise((resolve, reject) =>
+            server.close(error => error ? reject(error) : resolve()));
+    }
+}
+
+async function main() {
+    const manifestPath = path.resolve(process.argv[2] || path.join(ROOT, 'resource', 'simulator-manifest.json'));
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.equal(manifest.enabled, true, 'No enabled, approved simulator asset manifest; live qualification blocked');
+    const python = execFileSync(process.env.MPS_QUALIFY_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
+        ['-I', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', timeout: 10000 }).trim();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-qemu-live-'));
+    const previousHome = [process.env.HOME, process.env.USERPROFILE];
+    process.env.HOME = process.env.USERPROFILE = root;
+    let simulator, socket;
+    try {
+        fs.mkdirSync(path.join(root, 'resource'));
+        fs.copyFileSync(manifestPath, path.join(root, 'resource', 'simulator-manifest.json'));
+        simulator = loadSimulator(python);
+        simulator.loadVerifiedManifest({ extensionPath: root });
+        await assertPortFree();
+        const output = { append() {}, appendLine() {} };
+        const start = () => simulator.startSimulator({ extensionPath: root }, output);
+        const first = start();
+        assert.equal(await start(), false, 'Duplicate Start was accepted');
+        assert.equal(await first, true, 'Cold simulator startup failed');
+        socket = await connect();
+        let repl = new RawRepl(socket);
+        await repl.enter();
+        await repl.execute('import sys; print(sys.implementation.name); print(42)');
+        const result = await repl.readUntil('\x04\x04>');
+        assert.match(result, /micropython\r?\n42\r?\n/);
+        console.log('PASS: cold download, verified QEMU, real MicroPython raw REPL');
+        await repl.execute('import time\nwhile True:\n print("MPS_RUN_A")\n time.sleep_ms(100)\n');
+        await repl.readUntil('MPS_RUN_A');
+        const stop = simulator.stopSimulator();
+        assert.equal(await simulator.startSimulator({ extensionPath: root }, output), false);
+        assert.equal(await stop, true);
+        await assertPortFree();
+        socket.destroy();
+        socket = null;
+        assert.equal(simulator.simulatorState(), 'idle');
+        console.log('PASS: running loop stopped and TCP port released');
+
+        assert.equal(await start(), true, 'Warm simulator restart failed');
+        socket = await connect();
+        repl = new RawRepl(socket);
+        await repl.enter();
+        await repl.execute('print("MPS_RUN_B")');
+        const next = await repl.readUntil('\x04\x04>');
+        assert.match(next, /MPS_RUN_B/);
+        assert.doesNotMatch(repl.received.toString('utf8'), /MPS_RUN_A/);
+        assert.equal(await simulator.stopSimulator(), true);
+        socket.destroy();
+        socket = null;
+        await assertPortFree();
+        console.log('PASS: verified warm restart, B output without stale A');
+
+        const cancelled = start();
+        const stopped = simulator.stopSimulator();
+        assert.equal(await cancelled, false);
+        assert.equal(await stopped, true);
+        await assertPortFree();
+        console.log('PASS: immediate Stop during startup');
+    } finally {
+        socket?.destroy();
+        try {
+            if (simulator) await simulator.stopSimulator();
+        } finally {
+            for (const [i, name] of ['HOME', 'USERPROFILE'].entries()) {
+                if (previousHome[i] === undefined) delete process.env[name];
+                else process.env[name] = previousHome[i];
+            }
+            // Do not erase an active process's executable on failed termination.
+            if (!simulator || simulator.simulatorState() === 'idle')
+                fs.rmSync(root, { recursive: true, force: true });
+        }
+    }
+}
+
+main().catch(error => { console.error('QEMU live qualification: FAIL — ' + error.message); process.exitCode = 1; });

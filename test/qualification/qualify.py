@@ -331,6 +331,11 @@ def main():
     command_rows = []
     desktop_rows = desktop_workflow_evidence([])
     if not args.quick:
+        # v2.9.0 is the QEMU release candidate. A disabled or absent manifest
+        # must fail this release gate; mocked lifecycle evidence is not enough.
+        results["Live QEMU qualification"] = run_job("Live QEMU qualification",
+            ["node", "test/qualification/simulator-live.cjs"], timeout=600,
+            env=dict(os.environ, MPS_QUALIFY_PYTHON=qualification_python(sys.executable, sys.platform, os.environ)))
         # npm test invokes lint and the real VS Code extension host.
         # npm is a .cmd on Windows; use the Node CLI path supplied by npm,
         # avoiding shell interpolation of user-controlled strings.

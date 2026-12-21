@@ -323,7 +323,8 @@ async function launch(session, context, outputChannel, onConnect) {
         '-kernel', firmwarePath,
         '-serial', 'tcp:127.0.0.1:4444,server,nowait',
         '-nographic',
-        '-monitor', 'null'
+        '-monitor', 'null',
+        '-semihosting-config', 'enable=off'
     ];
     const child = spawn(qemuBin, args, { cwd: binDir, shell: false, windowsHide: true });
     session.child = child;

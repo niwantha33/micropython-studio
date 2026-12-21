@@ -15,13 +15,19 @@ suite('Simulator qualification safety boundary', () => {
             await action(dir, manifest);
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
-    test('shipped 2.8.0 manifest blocks simulator startup without device or binary access', async () => {
+    test('shipped manifest either fails closed or requires approved executable and firmware hashes', async () => {
         const context = { extensionPath: path.resolve(__dirname, '..') };
         const manifest = require('../resource/simulator-manifest.json');
-        assert.strictEqual(manifest.enabled, false);
-        await assert.rejects(startSimulator(context, {
-            appendLine() { throw Error('Launch must not be attempted'); }
-        }, () => { throw Error('Must not connect'); }), /disabled/);
+        if (manifest.enabled === true) {
+            const assets = loadVerifiedManifest(context);
+            assert.match(assets.qemu.sha256, /^[a-f0-9]{64}$/i);
+            assert.match(assets.qemu.executableSha256, /^[a-f0-9]{64}$/i);
+            assert.match(assets.firmware.sha256, /^[a-f0-9]{64}$/i);
+        } else {
+            await assert.rejects(startSimulator(context, {
+                appendLine() { throw Error('Launch must not be attempted'); }
+            }, () => { throw Error('Must not connect'); }), /disabled/);
+        }
     });
     test('disabled or missing manifest prevents launch before any binary access', async () => {
         await fixture(async (dir, manifest) => {
@@ -97,11 +103,12 @@ suite('Simulator lifecycle regression SIM-01–SIM-07', () => {
                 server.close = callback => queueMicrotask(() => callback());
                 return server;
             } };
-            if (name === './environmentUse') return { spawn() {
+            if (name === './environmentUse') return { spawn(_command, args) {
                 const child = new EventEmitter();
                 child.stdout = new EventEmitter();
                 child.stderr = new EventEmitter();
                 child.kills = [];
+                child.args = args;
                 child.kill = signal => { child.kills.push(signal || 'SIGTERM'); return true; };
                 child.close = () => { occupied = false; child.emit('close', 0); };
                 children.push(child);
@@ -143,6 +150,8 @@ suite('Simulator lifecycle regression SIM-01–SIM-07', () => {
             assert.strictEqual(await h.start(), false);
             assert.strictEqual(await first, true);
             const child = h.children[0];
+            assert.equal(child.args[child.args.indexOf('-semihosting-config') + 1], 'enable=off');
+            assert.ok(!child.args.includes('-semihosting'));
             child.stdout.emit('data', 'A');
             const stop = h.stopSimulator();
             assert.strictEqual(h.stopSimulator(), stop);

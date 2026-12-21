@@ -4,6 +4,12 @@ All notable changes to the "micropython-studio" extension will be documented in 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [2.9.0] — QEMU release candidate (not release-ready)
+
+- Preserve the 2.8.2 simulator lifecycle fixes without taking changes from the v3.0 development branch.
+- Add a mandatory live QEMU qualification gate covering real MicroPython raw REPL, duplicate Start, Stop during execution, TCP port release, cache restart and stale output.
+- QEMU remains fail-closed until approved runtime and firmware artifacts are available. Do not release until live qualification and full regression qualification pass.
+
 ## [2.8.2]
 
 ### Fixed

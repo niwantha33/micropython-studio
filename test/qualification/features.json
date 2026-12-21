@@ -373,7 +373,7 @@
     },
     {
       "id": "SIM",
-      "name": "Simulator safety / artifact verification (emulation execution not covered)",
+      "name": "Simulator safety / artifact verification (separate live QEMU release gate)",
       "python": [],
       "js": [
         "simulatorQualification.test.js"
@@ -381,7 +381,8 @@
       "paths": [
         "src/extension.js",
         "src/simulator.js",
-        "resource/simulator-manifest.json"
+        "resource/simulator-manifest.json",
+        "test/qualification/simulator-live.cjs"
       ],
       "critical": true
     },
