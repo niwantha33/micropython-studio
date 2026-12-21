@@ -56,6 +56,10 @@ function finishSession(session) {
     if (activeSession !== session || !session.startupDone ||
         (session.child && !session.closed)) return;
     activeSession = null;
+    if (session.runtimeDir) {
+        try { fs.rmSync(session.runtimeDir, { recursive: true, force: true, maxRetries: 3 }); }
+        catch (_) { /* A stale extracted directory is never reused. */ }
+    }
     session.onExit?.();
 }
 
@@ -104,7 +108,12 @@ function loadVerifiedManifest(context) {
     }
     const platform = manifest.platforms && manifest.platforms[process.platform];
     const qemu = validateAsset(platform, 'QEMU');
-    const firmware = validateAsset(manifest.firmware, 'firmware');
+    const firmware = manifest.firmware?.bundled === 'qemu/firmware.elf'
+        ? manifest.firmware : validateAsset(manifest.firmware, 'firmware');
+    if (!SHA256.test(firmware.sha256 || '')) throw new Error('Missing pinned firmware checksum.');
+    if (qemu.packagePath && (['.', '..'].includes(qemu.packagePath.split('/')[0]) || !/^[a-zA-Z0-9._-]+\/bin\/qemu-system-arm(?:\.exe)?$/.test(qemu.packagePath)
+        || !['zip', 'tar.gz'].includes(qemu.archiveType))) throw new Error('Invalid QEMU package layout.');
+    if (qemu.arch && qemu.arch !== process.arch) throw new Error('QEMU is not qualified for this CPU architecture.');
     if (!SHA256.test(qemu.executableSha256 || '')) {
         throw new Error('Unverified simulator: QEMU executable checksum is missing.');
     }
@@ -273,12 +282,32 @@ async function launch(session, context, outputChannel, onConnect) {
     const assets = loadVerifiedManifest(context);
     const binDir = path.join(context.extensionPath, 'bin');
     const qemuDir = path.join(binDir, 'qemu');
-    const qemuBin = path.join(qemuDir,
+    let qemuBin = path.join(qemuDir,
         process.platform === 'win32' ? 'qemu-system-arm.exe' : 'qemu-system-arm');
-    const firmwarePath = path.join(binDir, 'qemu_firmware.elf');
+    const firmwarePath = assets.firmware.bundled ? path.join(context.extensionPath, 'resource', assets.firmware.bundled) : path.join(binDir, 'qemu_firmware.elf');
     fs.mkdirSync(binDir, { recursive: true });
 
-    if (fs.existsSync(qemuBin)) {
+    if (assets.qemu.packagePath) {
+        // Cache only the signed/hash-pinned archive. Extract a fresh copy for
+        // each session so stale or modified sidecar libraries cannot be reused.
+        const archive = path.join(binDir, 'qemu-' + assets.qemu.sha256 + '.' + assets.qemu.archiveType);
+        session.runtimeDir = fs.mkdtempSync(path.join(binDir, 'qemu-run-'));
+        qemuBin = path.join(session.runtimeDir, assets.qemu.packagePath);
+        await vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification,
+            title: 'Preparing verified QEMU simulator',
+            cancellable: false
+        }, async progress => {
+            if (!fs.existsSync(archive)) await downloadFile(assets.qemu.url, archive, assets.qemu.sha256, 5, signal);
+            await verifySha256(archive, assets.qemu.sha256, signal);
+            checkSession(session);
+            progress.report({ message: 'Extracting verified runtime...' });
+            await extractZip(archive, session.runtimeDir);
+            checkSession(session);
+            await verifySha256(qemuBin, assets.qemu.executableSha256, signal);
+            if (process.platform !== 'win32') fs.chmodSync(qemuBin, 0o755);
+        });
+    } else if (fs.existsSync(qemuBin)) {
         await verifySha256(qemuBin, assets.qemu.executableSha256, signal);
         checkSession(session);
     } else {
@@ -303,7 +332,7 @@ async function launch(session, context, outputChannel, onConnect) {
         });
     }
 
-    if (fs.existsSync(firmwarePath)) {
+    if (assets.firmware.bundled || fs.existsSync(firmwarePath)) {
         await verifySha256(firmwarePath, assets.firmware.sha256, signal);
     } else {
         await vscode.window.withProgress({

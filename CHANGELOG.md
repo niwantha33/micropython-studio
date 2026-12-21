@@ -8,7 +8,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 - Preserve the 2.8.2 simulator lifecycle fixes without taking changes from the v3.0 development branch.
 - Add a mandatory live QEMU qualification gate covering real MicroPython raw REPL, duplicate Start, Stop during execution, TCP port release, cache restart and stale output.
-- QEMU remains fail-closed until approved runtime and firmware artifacts are available. Do not release until live qualification and full regression qualification pass.
+- Package the pinned Cortex-M3 UART-only ELF and verified xPack QEMU archives for x64 Windows and Linux. The isolated branch activates the manifest only after real cold-start and full regression qualification on both platforms. Do not publish until qualification passes.
 
 ## [2.8.2]
 

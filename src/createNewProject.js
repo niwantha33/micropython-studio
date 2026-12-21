@@ -175,7 +175,7 @@ async function detectAndSelectDevice() {
         if (scanFailed) options.push({ label: 'Set up development environment', action: 'setup' });
         options.push({ label: 'Rescan connected devices', action: 'rescan' },
             { label: 'Continue offline', description: 'Create local project files without a board',
-                detail: 'Connect a board later to run or debug. QEMU is disabled in 2.8.0 pending verified assets.', action: 'offline' });
+                detail: 'Connect a board later, or start QEMU on a qualified host for generic MicroPython scripts.', action: 'offline' });
         const selected = await vscode.window.showQuickPick(options, {
             title: 'Connect your board (USB)',
             placeHolder: scanFailed ? 'Device tools unavailable. Set up the environment or continue offline.'

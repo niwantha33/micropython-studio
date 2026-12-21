@@ -75,7 +75,7 @@
           {
             "id": "project",
             "title": "Create or open a project",
-            "description": "[Create New Project](command:micropython-ide.createNewProject) or [Open Existing Project](command:micropython-ide.openExistingProjectFolder). Choose the exact board and REPL/upload port, or Continue offline to create local files without a board. QEMU is disabled in 2.8.0 pending verified assets.",
+            "description": "[Create New Project](command:micropython-ide.createNewProject) or [Open Existing Project](command:micropython-ide.openExistingProjectFolder). Choose the exact board and REPL/upload port, or Continue offline to create local files without a board. Start QEMU separately on a qualified host for generic MicroPython scripts.",
             "media": {
               "markdown": "resource/onboarding/project.md"
             }

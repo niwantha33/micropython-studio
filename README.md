@@ -17,7 +17,7 @@
 3. Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) and run **MicroPython: Setup Development Environment**.
 4. Run **MicroPython: Create New Project**, select your board and COM/serial port, or choose **Continue offline** to create local project files without a board. Save this example in a Python file.
 
-**No board?** You can create and edit projects offline. Running the LED example or debugging requires a connected board; QEMU is disabled in v2.8.0 pending verified QEMU and firmware assets.
+**No board?** You can create and edit projects offline. Use the QEMU simulator for generic MicroPython code on qualified x64 hosts when enabled. Board-specific LED examples and hardware debugging still require a connected board.
 
 ```python
 from machine import Pin
@@ -101,7 +101,7 @@ Studio requires a verified filesystem backup and stable USB identity before writ
 | Native VS Code debugger | Breakpoints, stepping, variables and call stacks with compatible debugger-enabled firmware |
 | Runtime analysis | Observe function timing and RTA trace events on compatible firmware |
 | Private AI assistance | Optional local Ollama-based code and error assistance |
-| QEMU simulator | Temporarily disabled pending security qualification |
+| QEMU simulator | Generic Cortex-M3 simulator; enabled after platform qualification |
 
 ## Tutorials and examples
 
@@ -427,9 +427,9 @@ Firmware must match the exact board. See [board support and firmware status](htt
 
 ## Simulator
 
-**Security qualification status:** Automatic QEMU simulator startup is temporarily disabled. The previous simulator downloaded executable binaries and firmware from mutable URLs without verified hashes. It now refuses to run until `resource/simulator-manifest.json` contains qualified release artifacts and approved SHA-256 checksums. Semihosting is disabled.
+**Security qualification status:** QEMU starts only when the shipped manifest enables this platform and the pinned runtime and firmware SHA-256 checks pass. The runtime is xPack QEMU 9.2.4-1 with a generic MPS2-AN385 Cortex-M3 MicroPython guest. Semihosting is disabled; Pico and ESP32 peripherals are not emulated.
 
-After independently verified artifacts are published and approved, the intended workflow will be:
+On a qualified and enabled host:
 
 - Start or stop it from the status bar.
 - Run code through the same VS Code workflow.
@@ -468,7 +468,7 @@ Your source code stays on your machine.
 | MicroPython | Yes | Yes | `mip` | WebREPL | Supported targets |
 | CircuitPython | Yes | CIRCUITPY drive / Web Workflow | `circup` | Web Workflow | Limited |
 | Digi XBee | Yes | Project/library support | Bundled helpers | Device dependent | Device dependent |
-| Simulator (temporarily disabled) | Planned TCP REPL | Planned read-only target | Local `lib/` | Local only | Requires verified QEMU/firmware manifest |
+| Simulator (qualified hosts only) | TCP REPL | Read-only target | Local `lib/` | Local only | Requires verified QEMU/firmware manifest |
 
 ---
 

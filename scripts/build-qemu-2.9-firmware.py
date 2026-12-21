@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Build the isolated 2.9 UART-only firmware from an exact upstream checkout."""
+import argparse
+import hashlib
+import pathlib
+import shutil
+import subprocess
+
+REF = "a129b2fba1a3348088c94d0462eef16d20874dea"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("micropython", type=pathlib.Path, help="Disposable upstream MicroPython checkout")
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    source = args.micropython.resolve()
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip() != REF:
+        raise SystemExit("Wrong upstream MicroPython commit")
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=source, text=True).strip():
+        raise SystemExit("Supply a clean, disposable source checkout")
+    startup = source / "ports/qemu/mcu/arm/startup.c"
+    text = startup.read_text(encoding="utf-8")
+    for old, new in [
+        ("    mp_semihosting_init();", "    /* Studio uses UART0; host semihosting is intentionally disabled. */"),
+        ("    mp_semihosting_exit(status);", "    (void)status;"),
+    ]:
+        if text.count(old) != 1:
+            raise SystemExit("Unexpected semihosting startup anchor")
+        text = text.replace(old, new, 1)
+    startup.write_text(text, encoding="utf-8")
+    jobs = f"-j{args.jobs}"
+    subprocess.run(["make", "-C", str(source / "mpy-cross"), jobs], check=True)
+    subprocess.run(["make", "-C", str(source / "ports/qemu"), "BOARD=MPS2_AN385",
+                    "BUILD=build-mps29", "MICROPY_HEAP_SIZE=524288",
+                    "MICROPY_STACK_SIZE=32768", jobs], check=True)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    objcopy = shutil.which("arm-none-eabi-objcopy")
+    if not objcopy:
+        raise SystemExit("Missing ARM objcopy")
+    subprocess.run([objcopy, "--strip-all", str(source / "ports/qemu/build-mps29/firmware.elf"),
+                    str(args.output)], check=True)
+    print("SHA-256:", hashlib.sha256(args.output.read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    main()

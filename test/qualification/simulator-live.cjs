@@ -127,8 +127,22 @@ async function main() {
     try {
         fs.mkdirSync(path.join(root, 'resource'));
         fs.copyFileSync(manifestPath, path.join(root, 'resource', 'simulator-manifest.json'));
+        if (manifest.firmware?.bundled === 'qemu/firmware.elf') {
+            fs.mkdirSync(path.join(root, 'resource', 'qemu'));
+            fs.copyFileSync(path.join(ROOT, 'resource', manifest.firmware.bundled),
+                path.join(root, 'resource', manifest.firmware.bundled));
+        }
         simulator = loadSimulator(python);
-        simulator.loadVerifiedManifest({ extensionPath: root });
+        const assets = simulator.loadVerifiedManifest({ extensionPath: root });
+        // Optional local archive seed for network-restricted build hosts. The
+        // production launcher still verifies its complete SHA-256 before use.
+        const localArchive = process.env.MPS_QEMU_QUALIFY_ARCHIVE;
+        if (localArchive) {
+            assert.ok(assets.qemu.archiveType, 'Seed requires a pinned package layout');
+            fs.mkdirSync(path.join(root, 'bin'));
+            fs.copyFileSync(localArchive, path.join(root, 'bin',
+                'qemu-' + assets.qemu.sha256 + '.' + assets.qemu.archiveType));
+        }
         await assertPortFree();
         const output = { append() {}, appendLine() {} };
         const start = () => simulator.startSimulator({ extensionPath: root }, output);
@@ -141,7 +155,7 @@ async function main() {
         await repl.execute('import sys; print(sys.implementation.name); print(42)');
         const result = await repl.readUntil('\x04\x04>');
         assert.match(result, /micropython\r?\n42\r?\n/);
-        console.log('PASS: cold download, verified QEMU, real MicroPython raw REPL');
+        console.log('PASS: ' + (localArchive ? 'preseeded archive' : 'cold download') + ', verified QEMU, real MicroPython raw REPL');
         await repl.execute('import time\nwhile True:\n print("MPS_RUN_A")\n time.sleep_ms(100)\n');
         await repl.readUntil('MPS_RUN_A');
         const stop = simulator.stopSimulator();
