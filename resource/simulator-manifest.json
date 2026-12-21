@@ -8,5 +8,11 @@
     "machine": "mps2-an385",
     "protocol": 1,
     "reason": "No QMP/GDB and FPGAIO LED asset tuple has passed real QEMU qualification."
+  },
+  "sourceDebug": {
+    "enabled": false,
+    "machine": "mps2-an385",
+    "protocol": 1,
+    "reason": "Native Python source debugger ELF and exact QEMU executable tuple await full runtime qualification."
   }
 }

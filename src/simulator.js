@@ -281,7 +281,11 @@ async function launch(session, context, outputChannel, onConnect, options) {
             manifest.debugLab.firmwareSha256 !== assets.firmware.sha256 ||
             manifest.debugLab.executables?.[process.platform] !== assets.qemu.executableSha256)
             throw Error('Virtual Hardware Lab is disabled until the AN385 debug assets are qualified.');
-        endpoint = await require('./qemuDebugLab').allocateDebugEndpoints();
+        const source = manifest.sourceDebug;
+        const sourceDebug = source?.enabled === true && source.protocol === 1 &&
+            source.machine === 'mps2-an385' && source.firmwareSha256 === assets.firmware.sha256 &&
+            source.executables?.[process.platform] === assets.qemu.executableSha256;
+        endpoint = await require('./qemuDebugLab').allocateDebugEndpoints(sourceDebug);
         checkSession(session);
     }
     const binDir = path.join(context.extensionPath, 'bin');

@@ -377,7 +377,8 @@
       "python": [],
       "js": [
         "simulatorQualification.test.js",
-        "qemuDebugLab.test.js"
+        "qemuDebugLab.test.js",
+        "qemuPythonDebug.test.js"
       ],
       "paths": [
         "src/extension.js",
@@ -385,6 +386,8 @@
         "src/qemuDebugProtocol.js",
         "src/qemuDebugLab.js",
         "src/qemuDebugAdapter.js",
+        "src/qemuPythonDebugAdapter.js",
+        "src/qemuPythonDebugProtocol.js",
         "src/qemuLabPanel.js",
         "test/qualification/qemu-lab.cjs",
         "resource/simulator-manifest.json"

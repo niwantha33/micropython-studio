@@ -956,6 +956,23 @@
     ],
     "debuggers": [
       {
+        "type": "micropython-studio-qemu-python",
+        "label": "MicroPython Studio QEMU Python (experimental)",
+        "languages": ["python"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": {"type": "string", "default": "${file}", "description": "Saved Python source file"},
+              "stopOnEntry": {"type": "boolean", "default": true}
+            }
+          }
+        },
+        "initialConfigurations": [
+          {"type": "micropython-studio-qemu-python", "request": "launch", "name": "QEMU Python Debug — Virtual Hardware Lab", "program": "${file}", "stopOnEntry": true}
+        ]
+      },
+      {
         "type": "micropython-studio-qemu",
         "label": "MicroPython Studio QEMU CPU (experimental)",
         "configurationAttributes": {
@@ -1088,6 +1105,7 @@
     "onDebugInitialConfigurations:micropython-studio",
     "onDebugDynamicConfigurations:micropython-studio",
     "onDebugResolve:micropython-studio",
-    "onDebugResolve:micropython-studio-qemu"
+    "onDebugResolve:micropython-studio-qemu",
+    "onDebugResolve:micropython-studio-qemu-python"
   ]
 }

@@ -111,3 +111,22 @@ PASS/FAIL. Breakpoint hit qualification and the desktop acceptance matrix
 are still separate gates. To enable the shipped debugLab manifest after
 qualification, its firmwareSha256 and executables[platform] must match the
 pinned firmware and QEMU executable hashes, not merely enabled=true.
+
+### Python source-debug candidate
+
+A separate QEMU-only firmware candidate is developed in
+[MicroPython live debugger PR #37](https://github.com/niwantha33/micropython_live_debugger/pull/37).
+It uses native VM line tracing with compiler-mapped local variables, not the
+CPU program counter. The new **QEMU Python Debug — Virtual Hardware Lab**
+launch configuration runs a saved single Python file with breakpoint
+verification, line stepping, read-only locals/globals and a call stack.
+The guest's second UART is isolated from its ordinary REPL. CPU control is
+locked while a Python debug session holds the lab, but LED sampling remains
+available. Imported files, native/ASM, expression evaluation and writes are
+not supported by this candidate. A guest that cannot respond must be stopped
+as a process.
+
+The manifest's separate sourceDebug gate requires the exact approved AN385
+firmware/executable SHA-256 tuple. It remains false until the real firmware
+and supported platform/desktop end-to-end qualification passes. No physical
+debug firmware or CDC behaviour is changed.

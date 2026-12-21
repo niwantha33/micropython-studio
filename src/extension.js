@@ -633,6 +633,7 @@ function activate(context) {
     checkPythonAvailability();
     registerNativeDebugger(context, () => gRemoteDevicePort, () => getVenvPythonPath(getVenvPythonPathFolder()));
     require('./qemuDebugAdapter').registerQemuDebugger(context);
+    require('./qemuPythonDebugAdapter').registerQemuPythonDebugger(context);
     context.subscriptions.push(vscode.debug.onDidStartDebugSession(session => {
         if (session.type === 'micropython-studio') void updateDebugAdapterStatusBar();
     }));
