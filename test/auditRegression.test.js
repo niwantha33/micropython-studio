@@ -50,11 +50,27 @@ suite('Audit-driven security regression gates', () => {
     });
 
     test('simulator refuses unverified binaries instead of downloading or executing them', () => {
-        const ctx = { extensionPath: path.join(__dirname, '..') };
-        assert.throws(() => loadVerifiedManifest(ctx), /disabled|unverified|unavailable/i);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-sim-audit-'));
+        try {
+            const ctx = { extensionPath: dir };
+            const resource = path.join(dir, 'resource');
+            fs.mkdirSync(resource);
+            assert.throws(() => loadVerifiedManifest(ctx), /unavailable/i);
+            const manifest = path.join(resource, 'simulator-manifest.json');
+            fs.writeFileSync(manifest, JSON.stringify({ enabled: false }));
+            assert.throws(() => loadVerifiedManifest(ctx), /disabled/i);
+            fs.writeFileSync(manifest, JSON.stringify({ enabled: true, platforms: {
+                [process.platform]: { url: 'https://github.com/example/unverified.zip' }
+            } }));
+            assert.throws(() => loadVerifiedManifest(ctx), /unverified/i);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
         const simulator = fs.readFileSync(path.join(__dirname, '..', 'src', 'simulator.js'), 'utf8');
         assert.ok(simulator.includes("digest('hex')"));
-        assert.ok(simulator.includes('verifySha256(qemuBin, assets.qemu.executableSha256)'));
+        assert.ok(simulator.includes('verifySha256(qemuBin, assets.qemu.executableSha256, signal)'));
+        assert.ok(simulator.includes('verifySha256(archive, assets.qemu.sha256, signal)'));
+        assert.ok(simulator.includes("'-semihosting-config', 'enable=off'"));
         assert.ok(!simulator.includes("'-semihosting'"));
         assert.ok(!simulator.includes('/raw/main/qemu/'));
     });

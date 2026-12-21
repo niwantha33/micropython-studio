@@ -10,7 +10,7 @@ const path = require('node:path');
 const net = require('node:net');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 
@@ -123,7 +123,7 @@ async function main() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-qemu-live-'));
     const previousHome = [process.env.HOME, process.env.USERPROFILE];
     process.env.HOME = process.env.USERPROFILE = root;
-    let simulator, socket;
+    let simulator, socket, backend;
     try {
         fs.mkdirSync(path.join(root, 'resource'));
         fs.copyFileSync(manifestPath, path.join(root, 'resource', 'simulator-manifest.json'));
@@ -175,11 +175,35 @@ async function main() {
         const next = await repl.readUntil('\x04\x04>');
         assert.match(next, /MPS_RUN_B/);
         assert.doesNotMatch(repl.received.toString('utf8'), /MPS_RUN_A/);
-        assert.equal(await simulator.stopSimulator(), true);
         socket.destroy();
         socket = null;
-        await assertPortFree();
         console.log('PASS: verified warm restart, B output without stale A');
+
+        // Exercise the same Python command used by Studio's Run action.
+        const script = path.join(root, 'main.py');
+        const backendArgs = [path.join(ROOT, 'src', 'mps_backend.py'), '--python', python,
+            'run_mcu', '--port', 'tcp:127.0.0.1:4444', '--file', script];
+        await delay(250);
+        fs.writeFileSync(script, 'import sys\nprint(sys.implementation.name)\nprint("MPS_BACKEND", 42)\n');
+        const backendResult = execFileSync(python, backendArgs, { encoding: 'utf8', timeout: 20000 });
+        assert.match(backendResult, /micropython\r?\nMPS_BACKEND 42/);
+        fs.writeFileSync(script, 'import time\nwhile True:\n print("MPS_BACKEND_LOOP")\n time.sleep_ms(100)\n');
+        backend = spawn(python, backendArgs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        backend.stderr.resume();
+        let backendOutput = '';
+        backend.stdout.on('data', chunk => { backendOutput += chunk.toString(); });
+        const backendClosed = once(backend, 'close');
+        const loopDeadline = Date.now() + 15000;
+        while (!backendOutput.includes('MPS_BACKEND_LOOP') && Date.now() < loopDeadline) await delay(20);
+        assert.match(backendOutput, /MPS_BACKEND_LOOP/);
+        assert.equal(await simulator.stopSimulator(), true);
+        const [code] = await Promise.race([backendClosed, delay(5000, null, { ref: false }).then(() => {
+            throw Error('Backend did not exit after simulator TCP disconnect');
+        })]);
+        assert.notEqual(code, 0, 'Disconnected loop incorrectly returned success');
+        backend = null;
+        await assertPortFree();
+        console.log('PASS: production Python backend Run, active-loop disconnect and prompt exit');
 
         const cancelled = start();
         const stopped = simulator.stopSimulator();
@@ -189,6 +213,7 @@ async function main() {
         console.log('PASS: immediate Stop during startup');
     } finally {
         socket?.destroy();
+        if (backend && backend.exitCode === null) backend.kill();
         try {
             if (simulator) await simulator.stopSimulator();
         } finally {
