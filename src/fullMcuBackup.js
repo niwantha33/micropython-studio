@@ -141,7 +141,7 @@ async function backupConnectedMcu({connection,root,guard,intentKind='manual-file
     guard();
     const diskBoard = disk && ({rp2040: 'RPI_PICO', rp2350: 'RPI_PICO2'}[disk.target] || disk.target);
     const board = disk ? (runtimeMatchesBoard(identity, diskBoard) ? diskBoard : null) : BOARDS.find(id => runtimeMatchesBoard(identity,id));
-    if (!board) throw new Error('Full snapshot currently supports Pico family, ESP32-C3 and ESP32-S3 MicroPython runtimes');
+    if (!board) throw new Error('Full snapshot requires a verified supported board or simulator runtime');
     return createVerifiedBackup({root,before:identity,board,
         intent:{kind:intentKind,scope:'visible-root-filesystem',transport:disk?'owned-simulator-daemon':'existing-usb-daemon',
             ...(disk ? {virtualDisk:disk.diskId} : {})},

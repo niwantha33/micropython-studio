@@ -374,14 +374,14 @@
     {
       "id": "SIM",
       "name": "Simulator safety / artifact verification (separate live QEMU release gate)",
-      "python": [],
+      "python": ["test_simulator_package_stage.py", "test_simulator_nor_guest.py"],
       "js": [
         "simulatorQualification.test.js",
-        "simulatorTargets.test.js"
+        "simulatorTargets.test.js", "simulatorNor.test.js", "simulatorStorage.test.js", "simulatorFileSession.test.js", "picoFlash.test.js"
       ],
       "paths": [
         "src/extension.js",
-        "src/simulator.js",
+        "src/simulator.js", "src/simulatorNor.js", "src/simulatorStorage.js", "src/simulatorFileSession.js", "src/picoFlash.js", "src/simulatorPackageStage.py", "scripts/build-simulator-vfs.py", "scripts/qemu-boards/mps_vnor.py", "scripts/qemu-boards/mps_vnor_boot.py", "scripts/prepare-vfs-manifest.py",
         "resource/simulator-manifest.json",
         "test/qualification/simulator-live.cjs",
         "src/simulatorTargets.js",

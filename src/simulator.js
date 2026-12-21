@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const net = require('net');
 const { adaptEsp32S3 } = require('./simulatorFirmware');
 const { PERSISTENT_TARGETS, preparePersistentFlash, persistentFlashPath } = require('./simulatorStorage');
+const { startNor, TARGETS: NOR_TARGETS } = require('./simulatorNor');
 const fileSession = require('./simulatorFileSession');
 const { DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 const { spawn, execFile } = require('./environmentUse');
@@ -61,6 +62,7 @@ function finishSession(session) {
         (session.child && !session.closed)) return;
     fileSession.clear(session);
     activeSession = null;
+    session.nor?.close();
     if (session.runtimeDir) {
         try { fs.rmSync(session.runtimeDir, { recursive: true, force: true, maxRetries: 3 }); }
         catch (_) { /* A stale extracted directory is never reused. */ }
@@ -118,7 +120,9 @@ function loadVerifiedManifest(context, targetId = DEFAULT_TARGET) {
     const qemu = pico ? null : validateAsset(platforms?.[process.platform], 'QEMU');
     const selectedFirmware = targetId === DEFAULT_TARGET ? manifest.firmware : manifest.targets[targetId].firmware;
     const bundled = selectedFirmware?.bundled;
-    if (bundled && !/^qemu\/[a-zA-Z0-9_-]+\.elf$/.test(bundled)) throw new Error('Invalid bundled firmware path.');
+    if (selectedFirmware?.storage !== undefined && (selectedFirmware.storage !== 'uart-nor-v1' || !NOR_TARGETS.includes(targetId))) throw new Error('Invalid virtual NOR firmware capability.');
+    if (bundled && (!/^qemu\/[a-zA-Z0-9_-]+\.(?:elf|bin)$/.test(bundled) ||
+        !(target.backend === 'qemu-arm' ? bundled.endsWith('.elf') : targetId === 'esp32s3' && selectedFirmware.storage === 'uart-nor-v1' && bundled.endsWith('.bin')))) throw new Error('Invalid bundled firmware path.');
     const firmware = bundled ? selectedFirmware : validateAsset(selectedFirmware, 'firmware');
     if (!SHA256.test(firmware.sha256 || '')) throw new Error('Missing pinned firmware checksum.');
     if (qemu) {
@@ -408,6 +412,11 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     let executable = qemuBin;
     let args;
     const childEnv = { ...process.env };
+    if (assets.firmware.storage === 'uart-nor-v1') {
+        session.nor = await startNor(context, target.id, assets.firmware.sha256);
+        session.persistentFlash = session.nor.file;
+        checkSession(session);
+    }
     if (target.backend === 'qemu-arm') {
         args = ['-machine', target.id, '-cpu', target.cpu, '-kernel', firmwarePath,
             '-serial', 'tcp:127.0.0.1:4444,server,nowait', '-nographic', '-monitor', 'null',
@@ -430,7 +439,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
             // The adapted S3 guest has no usable physical flash driver yet.
             // Keep its boot image disposable until native filesystem support is qualified.
             flash = path.join(session.runtimeDir, 'flash.bin');
-            const image = adaptEsp32S3(source);
+            const image = session.nor ? source : adaptEsp32S3(source);
             if (image.length > 4 * 1024 * 1024) throw new Error('Firmware exceeds flash size.');
             const contents = Buffer.alloc(4 * 1024 * 1024, 0xff);
             image.copy(contents);
@@ -454,6 +463,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
             childEnv.LD_LIBRARY_PATH = libDir + (childEnv.LD_LIBRARY_PATH ? ':' + childEnv.LD_LIBRARY_PATH : '');
         }
     }
+    if (session.nor) args.push('-serial', 'tcp:127.0.0.1:' + session.nor.port);
     outputChannel.appendLine('Launching verified ' + target.label + ' simulator.');
     const child = spawn(executable, args, { cwd: binDir, shell: false, windowsHide: true, env: childEnv });
     session.child = child;
@@ -477,7 +487,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     });
 
     // Wait for the guest REPL on board emulators before publishing the port.
-    if (target.backend === 'qemu-arm') await waitForStartupDelay(session, 1500);
+    if (target.backend === 'qemu-arm' && !session.nor) await waitForStartupDelay(session, 1500);
     else {
         await waitForBoardRepl(session);
         // Let the emulator observe the probe disconnect before the REPL client connects.

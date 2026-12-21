@@ -121,9 +121,22 @@ This is a candidate, not evidence that all targets have working flash.
 Pico and Pico 2 now have a candidate NOR flash implementation at the bundled
 boot ROM entry points, with board-sized, durable flash images. Host tests
 exercise both actual emulator ROM tables, program/erase rules and reopen.
-Live guest acceptance is still required. Cortex-M3/M4/M7 require writable
-firmware; the adapted S3 firmware still lacks physical flash/NVS initialization.
-These four targets remain without writable virtual device files.
+Live guest acceptance is still required. The Cortex-M3/M4/M7 and ESP32-S3
+UART NOR candidate uses a separate emulated 4 MiB block peripheral on UART1,
+with LittleFS mounted by frozen MicroPython startup code. UART0 remains the
+console. The guest owns filesystem metadata and file operations; the host
+only handles bounded, durable NOR reads, programs, erases and syncs. Blank
+media can be formatted, but a damaged nonblank disk is never reformatted.
+ESP32-S3 physical SPI flash calibration and NVS remain unsupported by the
+candidate; UART1 is reserved for the virtual flash on these four targets.
+
+The candidate source and build recipe are not a qualification result. Until
+the four firmware images are compiled and the complete live matrix passes,
+the production manifest retains the existing firmware and does not enable
+UART NOR. The candidate manifest generator pins the exact build outputs; it
+does not change the remote production manifest. The branch-only candidate
+workflow builds the four images and runs all eight live VFS targets and
+the full qualification on Linux and Windows.
 
 For ESP32, ESP32-C3, Pico and Pico 2, the opt-in live acceptance gate
 `MPS_QUALIFY_VFS=1` extends `simulator-live.cjs` with actual guest write,

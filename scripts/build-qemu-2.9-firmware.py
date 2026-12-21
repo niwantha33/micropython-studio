@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import pathlib
 import shutil
+import runpy
 import subprocess
 
 REF = "a129b2fba1a3348088c94d0462eef16d20874dea"
@@ -15,6 +16,7 @@ def main():
     parser.add_argument("--target", choices=["mps2-an385", "mps2-an386", "mps2-an500"], default="mps2-an385")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--virtual-nor", action="store_true")
     args = parser.parse_args()
     source = args.micropython.resolve()
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip() != REF:
@@ -41,13 +43,20 @@ def main():
         destination = source / "ports/qemu/boards" / board
         destination.mkdir(exist_ok=True)
         shutil.copyfile(config, destination / "mpconfigboard.mk")
+    if args.virtual_nor:
+        runpy.run_path(str(pathlib.Path(__file__).resolve().parent / "build-simulator-vfs.py"))["prepare_arm"](source)
     build = {"mps2-an385": "build-mps29", "mps2-an386": "build-mps386",
              "mps2-an500": "build-mps500-uart"}[args.target]
     jobs = f"-j{args.jobs}"
     subprocess.run(["make", "-C", str(source / "mpy-cross"), jobs], check=True)
+    extra = []
+    if args.virtual_nor:
+        manifest = source / "ports/qemu/mps_vnor_manifest.py"
+        manifest.write_text('freeze(".", ("mps_vnor.py", "mps_vnor_boot.py"))\n', encoding="utf-8")
+        extra = ["MICROPY_VFS_LFS2=1", f"FROZEN_MANIFEST={manifest}"]
     subprocess.run(["make", "-C", str(source / "ports/qemu"), f"BOARD={board}",
                     f"BUILD={build}", "MICROPY_HEAP_SIZE=524288",
-                    "MICROPY_STACK_SIZE=32768", jobs], check=True)
+                    "MICROPY_STACK_SIZE=32768", *extra, jobs], check=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     objcopy = shutil.which("arm-none-eabi-objcopy")
     if not objcopy:
@@ -59,3 +68,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

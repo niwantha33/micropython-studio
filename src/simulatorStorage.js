@@ -5,13 +5,14 @@ const path = require('path');
 const crypto = require('crypto');
 
 const FLASH_BYTES = 4 * 1024 * 1024;
+const NOR_TARGETS = Object.freeze(['mps2-an385', 'mps2-an386', 'mps2-an500', 'esp32s3']);
 const PERSISTENT_TARGETS = Object.freeze(['esp32', 'esp32c3', 'rp2040', 'rp2350']);
 
 // VS Code's workspace storage is isolated between workspaces, and its global
 // storage is reserved for the no-workspace simulator. Never keep mutable state
 // alongside the extension's verified firmware or disposable runtime assets.
-function persistentFlashPath(context, target, firmwareHash) {
-    if (!PERSISTENT_TARGETS.includes(target) || !/^[a-f0-9]{64}$/.test(firmwareHash))
+function persistentFlashPath(context, target, firmwareHash, uartNor = false) {
+    if (!(uartNor ? NOR_TARGETS : PERSISTENT_TARGETS).includes(target) || !/^[a-f0-9]{64}$/.test(firmwareHash))
         throw new Error('Invalid persistent simulator flash identity.');
     const root = context.storageUri?.fsPath || context.globalStorageUri?.fsPath;
     if (!root || !path.isAbsolute(root)) throw new Error('Simulator storage is unavailable.');
@@ -39,8 +40,8 @@ function preparePersistentFlash(context, target, firmwareHash, image) {
     return initializeFlash(context, target, firmwareHash, contents);
 }
 
-function initializeFlash(context, target, firmwareHash, contents) {
-    const file = persistentFlashPath(context, target, firmwareHash);
+function initializeFlash(context, target, firmwareHash, contents, uartNor = false) {
+    const file = persistentFlashPath(context, target, firmwareHash, uartNor);
     const size = target === 'rp2040' ? 2 * 1024 * 1024 : FLASH_BYTES;
     if (!Buffer.isBuffer(contents) || contents.length !== size) throw new Error('Invalid flash seed size.');
     const root = context.storageUri?.fsPath || context.globalStorageUri?.fsPath;
@@ -75,4 +76,4 @@ function initializeFlash(context, target, firmwareHash, contents) {
     return validateFlash(file, size);
 }
 
-module.exports = { FLASH_BYTES, PERSISTENT_TARGETS, persistentFlashPath, preparePersistentFlash, initializeFlash };
+module.exports = { FLASH_BYTES, PERSISTENT_TARGETS, NOR_TARGETS, persistentFlashPath, preparePersistentFlash, initializeFlash };

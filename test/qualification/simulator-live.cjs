@@ -139,7 +139,7 @@ async function main() {
         const firmware = targetId === 'mps2-an385' ? manifest.firmware : manifest.targets?.[targetId]?.firmware;
         assert.ok(firmware, 'Target firmware is missing: ' + targetId);
         if (firmware.bundled) {
-            assert.match(firmware.bundled, /^qemu\/[a-zA-Z0-9_-]+\.elf$/);
+            assert.match(firmware.bundled, /^qemu\/[a-zA-Z0-9_-]+\.(?:elf|bin)$/);
             fs.mkdirSync(path.join(root, 'resource', 'qemu'), { recursive: true });
             fs.copyFileSync(path.join(ROOT, 'resource', firmware.bundled),
                 path.join(root, 'resource', firmware.bundled));
@@ -191,7 +191,7 @@ async function main() {
         // when the guest has no filesystem or the host recreates the image.
         const qualifyVfs = process.env.MPS_QUALIFY_VFS === '1';
         if (qualifyVfs) {
-            assert.ok(['esp32', 'esp32c3', 'rp2040', 'rp2350'].includes(targetId), 'Native persistent VFS is not qualified for ' + targetId);
+            assert.ok(['esp32', 'esp32c3', 'rp2040', 'rp2350'].includes(targetId) || firmware.storage === 'uart-nor-v1', 'Native persistent VFS is not qualified for ' + targetId);
             await repl.execute([
                 'import os',
                 'with open("/mps_vfs_probe.py", "w") as f:',

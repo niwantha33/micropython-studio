@@ -3,14 +3,14 @@
 const path = require('path');
 const crypto = require('crypto');
 const { isSimulatorPort } = require('./devicePortSelection');
-const { PERSISTENT_TARGETS } = require('./simulatorStorage');
+const { PERSISTENT_TARGETS, NOR_TARGETS } = require('./simulatorStorage');
 let active = null;
 let verified = null;
 
 // This registry is populated by the simulator launcher only after it owns a
 // verified emulator process and a live console, never from a saved port.
 function publish(target, flash, owner) {
-    if (!PERSISTENT_TARGETS.includes(target) || !path.isAbsolute(flash) || !owner || active)
+    if (!(PERSISTENT_TARGETS.includes(target) || (NOR_TARGETS.includes(target) && owner?.nor?.file === flash)) || !path.isAbsolute(flash) || !owner || active)
         throw new Error('Invalid simulator filesystem session');
     const directory = path.dirname(flash);
     active = Object.freeze({

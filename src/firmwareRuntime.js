@@ -39,6 +39,8 @@ function runtimeMatchesBoard(identity, board) {
         const match = /^raspberry pi (pico(?: 2)?(?: w)?) with (rp2040|rp2350)\b/.exec(machine);
         return Boolean(match && match[1] === pico[board][0] && match[2] === pico[board][1]);
     }
+    const arm = {'mps2-an385':'cortex-m3','mps2-an386':'cortex-m4','mps2-an500':'cortex-m7'};
+    if (arm[board]) return machine === board + ' with ' + arm[board];
     if (['esp32','esp32s2','esp32s3','esp32c3'].includes(board)) {
         const chips = [...machine.matchAll(/\besp32(?:[-_ ]?([sc]\d+))?\b/g)].map(m => 'esp32' + (m[1] || ''));
         // Generic board labels can include a generic ESP32 prefix alongside the actual chip.

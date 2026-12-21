@@ -345,7 +345,7 @@ def main():
         # v2.9.0 is the QEMU release candidate. A disabled or absent manifest
         # must fail this release gate; mocked lifecycle evidence is not enough.
         results["Live QEMU qualification"] = run_job("Live QEMU qualification",
-            ["node", "test/qualification/simulator-matrix.cjs"], timeout=900,
+            ["node", "test/qualification/simulator-matrix.cjs"], timeout=3900,
             env=dict(os.environ, MPS_QUALIFY_PYTHON=simulator_python(sys.executable, sys.platform, os.environ)))
         # npm test invokes lint and the real VS Code extension host.
         # npm is a .cmd on Windows; use the Node CLI path supplied by npm,
@@ -452,3 +452,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
