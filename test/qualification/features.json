@@ -390,6 +390,7 @@
         "src/qemuPythonDebugProtocol.js",
         "src/qemuLabPanel.js",
         "test/qualification/qemu-lab.cjs",
+        "test/qualification/qemu-python.cjs",
         "resource/simulator-manifest.json"
       ],
       "critical": true
