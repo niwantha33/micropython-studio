@@ -5,11 +5,72 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
+const net = require('net');
 const { spawn, execFile } = require('./environmentUse');
 const { getVenvPythonPath, getVenvPythonPathFolder } = require('./commonFxn');
 
-let qemuProcess = null;
-let connectTimer = null;
+const SIMULATOR_PORT = 4444;
+const SIMULATOR_HOST = '127.0.0.1';
+let activeSession = null;
+
+function checkSession(session) {
+    if (activeSession !== session || session.cancelled || session.closed)
+        throw new Error('Simulator startup cancelled.');
+}
+
+function portAvailable() {
+    return new Promise((resolve, reject) => {
+        const server = net.createServer();
+        server.once('error', error => {
+            if (error.code === 'EADDRINUSE') resolve(false);
+            else reject(error);
+        });
+        server.listen({ host: SIMULATOR_HOST, port: SIMULATOR_PORT, exclusive: true }, () => {
+            server.close(error => error ? reject(error) : resolve(true));
+        });
+    });
+}
+
+// A timeout never releases ownership: only the child's close event does.
+async function waitForClose(session, milliseconds) {
+    if (session.closed) return true;
+    let timer;
+    try {
+        return await Promise.race([
+            session.closeTask.then(() => true),
+            new Promise(resolve => { timer = setTimeout(() => resolve(false), milliseconds); })
+        ]);
+    } finally { clearTimeout(timer); }
+}
+
+async function terminate(session) {
+    if (!session.child || session.closed) return;
+    try { session.child.kill(); } catch (_) { /* still wait for confirmed close */ }
+    if (await waitForClose(session, 2000)) return;
+    try { session.child.kill('SIGKILL'); } catch (_) { /* report if still alive */ }
+    if (!await waitForClose(session, 3000))
+        throw new Error('Simulator did not terminate. Stop again before restarting.');
+}
+
+function finishSession(session) {
+    if (activeSession !== session || !session.startupDone ||
+        (session.child && !session.closed)) return;
+    activeSession = null;
+    session.onExit?.();
+}
+
+function waitForStartupDelay(session, milliseconds) {
+    return new Promise(resolve => {
+        const done = () => {
+            clearTimeout(timer);
+            session.controller.signal.removeEventListener('abort', done);
+            resolve();
+        };
+        const timer = setTimeout(done, milliseconds);
+        if (session.controller.signal.aborted) done();
+        else session.controller.signal.addEventListener('abort', done, { once: true });
+    });
+}
 const MAX_DOWNLOAD_BYTES = 400 * 1024 * 1024;
 const ALLOWED_HOSTS = new Set([
     'github.com', 'objects.githubusercontent.com',
@@ -51,13 +112,13 @@ function loadVerifiedManifest(context) {
 }
 
 /** Stream and verify the *entire* artifact, including files cached from older runs. */
-function verifySha256(filePath, expected) {
+function verifySha256(filePath, expected, signal) {
     return new Promise((resolve, reject) => {
         if (!SHA256.test(expected || '')) {
             reject(new Error('Missing pinned checksum'));
             return;
         }
-        const stream = fs.createReadStream(filePath);
+        const stream = fs.createReadStream(filePath, { signal });
         const digest = crypto.createHash('sha256');
         let size = 0;
         stream.on('data', chunk => {
@@ -76,7 +137,7 @@ function verifySha256(filePath, expected) {
     });
 }
 
-function downloadFile(url, dest, sha256, redirects = 5) {
+function downloadFile(url, dest, sha256, redirects = 5, signal) {
     return new Promise((resolve, reject) => {
         if (!SHA256.test(sha256 || '')) {
             reject(new Error('No pinned checksum for simulator download'));
@@ -89,7 +150,9 @@ function downloadFile(url, dest, sha256, redirects = 5) {
             reject(new Error('Simulator download URL is not an approved HTTPS host'));
             return;
         }
-        const request = https.get(target, response => {
+        let responseStarted = false;
+        const request = https.get(target, { signal }, response => {
+            responseStarted = true;
             if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
                 response.resume();
                 if (!response.headers.location || redirects <= 0) {
@@ -97,7 +160,7 @@ function downloadFile(url, dest, sha256, redirects = 5) {
                     return;
                 }
                 resolve(downloadFile(new URL(response.headers.location, target).toString(),
-                    dest, sha256, redirects - 1));
+                    dest, sha256, redirects - 1, signal));
                 return;
             }
             if (response.statusCode !== 200) {
@@ -119,9 +182,11 @@ function downloadFile(url, dest, sha256, redirects = 5) {
             const fail = err => {
                 if (settled) return;
                 settled = true;
+                const cleanup = () => fs.rm(temporary, { force: true }, () => reject(err));
+                if (output.closed) cleanup();
+                else output.once('close', cleanup);
                 output.destroy();
                 response.destroy();
-                fs.rm(temporary, { force: true }, () => reject(err));
             };
             response.on('data', chunk => {
                 if (settled) return;
@@ -134,6 +199,7 @@ function downloadFile(url, dest, sha256, redirects = 5) {
             });
             output.on('error', fail);
             response.on('error', fail);
+            response.on('aborted', () => fail(new Error('Simulator download interrupted')));
             output.on('finish', () => {
                 if (settled) return;
                 if (hash.digest('hex').toLowerCase() !== sha256.toLowerCase()) {
@@ -152,7 +218,7 @@ function downloadFile(url, dest, sha256, redirects = 5) {
             response.pipe(output);
         });
         request.setTimeout(30000, () => request.destroy(new Error('Simulator download timed out')));
-        request.on('error', reject);
+        request.on('error', error => { if (!responseStarted) reject(error); });
     });
 }
 
@@ -174,13 +240,50 @@ function extractZip(zipPath, destDir) {
     });
 }
 
-async function startSimulator(context, outputChannel, onConnect, onExit) {
-    if (qemuProcess) {
-        vscode.window.showInformationMessage('Simulator is already running.');
-        return;
+async function startSimulator(context, outputChannel, onConnect, onExit, options = {}) {
+    if (activeSession) {
+        vscode.window.showInformationMessage('Simulator is already starting, running or stopping.');
+        return false;
     }
+    const session = {
+        controller: new AbortController(), cancelled: false, closed: false,
+        child: null, startupDone: false, stopTask: null, onExit
+    };
+    activeSession = session;
+    // Reserve synchronously, before asset verification or any other await.
+    session.startup = Promise.resolve().then(() => launch(session, context, outputChannel, onConnect, options));
+    try {
+        return await session.startup;
+    } catch (error) {
+        if (session.cancelled) return false;
+        session.cancelled = true;
+        session.controller.abort();
+        await terminate(session);
+        throw error;
+    } finally {
+        session.startupDone = true;
+        if (!session.stopTask) finishSession(session);
+    }
+}
+
+async function launch(session, context, outputChannel, onConnect, options) {
+    checkSession(session);
+    const signal = session.controller.signal;
     // Fail *before* downloading or executing any old unverified binary.
     const assets = loadVerifiedManifest(context);
+    let endpoint;
+    if (options.lab === true) {
+        // A separately qualified debug-capable asset set is required. A
+        // generic enabled simulator manifest is not evidence of debug support.
+        const manifest = JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'resource', 'simulator-manifest.json'), 'utf8'));
+        if (manifest.debugLab?.machine !== 'mps2-an385' || manifest.debugLab?.protocol !== 1 ||
+            manifest.debugLab?.enabled !== true ||
+            manifest.debugLab.firmwareSha256 !== assets.firmware.sha256 ||
+            manifest.debugLab.executables?.[process.platform] !== assets.qemu.executableSha256)
+            throw Error('Virtual Hardware Lab is disabled until the AN385 debug assets are qualified.');
+        endpoint = await require('./qemuDebugLab').allocateDebugEndpoints();
+        checkSession(session);
+    }
     const binDir = path.join(context.extensionPath, 'bin');
     const qemuDir = path.join(binDir, 'qemu');
     const qemuBin = path.join(qemuDir,
@@ -189,7 +292,8 @@ async function startSimulator(context, outputChannel, onConnect, onExit) {
     fs.mkdirSync(binDir, { recursive: true });
 
     if (fs.existsSync(qemuBin)) {
-        await verifySha256(qemuBin, assets.qemu.executableSha256);
+        await verifySha256(qemuBin, assets.qemu.executableSha256, signal);
+        checkSession(session);
     } else {
         await vscode.window.withProgress({
             location: vscode.ProgressLocation.Notification,
@@ -198,10 +302,13 @@ async function startSimulator(context, outputChannel, onConnect, onExit) {
         }, async progress => {
             const zipPath = path.join(binDir, 'qemu.zip');
             try {
-                await downloadFile(assets.qemu.url, zipPath, assets.qemu.sha256);
+                await downloadFile(assets.qemu.url, zipPath, assets.qemu.sha256, 5, signal);
+                checkSession(session);
                 progress.report({ message: 'Validating and extracting...' });
                 await extractZip(zipPath, qemuDir);
-                await verifySha256(qemuBin, assets.qemu.executableSha256);
+                checkSession(session);
+                await verifySha256(qemuBin, assets.qemu.executableSha256, signal);
+                checkSession(session);
                 if (process.platform !== 'win32') fs.chmodSync(qemuBin, 0o755);
             } finally {
                 try { fs.rmSync(zipPath, { force: true }); } catch (_) {}
@@ -210,15 +317,18 @@ async function startSimulator(context, outputChannel, onConnect, onExit) {
     }
 
     if (fs.existsSync(firmwarePath)) {
-        await verifySha256(firmwarePath, assets.firmware.sha256);
+        await verifySha256(firmwarePath, assets.firmware.sha256, signal);
     } else {
         await vscode.window.withProgress({
             location: vscode.ProgressLocation.Notification,
             title: 'Downloading verified emulation firmware',
             cancellable: false
-        }, () => downloadFile(assets.firmware.url, firmwarePath, assets.firmware.sha256));
+        }, () => downloadFile(assets.firmware.url, firmwarePath, assets.firmware.sha256, 5, signal));
     }
 
+    checkSession(session);
+    if (!await portAvailable()) throw new Error('Simulator TCP port 4444 is already in use. Close its owner before starting.');
+    checkSession(session);
     outputChannel.appendLine('Launching verified QEMU simulator with semihosting disabled.');
     const args = [
         '-machine', 'mps2-an385',
@@ -226,44 +336,93 @@ async function startSimulator(context, outputChannel, onConnect, onExit) {
         '-kernel', firmwarePath,
         '-serial', 'tcp:127.0.0.1:4444,server,nowait',
         '-nographic',
-        '-monitor', 'null'
+        '-monitor', 'null',
+        '-semihosting-config', 'enable=off',
+        ...(endpoint ? require('./qemuDebugLab').debugArguments(endpoint) : [])
     ];
     const child = spawn(qemuBin, args, { cwd: binDir, shell: false, windowsHide: true });
-    qemuProcess = child;
-    child.stdout?.on('data', data => outputChannel.append('[QEMU STDOUT] ' + data));
-    child.stderr?.on('data', data => outputChannel.append('[QEMU STDERR] ' + data));
+    session.child = child;
+    let resolveClose;
+    session.closeTask = new Promise(resolve => { resolveClose = resolve; });
+    const visible = () => activeSession === session && !session.cancelled && !session.closed;
+    child.stdout?.on('data', data => { if (visible()) outputChannel.append('[QEMU STDOUT] ' + data); });
+    child.stderr?.on('data', data => { if (visible()) outputChannel.append('[QEMU STDERR] ' + data); });
     child.on('error', error => {
-        outputChannel.appendLine('QEMU failed: ' + error.message);
-        if (qemuProcess === child) qemuProcess = null;
-        if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
-        onExit?.();
+        session.processError = error;
+        if (visible()) outputChannel.appendLine('QEMU failed: ' + error.message);
+        // A kill error is not evidence of termination. Only close releases ownership.
     });
-    child.on('close', code => {
-        outputChannel.appendLine('QEMU exited with code ' + code);
-        if (qemuProcess === child) qemuProcess = null;
-        if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
-        onExit?.();
+    child.once('close', code => {
+        if (visible()) outputChannel.appendLine('QEMU exited with code ' + code);
+        session.closed = true;
+        session.lab?.close();
+        session.controller.abort();
+        resolveClose();
+        if (!session.stopTask) finishSession(session);
     });
-    connectTimer = setTimeout(async () => {
-        connectTimer = null;
-        if (qemuProcess !== child || child.exitCode !== null) return;
-        try {
-            await onConnect('tcp:127.0.0.1:4444');
-            if (qemuProcess === child) vscode.window.showInformationMessage('Simulator connected.');
-        } catch (error) {
-            outputChannel.appendLine('Simulator connection failed: ' + error.message);
-        }
-    }, 1500);
+
+    if (endpoint) {
+        const lab = await require('./qemuDebugLab').QemuDebugLab.connect(endpoint, signal);
+        if (signal.aborted || session.closed) { lab.close(); checkSession(session); }
+        session.lab = lab;
+        lab.once('lost', error => {
+            if (!session.closed && !session.cancelled && activeSession === session) {
+                outputChannel.appendLine('Virtual Hardware Lab disconnected: ' + error.message);
+                stopSimulator().catch(error => outputChannel.appendLine('Simulator stop failed: ' + error.message));
+            }
+        });
+        // Boot the guest before exposing the REPL endpoint. Debug controls
+        // can halt it explicitly afterwards, without a physical board.
+        await lab.control('resume');
+        checkSession(session);
+    } else {
+        // Allow QEMU to bind its server before publishing the endpoint.
+        await waitForStartupDelay(session, 1500);
+    }
+    if (session.processError) throw session.processError;
+    checkSession(session);
+    if (await portAvailable()) throw new Error('QEMU did not open its simulator TCP port.');
+    checkSession(session);
+    await onConnect?.('tcp:127.0.0.1:4444', signal);
+    checkSession(session);
+    session.connected = true;
+    if (session.lab) options.onLab?.(session.lab);
+    vscode.window.showInformationMessage('Simulator connected.');
+    return true;
 }
 
 function stopSimulator() {
-    if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
-    if (qemuProcess) {
-        const child = qemuProcess;
-        qemuProcess = null;
-        child.kill();
+    const session = activeSession;
+    if (!session) return Promise.resolve(false);
+    if (session.stopTask) return session.stopTask;
+    session.cancelled = true;
+    session.controller.abort();
+    session.lab?.close();
+    // Cancel output immediately, but hold ownership through startup, callbacks,
+    // process close and port release. Concurrent Stop calls share one result.
+    session.stopTask = Promise.resolve().then(async () => {
+        await terminate(session);
+        await session.startup.catch(() => {});
+        if (session.child && !session.closed) await terminate(session);
+        if (session.child && !await portAvailable())
+            throw new Error('Simulator exited but TCP port 4444 is still in use.');
+        finishSession(session);
         vscode.window.showInformationMessage('Simulator stopped.');
-    }
+        return true;
+    }).finally(() => {
+        session.stopTask = null;
+        finishSession(session);
+    });
+    return session.stopTask;
 }
 
-module.exports = { startSimulator, stopSimulator, verifySha256, loadVerifiedManifest };
+function simulatorState() {
+    if (!activeSession) return 'idle';
+    if (activeSession.cancelled) return 'stopping';
+    return activeSession.connected ? 'running' : 'starting';
+}
+
+function getActiveLab() {
+    return activeSession?.connected && !activeSession.cancelled ? activeSession.lab : null;
+}
+module.exports = { startSimulator, stopSimulator, simulatorState, getActiveLab, verifySha256, loadVerifiedManifest };

@@ -2,7 +2,7 @@
   "name": "micropython-studio",
   "displayName": "MicroPython Studio — Pico, ESP32 & CircuitPython IDE",
   "description": "Develop, run, upload and debug MicroPython and CircuitPython in VS Code. Raspberry Pi Pico, Pico W, Pico 2, Pico 2 W, ESP32, serial REPL and device file tools.",
-  "version": "2.8.1",
+  "version": "3.0.0",
   "publisher": "niwantha33",
   "license": "MIT",
   "author": {
@@ -441,6 +441,12 @@
         "title": "MicroPython: Start Emulated Simulator",
         "category": "MicroPython Studio",
         "icon": "$(play-circle)"
+      },
+      {
+        "command": "micropython-ide.openVirtualHardwareLab",
+        "title": "MicroPython: Open Virtual Hardware Lab",
+        "category": "MicroPython Studio",
+        "icon": "$(circuit-board)"
       },
       {
         "command": "micropython-ide.stopSimulator",
@@ -950,6 +956,22 @@
     ],
     "debuggers": [
       {
+        "type": "micropython-studio-qemu",
+        "label": "MicroPython Studio QEMU CPU (experimental)",
+        "configurationAttributes": {
+          "attach": {
+            "properties": {}
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "micropython-studio-qemu",
+            "request": "attach",
+            "name": "QEMU CPU Debug — Virtual Hardware Lab"
+          }
+        ]
+      },
+      {
         "type": "micropython-studio",
         "label": "MicroPython Studio — Native Debugger",
         "languages": [
@@ -1065,6 +1087,7 @@
     "workspaceContains:**/device.cfg",
     "onDebugInitialConfigurations:micropython-studio",
     "onDebugDynamicConfigurations:micropython-studio",
-    "onDebugResolve:micropython-studio"
+    "onDebugResolve:micropython-studio",
+    "onDebugResolve:micropython-studio-qemu"
   ]
 }

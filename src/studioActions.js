@@ -5,6 +5,7 @@ const hints = {
     openShell: 'Type Python commands on the board. Opening a new connection stops startup code.',
     openFileManager: 'Drag local files onto a board folder to upload. Drag board files to the download area to save copies.',
     quickRun: 'Run the current file using the selected target.',
+    openVirtualHardwareLab: 'Open the experimental QEMU LED monitor and CPU debugger when approved assets are available.',
     startDebug: 'Attach the debugger. For ESP32-C3 shared USB, use Connect Shared Serial Debugger.',
     configureDebugAdapter: 'Choose the second USB port on boards with a separate debugger.',
     stopRun: 'Stop the program without resetting the board.',
