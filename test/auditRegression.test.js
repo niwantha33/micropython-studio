@@ -61,7 +61,7 @@ suite('Audit-driven security regression gates', () => {
             assert.throws(() => loadVerifiedManifest(ctx), /disabled/i);
             fs.writeFileSync(manifest, JSON.stringify({ enabled: true, platforms: {
                 [process.platform]: { url: 'https://github.com/example/unverified.zip' }
-            } }));
+            }, firmware: { bundled: 'qemu/firmware.elf', sha256: 'a'.repeat(64) } }));
             assert.throws(() => loadVerifiedManifest(ctx), /unverified/i);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
