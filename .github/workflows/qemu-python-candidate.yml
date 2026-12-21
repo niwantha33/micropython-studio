@@ -1,0 +1,51 @@
+name: QEMU Python transport integration candidate
+on:
+  pull_request:
+    paths:
+      - 'src/qemu*.js'
+      - 'src/simulator.js'
+      - 'test/qualification/qemu-python.cjs'
+      - '.github/workflows/qemu-python-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Host protocol and DAP regressions
+        run: |
+          node - <<'JS'
+          const Module = require('module'), original = Module._load;
+          Module._load = function(name, ...args) {
+            if (name === 'vscode') return {};
+            return original.call(this, name, ...args);
+          };
+          const cases = [];
+          global.suite = (_, fn) => fn();
+          global.test = (name, fn) => cases.push([name, fn]);
+          require('./test/qemuDebugLab.test.js');
+          require('./test/qemuPythonDebug.test.js');
+          (async () => {
+            for (const [name, fn] of cases) { await fn(); console.log('PASS', name); }
+            console.log(cases.length + ' host checks PASS');
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+          JS
+      - name: Install real QEMU and ARM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm build-essential
+      - name: Build exact separate firmware candidate
+        run: |
+          git init "$RUNNER_TEMP/mps-firmware"
+          git -C "$RUNNER_TEMP/mps-firmware" fetch --depth=1 https://github.com/niwantha33/micropython_live_debugger.git da078224d4f3cb27e733c48a8c4cecd32cd3d7b6
+          git -C "$RUNNER_TEMP/mps-firmware" checkout --detach FETCH_HEAD
+          git init "$RUNNER_TEMP/micropython"
+          git -C "$RUNNER_TEMP/micropython" fetch --depth=1 https://github.com/micropython/micropython.git "$(cat "$RUNNER_TEMP/mps-firmware/qemu/MICROPYTHON_REF")"
+          git -C "$RUNNER_TEMP/micropython" checkout --detach FETCH_HEAD
+          git -C "$RUNNER_TEMP/micropython" submodule update --init --depth 1 lib/berkeley-db-1.xx lib/micropython-lib
+          bash "$RUNNER_TEMP/mps-firmware/qemu/build.sh" "$RUNNER_TEMP/micropython"
+      - name: Real Studio transport and virtual board integration
+        run: node test/qualification/qemu-python.cjs "$(command -v qemu-system-arm)" "$RUNNER_TEMP/micropython/ports/qemu/build-mps-source-debug/firmware.elf"

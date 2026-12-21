@@ -71,11 +71,11 @@ function parseMemory(text, address, length, width) {
 
 // Reserve ephemeral local endpoints before launch. QMP's random guest name
 // verifies that the monitor actually belongs to the child we just spawned.
-async function allocateDebugEndpoints() {
+async function allocateDebugEndpoints(sourceDebug = false) {
     const servers = [];
     try {
         const ports = [];
-        for (let i = 0; i < 2; i++) {
+        for (let i = 0; i < (sourceDebug ? 3 : 2); i++) {
             const server = net.createServer();
             servers.push(server);
             await new Promise((resolve, reject) => {
@@ -84,13 +84,14 @@ async function allocateDebugEndpoints() {
             });
             ports.push(server.address().port);
         }
-        return { qmpPort: ports[0], gdbPort: ports[1], name: 'mps-' + crypto.randomBytes(16).toString('hex') };
+        return { qmpPort: ports[0], gdbPort: ports[1], ...(sourceDebug ? { sourcePort: ports[2] } : {}), name: 'mps-' + crypto.randomBytes(16).toString('hex') };
     } finally {
         await Promise.all(servers.filter(server => server.listening).map(server => new Promise(resolve => server.close(resolve))));
     }
 }
 function debugArguments(endpoint) {
     return [
+        ...(endpoint.sourcePort ? ['-serial', 'tcp:127.0.0.1:' + endpoint.sourcePort + ',server,nowait'] : []),
         '-name', endpoint.name,
         '-qmp', 'tcp:127.0.0.1:' + endpoint.qmpPort + ',server=on,wait=off',
         '-gdb', 'tcp:127.0.0.1:' + endpoint.gdbPort,
@@ -123,7 +124,9 @@ class QemuDebugLab extends EventEmitter {
             rsp = new RspClient(await connectLoopback(endpoint.gdbPort, signal));
             if (signal?.aborted) throw Error('Simulator startup cancelled');
             await rsp.initialize();
-            return new QemuDebugLab(qmp, rsp);
+            const lab = new QemuDebugLab(qmp, rsp);
+            lab.sourcePort = endpoint.sourcePort;
+            return lab;
         } catch (error) {
             qmp?.close();
             rsp?.close();
