@@ -85,7 +85,7 @@ suite('Simulator lifecycle regression SIM-01–SIM-07', () => {
         fs.mkdirSync(path.join(bin, 'qemu'), { recursive: true });
         fs.mkdirSync(path.join(dir, 'resource'));
         fs.writeFileSync(path.join(bin, 'qemu', process.platform === 'win32' ? 'qemu-system-arm.exe' : 'qemu-system-arm'), 'qemu');
-        fs.writeFileSync(path.join(bin, 'qemu_firmware.elf'), 'firmware');
+        fs.writeFileSync(path.join(bin, 'firmware-' + hash('firmware') + '.elf'), 'firmware');
         const url = 'https://github.com/example/assets/releases/download/v1/asset';
         manifest.platforms[process.platform] = { url, sha256: hash('archive'), executableSha256: hash('qemu') };
         manifest.firmware = { url, sha256: hash('firmware') };

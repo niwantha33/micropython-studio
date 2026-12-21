@@ -53,22 +53,47 @@ emulation: examples using physical board pins or peripherals are not supported.
 Candidate manifest: `test/qualification/qemu-2.9-candidate.json`.
 The dedicated branch-only workflow tests the enabled manifest and full regression suite on both Linux and Windows before activation. Only the dependent activation job has write permission; it fast-forwards this exact branch after both test jobs pass. It does not publish a release or change any v3 branch.
 
-## Multi-target candidate
+## Multi-target integration
 
-The target selector supports generic MPS2 AN385 (M3), AN386 (M4) and
-AN500 (M7). Each has its own pinned UART-only firmware. The ESP32,
-ESP32-S3, ESP32-C3, RP2040 and RP2350 entries are placeholders and cannot
-launch until a suitable emulator, firmware and qualification are supplied.
-These targets do not provide Pico or ESP32 peripheral emulation.
+| Target | Runtime | Current live result |
+|--------|---------|---------------------|
+| Cortex-M3, M4, M7 | xPack QEMU ARM | Qualified |
+| ESP32 | Espressif QEMU Xtensa | Linux passed |
+| ESP32-C3 | Espressif QEMU RISC-V | Linux passed |
+| Pico, Pico 2 | rp2350js 2.0.1 | Linux passed |
+| ESP32-S3 | Espressif QEMU Xtensa | Linux passed with QEMU-only adaptation |
 
-Run `node test/qualification/simulator-matrix.cjs` to test every enabled
-target with the production launcher. The full qualification invokes this
+The ESP32 and Pico firmware images are official MicroPython v1.29.0 releases.
+The manifest pins their SHA-256 digests. Espressif archives are from
+`esp-develop-9.2.2-20260417` and their archive and executable digests are
+pinned. The Linux runtime includes a checksum-pinned libslirp dependency.
+Windows x64 archives are pinned, with live Windows qualification required.
+
+ESP32-S3 uses the pinned generic v1.29.0 image. The deterministic
+`src/simulatorFirmware.js` adaptation skips the ADC calibration constructor
+and MicroPython board startup flash/NVS initialization, which fail with this
+QEMU and firmware combination. The original image and adapted image are both
+SHA-256 checked. The adaptation runs only on a temporary emulated flash image.
+ADC calibration, physical flash and NVS are unavailable on this target.
+
+No physical board, networking fidelity or hardware debugger support is implied
+by a successful REPL test.
+
+Run `node test/qualification/simulator-matrix.cjs` to test all qualified
+targets with the production launcher. The full qualification invokes this
 matrix. Port 4444 must be free and Studio's Python dependencies installed.
 Set `MPS_QEMU_TARGET` when running `simulator-live.cjs` to test one target.
 
-Build each firmware in a separate clean disposable MicroPython checkout at
-the pinned commit using `scripts/build-qemu-2.9-firmware.py` with
-`--target mps2-an386` or `--target mps2-an500` and `--output` pointing
-to the desired ELF. The script patches startup in the disposable checkout.
+The Pico emulator runs in an isolated Node process and exposes the guest USB
+CDC REPL over loopback. The bundled rp2350js 2.0.1 CommonJS build was produced
+with esbuild 0.25.12 from `rp2350js/dist/cjs/index.js` using
+`--bundle --platform=node --format=cjs`. The bundled code also includes uf2
+2.0.0 and Raspberry Pi boot ROM data. Notices are in
+`resource/licenses/`. Upstream QEMU archives retain their own notices.
+
+Build each generic Arm firmware in a separate clean disposable MicroPython
+checkout at the pinned commit using `scripts/build-qemu-2.9-firmware.py` with
+`--target mps2-an386` or `--target mps2-an500` and `--output` pointing to the
+desired ELF. The script patches startup in the disposable checkout.
 The custom board configurations are in `scripts/qemu-boards`. Record
 compiler version and resulting SHA-256 before updating the manifest.

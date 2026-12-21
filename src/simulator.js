@@ -6,6 +6,7 @@ const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
 const net = require('net');
+const { adaptEsp32S3 } = require('./simulatorFirmware');
 const { DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 const { spawn, execFile } = require('./environmentUse');
 const { getVenvPythonPath, getVenvPythonPathFolder } = require('./commonFxn');
@@ -79,7 +80,7 @@ function waitForStartupDelay(session, milliseconds) {
 const MAX_DOWNLOAD_BYTES = 400 * 1024 * 1024;
 const ALLOWED_HOSTS = new Set([
     'github.com', 'objects.githubusercontent.com',
-    'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com'
+    'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com', 'micropython.org'
 ]);
 const SHA256 = /^[0-9a-f]{64}$/i;
 
@@ -109,18 +110,22 @@ function loadVerifiedManifest(context, targetId = DEFAULT_TARGET) {
     }
     const target = getTarget(targetId);
     if (!isTargetEnabled(target, manifest)) throw new Error('Simulator target is not qualified: ' + target.label);
-    const platform = manifest.platforms && manifest.platforms[process.platform];
-    const qemu = validateAsset(platform, 'QEMU');
+    const pico = target.backend.startsWith('rp');
+    const platforms = target.backend === 'qemu-arm' ? manifest.platforms : manifest.backends?.[target.backend];
+    const qemu = pico ? null : validateAsset(platforms?.[process.platform], 'QEMU');
     const selectedFirmware = targetId === DEFAULT_TARGET ? manifest.firmware : manifest.targets[targetId].firmware;
     const bundled = selectedFirmware?.bundled;
     if (bundled && !/^qemu\/[a-zA-Z0-9_-]+\.elf$/.test(bundled)) throw new Error('Invalid bundled firmware path.');
     const firmware = bundled ? selectedFirmware : validateAsset(selectedFirmware, 'firmware');
     if (!SHA256.test(firmware.sha256 || '')) throw new Error('Missing pinned firmware checksum.');
-    if (qemu.packagePath && (['.', '..'].includes(qemu.packagePath.split('/')[0]) || !/^[a-zA-Z0-9._-]+\/bin\/qemu-system-arm(?:\.exe)?$/.test(qemu.packagePath)
-        || !['zip', 'tar.gz'].includes(qemu.archiveType))) throw new Error('Invalid QEMU package layout.');
-    if (qemu.arch && qemu.arch !== process.arch) throw new Error('QEMU is not qualified for this CPU architecture.');
-    if (!SHA256.test(qemu.executableSha256 || '')) {
-        throw new Error('Unverified simulator: QEMU executable checksum is missing.');
+    if (qemu) {
+        const executable = target.backend === 'qemu-arm' ? 'qemu-system-arm' :
+            target.backend === 'qemu-xtensa' ? 'qemu-system-xtensa' : 'qemu-system-riscv32';
+        if (qemu.packagePath && (['.', '..'].includes(qemu.packagePath.split('/')[0]) || !new RegExp('^[a-zA-Z0-9._-]+/bin/' + executable + '(?:\\.exe)?$').test(qemu.packagePath) ||
+            !['zip', 'tar.gz', 'tar.xz'].includes(qemu.archiveType))) throw new Error('Invalid QEMU package layout.');
+        if (qemu.arch && qemu.arch !== process.arch) throw new Error('QEMU is not qualified for this CPU architecture.');
+        if (!SHA256.test(qemu.executableSha256 || ''))
+            throw new Error('Unverified simulator: QEMU executable checksum is missing.');
     }
     return { qemu, firmware };
 }
@@ -254,6 +259,50 @@ function extractZip(zipPath, destDir) {
     });
 }
 
+// Probe the actual guest console. A listening TCP port alone can precede
+// firmware boot by many seconds on ESP boards.
+function waitForBoardRepl(session) {
+    return new Promise((resolve, reject) => {
+        const signal = session.controller.signal;
+        const deadline = Date.now() + 90000;
+        let socket, retry, interrupt, timeout, done = false, buffer = '';
+        function finish(error) {
+            if (done) return;
+            done = true;
+            clearTimeout(retry); clearTimeout(timeout); clearTimeout(interrupt);
+            signal.removeEventListener('abort', abort);
+            if (socket) socket.destroy();
+            if (error) reject(error); else resolve();
+        }
+        function abort() { finish(new Error('Simulator startup cancelled.')); }
+        function connect() {
+            if (done) return;
+            if (Date.now() > deadline) return finish(new Error('Simulator firmware did not reach the MicroPython REPL.'));
+            socket = net.createConnection({ host: SIMULATOR_HOST, port: SIMULATOR_PORT });
+            socket.on('connect', () => {
+                // Interrupting an ESP during boot can crash its firmware.
+                // Give it time to print its first prompt before trying Ctrl-C.
+                interrupt = setTimeout(() => {
+                    if (!socket.destroyed) socket.write('\r\x03\x03');
+                }, 25000);
+            });
+            socket.on('data', data => {
+                buffer = (buffer + data.toString()).slice(-65536);
+                if (buffer.includes('>>> ')) finish();
+            });
+            socket.on('error', () => {});
+            socket.on('close', () => {
+                clearTimeout(interrupt);
+                if (!done) retry = setTimeout(connect, 250);
+            });
+        }
+        timeout = setTimeout(() => finish(new Error('Simulator firmware did not reach the MicroPython REPL.')), 90000);
+        if (signal.aborted) return abort();
+        signal.addEventListener('abort', abort, { once: true });
+        connect();
+    });
+}
+
 async function startSimulator(context, outputChannel, onConnect, onExit, targetId = DEFAULT_TARGET) {
     if (activeSession) {
         vscode.window.showInformationMessage('Simulator is already starting, running or stopping.');
@@ -290,10 +339,12 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     const qemuDir = path.join(binDir, 'qemu');
     let qemuBin = path.join(qemuDir,
         process.platform === 'win32' ? 'qemu-system-arm.exe' : 'qemu-system-arm');
-    const firmwarePath = assets.firmware.bundled ? path.join(context.extensionPath, 'resource', assets.firmware.bundled) : path.join(binDir, 'qemu_firmware.elf');
+    const firmwareExtension = target.backend.startsWith('rp') ? '.uf2' : target.backend === 'qemu-arm' ? '.elf' : '.bin';
+    const firmwarePath = assets.firmware.bundled ? path.join(context.extensionPath, 'resource', assets.firmware.bundled) :
+        path.join(binDir, 'firmware-' + assets.firmware.sha256 + firmwareExtension);
     fs.mkdirSync(binDir, { recursive: true });
 
-    if (assets.qemu.packagePath) {
+    if (assets.qemu?.packagePath) {
         // Cache only the signed/hash-pinned archive. Extract a fresh copy for
         // each session so stale or modified sidecar libraries cannot be reused.
         const archive = path.join(binDir, 'qemu-' + assets.qemu.sha256 + '.' + assets.qemu.archiveType);
@@ -313,6 +364,8 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
             await verifySha256(qemuBin, assets.qemu.executableSha256, signal);
             if (process.platform !== 'win32') fs.chmodSync(qemuBin, 0o755);
         });
+    } else if (!assets.qemu) {
+        // Pico runs in the bundled, isolated JavaScript emulator process.
     } else if (fs.existsSync(qemuBin)) {
         await verifySha256(qemuBin, assets.qemu.executableSha256, signal);
         checkSession(session);
@@ -351,17 +404,46 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     checkSession(session);
     if (!await portAvailable()) throw new Error('Simulator TCP port 4444 is already in use. Close its owner before starting.');
     checkSession(session);
-    outputChannel.appendLine('Launching verified QEMU ' + target.label + ' with semihosting disabled.');
-    const args = [
-        '-machine', target.id,
-        '-cpu', target.cpu,
-        '-kernel', firmwarePath,
-        '-serial', 'tcp:127.0.0.1:4444,server,nowait',
-        '-nographic',
-        '-monitor', 'null',
-        '-semihosting-config', 'enable=off'
-    ];
-    const child = spawn(qemuBin, args, { cwd: binDir, shell: false, windowsHide: true });
+    let executable = qemuBin;
+    let args;
+    const childEnv = { ...process.env };
+    if (target.backend === 'qemu-arm') {
+        args = ['-machine', target.id, '-cpu', target.cpu, '-kernel', firmwarePath,
+            '-serial', 'tcp:127.0.0.1:4444,server,nowait', '-nographic', '-monitor', 'null',
+            '-semihosting-config', 'enable=off'];
+    } else if (target.backend.startsWith('rp')) {
+        executable = process.execPath;
+        childEnv.ELECTRON_RUN_AS_NODE = '1';
+        args = [path.join(__dirname, 'picoSimulatorBridge.js'), target.id, firmwarePath];
+    } else {
+        if (!session.runtimeDir) session.runtimeDir = fs.mkdtempSync(path.join(binDir, 'sim-run-'));
+        const flash = path.join(session.runtimeDir, 'flash.bin');
+        const source = fs.readFileSync(firmwarePath);
+        const image = target.id === 'esp32s3' ? adaptEsp32S3(source) : source;
+        const offset = target.id === 'esp32' ? 0x1000 : 0;
+        if (image.length > 4 * 1024 * 1024 - offset) throw new Error('Firmware exceeds flash size.');
+        const contents = Buffer.alloc(4 * 1024 * 1024, 0xff);
+        image.copy(contents, offset);
+        fs.writeFileSync(flash, contents);
+        args = ['-display', 'none', '-monitor', 'none', '-serial', 'tcp:127.0.0.1:4444,server,nowait',
+            '-machine', target.id, '-drive', 'file=' + flash.replace(/,/g, ',,') + ',if=mtd,format=raw'];
+        if (target.id === 'esp32c3') args.push('-icount', '3');
+        if (target.id === 'esp32s3') args.push('-m', '4M');
+        if (assets.qemu.library && process.platform === 'linux') {
+            const lib = assets.qemu.library;
+            if (lib.path !== 'simulator-libs/linux-x64/libslirp.so.0') throw new Error('Invalid simulator library path.');
+            const source = path.join(context.extensionPath, 'resource', lib.path);
+            await verifySha256(source, lib.sha256, signal);
+            const libDir = path.join(session.runtimeDir, 'studio-lib');
+            fs.mkdirSync(libDir);
+            const copy = path.join(libDir, 'libslirp.so.0');
+            fs.copyFileSync(source, copy);
+            await verifySha256(copy, lib.sha256, signal);
+            childEnv.LD_LIBRARY_PATH = libDir + (childEnv.LD_LIBRARY_PATH ? ':' + childEnv.LD_LIBRARY_PATH : '');
+        }
+    }
+    outputChannel.appendLine('Launching verified ' + target.label + ' simulator.');
+    const child = spawn(executable, args, { cwd: binDir, shell: false, windowsHide: true, env: childEnv });
     session.child = child;
     let resolveClose;
     session.closeTask = new Promise(resolve => { resolveClose = resolve; });
@@ -381,8 +463,13 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
         if (!session.stopTask) finishSession(session);
     });
 
-    // Allow QEMU to bind its server; never publish a port before it is listening.
-    await waitForStartupDelay(session, 1500);
+    // Wait for the guest REPL on board emulators before publishing the port.
+    if (target.backend === 'qemu-arm') await waitForStartupDelay(session, 1500);
+    else {
+        await waitForBoardRepl(session);
+        // Let the emulator observe the probe disconnect before the REPL client connects.
+        await waitForStartupDelay(session, 350);
+    }
     if (session.processError) throw session.processError;
     checkSession(session);
     if (await portAvailable()) throw new Error('QEMU did not open its simulator TCP port.');

@@ -24,7 +24,7 @@ def extract_tar(archive, destination):
     hardlinks: only same-directory aliases to ordinary archived files are allowed.
     """
     root = pathlib.Path(destination).resolve()
-    with tarfile.open(archive, "r:gz") as package:
+    with tarfile.open(archive, "r:*") as package:
         entries = {}
         aliases = {}
         total = 0
@@ -60,7 +60,7 @@ def extract_tar(archive, destination):
         if any(root.iterdir()):
             raise ValueError("TAR destination must be empty")
         # Sequential streaming pass avoids repeated decompression/seek.
-        with tarfile.open(archive, "r:gz") as stream:
+        with tarfile.open(archive, "r:*") as stream:
             for member in stream:
                 target = root.joinpath(*pathlib.PurePosixPath(member.name).parts)
                 if member.isdir():

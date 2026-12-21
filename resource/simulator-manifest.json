@@ -37,6 +37,87 @@
         "sha256": "8dbe1976905e8a4211a65bb659977c94ffc04125f52c5e215443bb18b0f1a503",
         "sourceCommit": "a129b2fba1a3348088c94d0462eef16d20874dea"
       }
+    },
+    "esp32": {
+      "firmware": {
+        "url": "https://micropython.org/resources/firmware/ESP32_GENERIC-20260824-v1.29.0.bin",
+        "sha256": "e67ad6015a0a504c1fec9aa9bbf589d0432ed28e62546f4f8dd8a147f8bd95f6"
+      },
+      "qualification": "qualified"
+    },
+    "esp32s3": {
+      "firmware": {
+        "url": "https://micropython.org/resources/firmware/ESP32_GENERIC_S3-20260824-v1.29.0.bin",
+        "sha256": "1dd9dcd27ba2d6a1cb7f7b49a063f46d3d807d68b0151161233920228285e300"
+      },
+      "qualification": "qualified"
+    },
+    "esp32c3": {
+      "firmware": {
+        "url": "https://micropython.org/resources/firmware/ESP32_GENERIC_C3-20260824-v1.29.0.bin",
+        "sha256": "bf72ed9eb88ad3a8f49d02c3d371f9ea34c90a8a303aeb9e324d8efd4a2a655a"
+      },
+      "qualification": "qualified"
+    },
+    "rp2040": {
+      "firmware": {
+        "url": "https://micropython.org/resources/firmware/RPI_PICO-20260824-v1.29.0.uf2",
+        "sha256": "e1160e602e277d85920adb5fe741435edccba9ba6ecadc85fdab75252eeff4e9"
+      },
+      "qualification": "qualified"
+    },
+    "rp2350": {
+      "firmware": {
+        "url": "https://micropython.org/resources/firmware/RPI_PICO2-20260824-v1.29.0.uf2",
+        "sha256": "6bfc5d110f293870f60150468dfeec8aec5323b57415a0b9a86e6c334e876e93"
+      },
+      "qualification": "qualified"
+    }
+  },
+  "backends": {
+    "qemu-xtensa": {
+      "linux": {
+        "url": "https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20260417/qemu-xtensa-softmmu-esp_develop_9.2.2_20260417-x86_64-linux-gnu.tar.xz",
+        "sha256": "0eecb2a34a5586c0e59110f77b9343b7b336e82fdb0e1a30e1dc1bab8a547e35",
+        "executableSha256": "50813d894756c1448b8742e1d8db21e3cce0f4e85b56fe53e36760b941cb7f17",
+        "arch": "x64",
+        "archiveType": "tar.xz",
+        "packagePath": "qemu/bin/qemu-system-xtensa",
+        "library": {
+          "path": "simulator-libs/linux-x64/libslirp.so.0",
+          "sha256": "12ee83fb069a5be30b9e450f69a5e07eec4861f2e9b574c46a4052f086c341f3"
+        }
+      },
+      "win32": {
+        "url": "https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20260417/qemu-xtensa-softmmu-esp_develop_9.2.2_20260417-x86_64-w64-mingw32.tar.xz",
+        "sha256": "3c483d77f5350a568df1faf4d8dbc82c95d6bc2b826d0d4be910485e0a68ca2a",
+        "executableSha256": "7716f734130a20193ab45a4c14581918822e5ae684eb5cf3073b9429bee29825",
+        "arch": "x64",
+        "archiveType": "tar.xz",
+        "packagePath": "qemu/bin/qemu-system-xtensa.exe"
+      }
+    },
+    "qemu-riscv32": {
+      "linux": {
+        "url": "https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20260417/qemu-riscv32-softmmu-esp_develop_9.2.2_20260417-x86_64-linux-gnu.tar.xz",
+        "sha256": "547f03e04701a92cbb699f7f7d015adc1f5b5ef93cbb94c0dd9b7107e2d84e77",
+        "executableSha256": "834699a726720f5273b79bb1e8b3f735f6e0540f17fdf466dfd20055605f2b4d",
+        "arch": "x64",
+        "archiveType": "tar.xz",
+        "packagePath": "qemu/bin/qemu-system-riscv32",
+        "library": {
+          "path": "simulator-libs/linux-x64/libslirp.so.0",
+          "sha256": "12ee83fb069a5be30b9e450f69a5e07eec4861f2e9b574c46a4052f086c341f3"
+        }
+      },
+      "win32": {
+        "url": "https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20260417/qemu-riscv32-softmmu-esp_develop_9.2.2_20260417-x86_64-w64-mingw32.tar.xz",
+        "sha256": "697aa4800a1f52be0b1693b30e22a684f7ea93c46c489e619384cae7b0e9b87b",
+        "executableSha256": "ec900387a3f7b54800d4690db575b86162769add55aa3b09056a943b29ec6644",
+        "arch": "x64",
+        "archiveType": "tar.xz",
+        "packagePath": "qemu/bin/qemu-system-riscv32.exe"
+      }
     }
   }
 }

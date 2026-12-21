@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { TARGETS, DEFAULT_TARGET, getTarget, isTargetEnabled } = require('../src/simulatorTargets');
+const { DEFAULT_TARGET, getTarget, isTargetEnabled } = require('../src/simulatorTargets');
 const manifest = require('../resource/simulator-manifest.json');
 
 suite('Simulator target selection', () => {
@@ -12,9 +12,14 @@ suite('Simulator target selection', () => {
             assert.match(firmware.sha256, /^[a-f0-9]{64}$/);
         }
     });
-    test('unqualified backends and unknown targets cannot launch', () => {
-        for (const target of TARGETS.filter(t => t.backend !== 'qemu-arm'))
-            assert.equal(isTargetEnabled(target, manifest), false);
+    test('ESP32-S3 adaptation refuses unknown firmware', () => {
+        const { adaptEsp32S3 } = require('../src/simulatorFirmware');
+        assert.throws(() => adaptEsp32S3(Buffer.from('untrusted')), /Unexpected ESP32-S3 firmware/);
+    });
+    test('qualified boards are enabled and unqualified targets remain disabled', () => {
+        for (const id of ['esp32', 'esp32s3', 'esp32c3', 'rp2040', 'rp2350'])
+            assert.equal(isTargetEnabled(getTarget(id), manifest), true);
+        assert.equal(isTargetEnabled(getTarget('esp32s3'), { enabled: true, targets: {} }), false);
         assert.throws(() => getTarget('unknown'), /Unknown simulator target/);
         assert.equal(isTargetEnabled(getTarget('mps2-an386'), { enabled: false }), false);
     });

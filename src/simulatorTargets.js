@@ -19,7 +19,12 @@ function getTarget(id = DEFAULT_TARGET) {
     return target;
 }
 function isTargetEnabled(target, manifest) {
-    return target.backend === 'qemu-arm' && manifest?.enabled === true &&
-        (target.id === DEFAULT_TARGET ? !!manifest.firmware : !!manifest.targets?.[target.id]?.firmware);
+    if (manifest?.enabled !== true) return false;
+    if (target.id === DEFAULT_TARGET) return !!manifest.firmware;
+    const entry = manifest.targets?.[target.id];
+    if (!entry?.firmware) return false;
+    if (target.backend === 'qemu-arm') return true;
+    if (entry.qualification !== 'qualified') return false;
+    return target.backend.startsWith('rp') || !!manifest.backends?.[target.backend];
 }
 module.exports = { TARGETS, DEFAULT_TARGET, getTarget, isTargetEnabled };

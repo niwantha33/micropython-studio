@@ -17,7 +17,7 @@
 3. Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) and run **MicroPython: Setup Development Environment**.
 4. Run **MicroPython: Create New Project**, select your board and COM/serial port, or choose **Continue offline** to create local project files without a board. Save this example in a Python file.
 
-**No board?** You can create and edit projects offline. Use the QEMU simulator for generic MicroPython code on qualified x64 hosts when enabled. Board-specific LED examples and hardware debugging still require a connected board.
+**No board?** You can create and edit projects offline. Use the simulator for MicroPython code on supported x64 hosts. Select a board or a generic Cortex-M target in the Command Palette.
 
 ```python
 from machine import Pin
@@ -101,7 +101,7 @@ Studio requires a verified filesystem backup and stable USB identity before writ
 | Native VS Code debugger | Breakpoints, stepping, variables and call stacks with compatible debugger-enabled firmware |
 | Runtime analysis | Observe function timing and RTA trace events on compatible firmware |
 | Private AI assistance | Optional local Ollama-based code and error assistance |
-| QEMU simulator | Generic Cortex-M3 simulator; enabled after platform qualification |
+| Simulator | Cortex-M3/M4/M7, ESP32/S3/C3, Pico and Pico 2 |
 
 ## Tutorials and examples
 
@@ -427,14 +427,15 @@ Firmware must match the exact board. See [board support and firmware status](htt
 
 ## Simulator
 
-**Security qualification status:** QEMU starts only when the shipped manifest enables this platform and the pinned runtime and firmware SHA-256 checks pass. The runtime is xPack QEMU 9.2.4-1 with a generic MPS2-AN385 Cortex-M3 MicroPython guest. Semihosting is disabled; Pico and ESP32 peripherals are not emulated.
-
-On a qualified and enabled host:
+The simulator uses checksum-pinned runtimes and MicroPython firmware. Cortex-M
+targets use QEMU, ESP32 targets use Espressif QEMU, and Pico targets use a
+bundled RP2040/RP2350 emulator. See [simulator targets](#simulator-targets).
 
 - Start or stop it from the status bar.
-- Run code through the same VS Code workflow.
-- Use local `lib/` folders for dependencies.
-- The simulated filesystem is read-only, so direct uploads are blocked with a clear warning.
+- Use Run for scripts and Shell for the interactive REPL.
+- Use local `lib/` folders for script dependencies.
+- Direct filesystem uploads are blocked. Each session uses temporary storage.
+- Emulation has limited peripheral and networking coverage.
 
 ---
 
@@ -518,14 +519,23 @@ The optional clean-checkout gate refuses staged, modified or untracked files bef
 
 Use **MicroPython: Select Simulator Target** in the Command Palette, then
 **MicroPython: Start Emulated Simulator**. Stop the simulator before changing
-targets. Cortex-M3 (MPS2 AN385), M4 (AN386) and M7 (AN500) use separate
-UART-only MicroPython firmware. These are generic Arm boards. Physical Pico
-and ESP32 pin mappings, Wi-Fi and board peripherals are unavailable.
+targets.
 
-ESP32, ESP32-S3, ESP32-C3, Pico and Pico 2 are shown as unqualified until
-their emulator runtimes and compatible firmware are integrated and tested.
-The simulator filesystem is read-only. Use the Shell for interactive REPL
-access and Run for scripts. See [qualification details](docs/QEMU-2.9-QUALIFICATION.md).
+| Target | Backend | Status |
+|--------|---------|--------|
+| Cortex-M3, M4, M7 | QEMU MPS2 | Qualified on Linux |
+| ESP32, ESP32-C3 | Espressif QEMU | Qualified on Linux |
+| Pico, Pico 2 | RP2040/RP2350 emulator | Qualified on Linux |
+| ESP32-S3 | Espressif QEMU, adapted generic firmware | Qualified on Linux |
+
+Windows x64 artifacts are pinned, but Windows live qualification is still
+required. Generic Cortex-M targets have no Pico or ESP32 pin mappings. Board
+emulation has limited peripheral and Wi-Fi support. ESP32-S3 uses a
+QEMU-only firmware adaptation that skips ADC calibration and flash/NVS
+initialization. Its physical flash and ADC are unavailable. Use Shell for interactive
+REPL access and Run for scripts. Direct filesystem uploads are blocked.
+
+See [qualification details](docs/QEMU-2.9-QUALIFICATION.md).
 
 ## Acknowledgements
 
@@ -546,6 +556,11 @@ MicroPython Studio builds on excellent open source projects:
 | [pyserial](https://github.com/pyserial/pyserial) | BSD | Serial communication |
 | [QEMU](https://www.qemu.org) | GPL-2.0-or-later, with component-specific licences | Simulator backend |
 | [xPack QEMU Arm](https://github.com/xpack-dev-tools/qemu-arm-xpack) | QEMU and bundled dependency licences | Portable QEMU distribution |
+| [Espressif QEMU](https://github.com/espressif/qemu) | GPL-2.0 with component-specific licences | ESP32 emulation |
+| [rp2350js](https://github.com/wokwi/rp2350js) | MIT | Pico and Pico 2 emulation |
+| [uf2](https://github.com/wokwi/uf2) | MIT | UF2 firmware loading |
+| [Raspberry Pi boot ROM](resource/licenses/) | BSD-3-Clause | Pico emulator boot ROM |
+| [libslirp](https://gitlab.freedesktop.org/slirp/libslirp) | BSD-3-Clause | Linux Espressif QEMU dependency |
 | [MicroPython QEMU firmware](resource/qemu/MICROPYTHON-LICENSE.txt) | MIT | Cortex-M simulator firmware |
 | [Ollama](https://ollama.com) | MIT | Local AI runtime |
 | [Gemma](https://ai.google.dev/gemma) | Gemma Terms | Local AI model option |

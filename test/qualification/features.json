@@ -385,6 +385,10 @@
         "resource/simulator-manifest.json",
         "test/qualification/simulator-live.cjs",
         "src/simulatorTargets.js",
+        "src/picoSimulatorBridge.js",
+        "src/simulatorFirmware.js",
+        "src/vendor/rp2350js.cjs",
+        "src/safe_extract.py",
         "test/qualification/simulator-matrix.cjs"
       ],
       "critical": true

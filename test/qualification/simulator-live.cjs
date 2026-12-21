@@ -30,8 +30,8 @@ function loadSimulator(python) {
         }
     };
     vm.runInNewContext(fs.readFileSync(source, 'utf8'), {
-        module, __dirname: path.dirname(source), process, URL, AbortController,
-        setTimeout, clearTimeout,
+        module, __dirname: path.dirname(source), process, URL, AbortController, Buffer,
+        setTimeout, clearTimeout, setInterval, clearInterval,
         require(name) {
             if (name === 'vscode') return vscode;
             if (name === './commonFxn') return {
@@ -138,12 +138,26 @@ async function main() {
         }
         simulator = loadSimulator(python);
         const assets = simulator.loadVerifiedManifest({ extensionPath: root }, targetId);
+        if (assets.qemu?.library) {
+            const rel = assets.qemu.library.path;
+            fs.mkdirSync(path.dirname(path.join(root, 'resource', rel)), { recursive: true });
+            fs.copyFileSync(path.join(ROOT, 'resource', rel), path.join(root, 'resource', rel));
+        }
+        const seed = process.env.MPS_SIMULATOR_ASSETS;
+        if (seed && firmware.url) {
+            const name = new URL(firmware.url).pathname.split('/').pop().split('-20260824')[0];
+            const ext = targetId.startsWith('rp') ? '.uf2' : '.bin';
+            fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+            fs.copyFileSync(path.join(seed, name + ext), path.join(root, 'bin', 'firmware-' + firmware.sha256 + ext));
+        }
         // Optional local archive seed for network-restricted build hosts. The
         // production launcher still verifies its complete SHA-256 before use.
-        const localArchive = process.env.MPS_QEMU_QUALIFY_ARCHIVE;
-        if (localArchive) {
+        const localArchive = targetId.startsWith('mps2-') ? process.env.MPS_QEMU_QUALIFY_ARCHIVE :
+            targetId === 'esp32c3' ? process.env.MPS_ESP_RISCV_QUALIFY_ARCHIVE :
+            targetId.startsWith('esp32') ? process.env.MPS_ESP_XTENSA_QUALIFY_ARCHIVE : undefined;
+        if (localArchive && assets.qemu) {
             assert.ok(assets.qemu.archiveType, 'Seed requires a pinned package layout');
-            fs.mkdirSync(path.join(root, 'bin'));
+            fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
             fs.copyFileSync(localArchive, path.join(root, 'bin',
                 'qemu-' + assets.qemu.sha256 + '.' + assets.qemu.archiveType));
         }
@@ -158,9 +172,13 @@ async function main() {
         await repl.enter();
         await repl.execute('import sys; print(sys.implementation.name); print(sys.implementation._machine); print(42)');
         const result = await repl.readUntil('\x04\x04>');
-        assert.ok(result.includes(targetId), 'Firmware machine identity mismatch: ' + result);
+        const identities = {
+            esp32: 'ESP32', esp32s3: 'ESP32S3', esp32c3: 'ESP32-C3',
+            rp2040: 'RP2040', rp2350: 'RP2350'
+        };
+        assert.ok(result.includes(identities[targetId] || targetId), 'Firmware machine identity mismatch: ' + result);
         assert.match(result, /micropython\r?\n[^\r\n]+\r?\n42\r?\n/);
-        console.log('PASS: ' + (localArchive ? 'preseeded archive' : 'cold download') + ', verified QEMU, real MicroPython raw REPL');
+        console.log('PASS: ' + (localArchive || seed ? 'preseeded assets' : 'cold download') + ', verified QEMU, real MicroPython raw REPL');
         await repl.execute('import time\nwhile True:\n print("MPS_RUN_A")\n time.sleep_ms(100)\n');
         await repl.readUntil('MPS_RUN_A');
         const stop = simulator.stopSimulator();
