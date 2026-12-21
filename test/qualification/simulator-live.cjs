@@ -119,8 +119,16 @@ async function main() {
     const manifestPath = path.resolve(process.argv[2] || path.join(ROOT, 'resource', 'simulator-manifest.json'));
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     assert.equal(manifest.enabled, true, 'No enabled, approved simulator asset manifest; live qualification blocked');
-    const python = execFileSync(process.env.MPS_QUALIFY_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
-        ['-I', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', timeout: 10000 }).trim();
+    // Keep the verified launch command. On Windows Store Python, sys.executable
+    // can point into a protected package directory while the launch alias works.
+    const python = process.env.MPS_QUALIFY_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    try {
+        execFileSync(python, ['-I', '-c', 'import serial, mpremote'], { timeout: 10000, stdio: 'pipe' });
+    } catch (error) {
+        throw new Error('Live QEMU qualification needs Python with pyserial and mpremote. ' +
+            'Run MicroPython Studio Setup Environment or set MPS_QUALIFY_PYTHON to its Python executable. ' +
+            String(error.stderr || error.message).trim());
+    }
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-qemu-live-'));
     const previousHome = [process.env.HOME, process.env.USERPROFILE];
     process.env.HOME = process.env.USERPROFILE = root;

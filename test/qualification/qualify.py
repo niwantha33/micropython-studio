@@ -294,6 +294,17 @@ def qualification_python(executable, platform, environ):
     return executable
 
 
+def simulator_python(executable, platform, environ):
+    """Use the Studio environment for the live daemon when available."""
+    if environ.get("MPS_QUALIFY_PYTHON"):
+        return environ["MPS_QUALIFY_PYTHON"]
+    venv = Path.home() / ".micropython-studio" / ".venv"
+    studio_python = venv / ("Scripts/python.exe" if platform == "win32" else "bin/python")
+    if studio_python.is_file():
+        return str(studio_python)
+    return qualification_python(executable, platform, environ)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true")
@@ -335,7 +346,7 @@ def main():
         # must fail this release gate; mocked lifecycle evidence is not enough.
         results["Live QEMU qualification"] = run_job("Live QEMU qualification",
             ["node", "test/qualification/simulator-matrix.cjs"], timeout=900,
-            env=dict(os.environ, MPS_QUALIFY_PYTHON=qualification_python(sys.executable, sys.platform, os.environ)))
+            env=dict(os.environ, MPS_QUALIFY_PYTHON=simulator_python(sys.executable, sys.platform, os.environ)))
         # npm test invokes lint and the real VS Code extension host.
         # npm is a .cmd on Windows; use the Node CLI path supplied by npm,
         # avoiding shell interpolation of user-controlled strings.

@@ -244,15 +244,12 @@ function downloadFile(url, dest, sha256, redirects = 5, signal) {
 function extractZip(zipPath, destDir) {
     return new Promise((resolve, reject) => {
         const python = getVenvPythonPath(getVenvPythonPathFolder());
-        if (!fs.existsSync(python)) {
-            reject(new Error('Run MicroPython Studio Setup Environment before starting the simulator.'));
-            return;
-        }
         const extractor = path.join(__dirname, 'safe_extract.py');
         execFile(python, [extractor, zipPath, destDir], {
             timeout: 120000, maxBuffer: 1024 * 1024, windowsHide: true
         }, (error, _stdout, stderr) => {
-            if (error) reject(new Error('Simulator archive rejected: ' +
+            if (error?.code === 'ENOENT') reject(new Error('Run MicroPython Studio Setup Environment before starting the simulator.'));
+            else if (error) reject(new Error('Simulator archive rejected: ' +
                 String(stderr || error.message).trim().slice(0, 500)));
             else resolve();
         });
