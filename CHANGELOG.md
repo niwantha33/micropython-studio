@@ -4,6 +4,13 @@ All notable changes to the "micropython-studio" extension will be documented in 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [3.0.0] — Development only (not released)
+
+- Experimental QEMU MPS2-AN385 Virtual Hardware Lab: live sampled FPGAIO LED state, CPU halt/resume/step, instruction breakpoints, read-only CPU registers and bounded RAM viewer.
+- Separate QEMU CPU debug adapter for VS Code. Python source-level debugging requires a qualified MicroPython VM debug firmware and is not advertised by this adapter.
+- Asset approval remains disabled pending real QEMU qualification; no unsupported hardware or firmware support is claimed.
+- Includes simulator lifecycle fixes SIM-01–SIM-07.
+
 ## [2.8.0] — Release candidate (not yet published)
 
 ### Important upgrade instructions for existing users

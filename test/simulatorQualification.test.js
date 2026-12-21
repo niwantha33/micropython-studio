@@ -60,3 +60,195 @@ suite('Simulator qualification safety boundary', () => {
         });
     });
 });
+
+// Run the production module in an isolated VM with controlled process and
+// socket events. No board, QEMU download, external port or firmware required.
+suite('Simulator lifecycle regression SIM-01–SIM-07', () => {
+    const vm = require('vm');
+    const { EventEmitter } = require('events');
+    const { createRequire } = require('module');
+    const sourcePath = path.resolve(__dirname, '../src/simulator.js');
+
+    async function harness(action) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-sim-life-'));
+        const children = [], messages = [], output = [], exits = [];
+        let occupied = false;
+        const manifest = { enabled: true, platforms: {}, firmware: {} };
+        const hash = data => createHash('sha256').update(data).digest('hex');
+        const bin = path.join(dir, 'bin');
+        fs.mkdirSync(path.join(bin, 'qemu'), { recursive: true });
+        fs.mkdirSync(path.join(dir, 'resource'));
+        fs.writeFileSync(path.join(bin, 'qemu', process.platform === 'win32' ? 'qemu-system-arm.exe' : 'qemu-system-arm'), 'qemu');
+        fs.writeFileSync(path.join(bin, 'qemu_firmware.elf'), 'firmware');
+        const url = 'https://github.com/example/assets/releases/download/v1/asset';
+        manifest.platforms[process.platform] = { url, sha256: hash('archive'), executableSha256: hash('qemu') };
+        manifest.firmware = { url, sha256: hash('firmware') };
+        fs.writeFileSync(path.join(dir, 'resource', 'simulator-manifest.json'), JSON.stringify(manifest));
+        const requireReal = createRequire(sourcePath);
+        const mockRequire = name => {
+            if (name === 'vscode') return { window: { showInformationMessage: m => messages.push(m) } };
+            if (name === './commonFxn') return {};
+            if (name === 'net') return { createServer() {
+                const server = new EventEmitter();
+                server.listen = (_options, ready) => queueMicrotask(() => {
+                    if (occupied) server.emit('error', Object.assign(new Error('occupied'), { code: 'EADDRINUSE' }));
+                    else ready();
+                });
+                server.close = callback => queueMicrotask(() => callback());
+                return server;
+            } };
+            if (name === './environmentUse') return { spawn() {
+                const child = new EventEmitter();
+                child.stdout = new EventEmitter();
+                child.stderr = new EventEmitter();
+                child.kills = [];
+                child.kill = signal => { child.kills.push(signal || 'SIGTERM'); return true; };
+                child.close = () => { occupied = false; child.emit('close', 0); };
+                children.push(child);
+                occupied = true;
+                return child;
+            } };
+            return requireReal(name);
+        };
+        const module = { exports: {} };
+        vm.runInNewContext(fs.readFileSync(sourcePath, 'utf8'), {
+            require: mockRequire, module, process, URL, AbortController,
+            setTimeout: (fn, ms) => setTimeout(fn, ms === 1500 ? 15 : ms === 2000 || ms === 3000 ? 60 : ms),
+            clearTimeout
+        }, { filename: sourcePath });
+        const api = module.exports;
+        const channel = { append: m => output.push(m), appendLine: m => output.push(m) };
+        const start = (connect = () => {}) => api.startSimulator({ extensionPath: dir }, channel, connect, () => exits.push('exit'));
+        try {
+            await action({ ...api, start, children, messages, output, exits, occupy: value => { occupied = value; } });
+        } finally {
+            const stopped = api.stopSimulator();
+            for (const child of children) if (!child.kills.length || api.simulatorState() !== 'idle') child.close();
+            await stopped.catch(() => {});
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    }
+
+    async function until(predicate) {
+        const deadline = Date.now() + 1000;
+        while (!predicate()) {
+            if (Date.now() > deadline) throw new Error('Expected lifecycle event did not occur');
+            await new Promise(resolve => setTimeout(resolve, 2));
+        }
+    }
+
+    test('SIM-01/02/05/06 Stop waits for close, duplicate commands share ownership and late output is ignored', async () => {
+        await harness(async h => {
+            const first = h.start();
+            assert.strictEqual(await h.start(), false);
+            assert.strictEqual(await first, true);
+            const child = h.children[0];
+            child.stdout.emit('data', 'A');
+            const stop = h.stopSimulator();
+            assert.strictEqual(h.stopSimulator(), stop);
+            await until(() => child.kills.length);
+            assert.strictEqual(h.simulatorState(), 'stopping');
+            assert.ok(!h.messages.includes('Simulator stopped.'));
+            assert.strictEqual(await h.start(), false);
+            child.stdout.emit('data', 'OLD');
+            child.stderr.emit('data', 'OLD');
+            child.close();
+            assert.strictEqual(await stop, true);
+            assert.ok(!h.output.some(m => m.includes('OLD')));
+            assert.strictEqual(h.exits.length, 1);
+            assert.strictEqual(await h.start(), true);
+            assert.strictEqual(h.children.length, 2);
+            child.stdout.emit('data', 'STALE');
+            child.emit('error', new Error('stale error'));
+            assert.strictEqual(h.simulatorState(), 'running');
+            assert.strictEqual(h.exits.length, 1);
+            assert.ok(!h.output.some(m => /STALE|stale error/.test(m)));
+        });
+    });
+
+    test('SIM-04 immediate Stop cancels asynchronous startup before spawning', async () => {
+        await harness(async h => {
+            const start = h.start();
+            const stop = h.stopSimulator();
+            assert.strictEqual(await start, false);
+            assert.strictEqual(await stop, true);
+            assert.strictEqual(h.children.length, 0);
+            assert.strictEqual(h.simulatorState(), 'idle');
+            assert.strictEqual(h.exits.length, 1);
+        });
+    });
+
+    test('SIM-03/04 Stop during readiness delay prevents connection; error and close notify once', async () => {
+        await harness(async h => {
+            let connected = 0;
+            const start = h.start(() => connected++);
+            await until(() => h.children.length === 1);
+            const child = h.children[0];
+            const stop = h.stopSimulator();
+            child.emit('error', new Error('late error'));
+            child.close();
+            assert.strictEqual(await start, false);
+            assert.strictEqual(await stop, true);
+            assert.strictEqual(connected, 0);
+            assert.strictEqual(h.exits.length, 1);
+        });
+    });
+
+    test('SIM-06 rejects a foreign TCP listener without spawning or killing it', async () => {
+        await harness(async h => {
+            h.occupy(true);
+            await assert.rejects(h.start(), /port 4444 is already in use/);
+            assert.strictEqual(h.children.length, 0);
+            assert.strictEqual(h.simulatorState(), 'idle');
+        });
+    });
+
+    test('SIM-07 late connection completion cannot resurrect a stopped session', async () => {
+        await harness(async h => {
+            let complete, connectedSignal;
+            const start = h.start((_port, signal) => {
+                connectedSignal = signal;
+                return new Promise(resolve => { complete = resolve; });
+            });
+            await until(() => complete);
+            const stop = h.stopSimulator();
+            assert.strictEqual(connectedSignal.aborted, true);
+            h.children[0].close();
+            assert.strictEqual(await h.start(), false);
+            assert.strictEqual(h.simulatorState(), 'stopping');
+            complete();
+            assert.strictEqual(await start, false);
+            assert.strictEqual(await stop, true);
+            assert.ok(!h.messages.includes('Simulator connected.'));
+            assert.strictEqual(h.exits.length, 1);
+        });
+    });
+
+    test('SIM-01/06 failed termination retains ownership and allows a later Stop retry', async () => {
+        await harness(async h => {
+            assert.strictEqual(await h.start(), true);
+            const child = h.children[0];
+            await assert.rejects(h.stopSimulator(), /did not terminate/);
+            assert.deepStrictEqual(child.kills, ['SIGTERM', 'SIGKILL']);
+            assert.strictEqual(h.simulatorState(), 'stopping');
+            assert.strictEqual(await h.start(), false);
+            assert.ok(!h.messages.includes('Simulator stopped.'));
+            const retry = h.stopSimulator();
+            child.close();
+            assert.strictEqual(await retry, true);
+            assert.strictEqual(h.simulatorState(), 'idle');
+        });
+    });
+
+    test('failed child startup releases reservation once, with no connection', async () => {
+        await harness(async h => {
+            const start = h.start(() => { throw Error('unexpected connect'); });
+            await until(() => h.children.length === 1);
+            h.children[0].emit('error', new Error('spawn failed'));
+            h.children[0].close();
+            await assert.rejects(start, /spawn failed/);
+            assert.strictEqual(h.exits.length, 1);
+            assert.strictEqual(h.simulatorState(), 'idle');
+        });
+    });
+});

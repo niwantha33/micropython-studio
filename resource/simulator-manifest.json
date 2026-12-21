@@ -2,5 +2,11 @@
   "enabled": false,
   "reason": "No approved, SHA-256-pinned QEMU and firmware release artifacts have been qualified yet. Automatic simulator execution is disabled until an audited manifest is published.",
   "platforms": {},
-  "firmware": null
+  "firmware": null,
+  "debugLab": {
+    "enabled": false,
+    "machine": "mps2-an385",
+    "protocol": 1,
+    "reason": "No QMP/GDB and FPGAIO LED asset tuple has passed real QEMU qualification."
+  }
 }

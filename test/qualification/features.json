@@ -373,14 +373,20 @@
     },
     {
       "id": "SIM",
-      "name": "Simulator safety / artifact verification (emulation execution not covered)",
+      "name": "Simulator safety / virtual hardware lab (real emulation qualification pending)",
       "python": [],
       "js": [
-        "simulatorQualification.test.js"
+        "simulatorQualification.test.js",
+        "qemuDebugLab.test.js"
       ],
       "paths": [
         "src/extension.js",
         "src/simulator.js",
+        "src/qemuDebugProtocol.js",
+        "src/qemuDebugLab.js",
+        "src/qemuDebugAdapter.js",
+        "src/qemuLabPanel.js",
+        "test/qualification/qemu-lab.cjs",
         "resource/simulator-manifest.json"
       ],
       "critical": true

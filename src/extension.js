@@ -41,7 +41,7 @@ const { samePort } = require('./devicePortSelection');
 const { fileRemotePath, folderRemotePath, countLocalUploadFiles } = require('./deviceUploadPaths');
 const { createDeviceOperation } = require('./deviceOperationLog');
 const { openWebReplTerminal } = require('./webreplBridge.js');
-const { startSimulator, stopSimulator } = require('./simulator');
+const { startSimulator, stopSimulator, simulatorState, getActiveLab } = require('./simulator');
 
 // Firmware downloads are now deliberate browser actions to board-specific CI artifacts.
 // Never automatically flash an unvalidated debugger firmware or overwrite device files.
@@ -367,10 +367,16 @@ async function _spawnAsync(exe, args, { queueOwnsHandoff = false, runOwner = nul
                 finished = true;
                 resolve(result);
             };
-            child.stdout?.on('data', d => { fullOutput += d.toString(); channel.append(d.toString()); });
-            child.stderr?.on('data', d => { fullOutput += d.toString(); channel.append(d.toString()); });
+            const simulatorRun = runOwner?.port === 'tcp:127.0.0.1:4444' && simulatorState() !== 'idle';
+            const visible = () => !simulatorRun || !runOwner.cancelled;
+            child.stdout?.on('data', d => { if (visible()) { fullOutput += d.toString(); channel.append(d.toString()); } });
+            child.stderr?.on('data', d => { if (visible()) { fullOutput += d.toString(); channel.append(d.toString()); } });
             child.on('close', finish);
-            if (runOwner?.managedBackend) {
+            if (simulatorRun) {
+                // TCP run_mcu is a direct Python backend, not a managed
+                // mpremote process tree. Reap it when its simulator stops.
+                runOwner.attachStop(() => { try { child.kill(); } catch (_) {} });
+            } else if (runOwner?.managedBackend) {
                 // The backend owns and reaps mpremote. Do not kill the
                 // wrapper or release COM while its descendant may be alive.
                 child.stdin?.on('error', err => {
@@ -382,8 +388,9 @@ async function _spawnAsync(exe, args, { queueOwnsHandoff = false, runOwner = nul
                 });
             }
             child.on('error', err => {
-                channel.appendLine(`[ERROR] Backend failed: ${err.message}`);
-                finish(null);
+                if (visible()) channel.appendLine(`[ERROR] Backend failed: ${err.message}`);
+                if (!simulatorRun) finish(null); // TCP ownership lasts until close.
+
             });
         });
         aiAssistanceProvider?.recordDeviceOutput(fullOutput);
@@ -562,10 +569,11 @@ function updateDeviceStatusBar() {
 /**
  * Update the simulator status bar button visual style and action.
  */
-function updateSimulatorButton(isRunning) {
+function updateSimulatorButton(state) {
     if (!simulatorButton) return;
-    if (isRunning) {
-        simulatorButton.text = '$(check) Sim Active';
+    if (state !== 'idle') {
+        simulatorButton.text = state === 'starting' ? '$(sync~spin) Starting Sim' :
+            state === 'stopping' ? '$(sync~spin) Stopping Sim' : '$(check) Sim Active';
         simulatorButton.tooltip = 'Stop QEMU MicroPython Simulator (Warning: Simulator filesystem is read-only)';
         simulatorButton.command = 'micropython-ide.stopSimulator';
         simulatorButton.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
@@ -624,6 +632,7 @@ function activate(context) {
     console.log('MicroPython Studio extension activated');
     checkPythonAvailability();
     registerNativeDebugger(context, () => gRemoteDevicePort, () => getVenvPythonPath(getVenvPythonPathFolder()));
+    require('./qemuDebugAdapter').registerQemuDebugger(context);
     context.subscriptions.push(vscode.debug.onDidStartDebugSession(session => {
         if (session.type === 'micropython-studio') void updateDebugAdapterStatusBar();
     }));
@@ -1956,30 +1965,73 @@ function activate(context) {
     );
 
     // Start QEMU Simulator
+    async function launchSimulator(lab = false) {
+            const activeLab = getActiveLab();
+            if (lab && activeLab) { require('./qemuLabPanel').showQemuLab(activeLab); return true; }
+            if (simulatorState() !== 'idle') {
+                vscode.window.showInformationMessage('Stop the current simulator before starting a different mode.');
+                return false;
+            }
+            // A prior TCP client may still be unwinding after its QEMU exits.
+            // Never let queued device operations reconnect to the replacement.
+            if (wsQueue.pending || runLifecycle.active) {
+                vscode.window.showWarningMessage('Wait for the previous device operation to finish before starting the simulator.');
+                return false;
+            }
+            const previousPort = gRemoteDevicePort;
+            let simulatorPort;
+            updateSimulatorButton('starting');
+            try {
+                return await startSimulator(context, outputChannel, (newPort, signal) => {
+                    if (signal.aborted) return;
+                    // Simulator ports are temporary. Never replace saved USB COM.
+                    simulatorPort = newPort;
+                    gRemoteDevicePort = newPort;
+                    fileSyncController?.selectionChanged();
+                    fileRecovery?.selectionChanged();
+                    updateDeviceStatusBar();
+                    deviceFileExplorer?.setPort(newPort, gDeviceCodeDir, false);
+                    updateSimulatorButton('running');
+                }, () => {
+                    if (simulatorPort) cancelSimulatorRun();
+                    // Restore only the selection this simulator owned.
+                    if (simulatorPort && gRemoteDevicePort === simulatorPort) {
+                        gRemoteDevicePort = previousPort;
+                        fileSyncController?.selectionChanged();
+                        fileRecovery?.selectionChanged();
+                        updateDeviceStatusBar();
+                        const isCp = gDeviceFirmware === 'CircuitPython';
+                        deviceFileExplorer?.setPort(gRemoteDevicePort, gDeviceCodeDir, isCp);
+                    }
+                    updateSimulatorButton('idle');
+                }, { lab, onLab: controller => require('./qemuLabPanel').showQemuLab(controller) });
+            } catch (error) {
+                vscode.window.showErrorMessage('Simulator start failed: ' + error.message);
+                updateSimulatorButton(simulatorState());
+                return false;
+            }
+    }
     context.subscriptions.push(
-        vscode.commands.registerCommand('micropython-ide.startSimulator', async () => {
-            await startSimulator(context, outputChannel, async (newPort) => {
-                // Simulator ports are temporary. Never replace saved USB COM.
-                gRemoteDevicePort = newPort;
-                fileSyncController?.selectionChanged();
-                fileRecovery?.selectionChanged();
-                updateDeviceStatusBar();
-                if (deviceFileExplorer) {
-                    const isCp = gDeviceFirmware === 'CircuitPython' || (gDeviceCodeDir && /^[A-Za-z]:[/\\]?$/.test(gDeviceCodeDir.replace(/[/\\]+$/, '') + '\\'));
-                    deviceFileExplorer.setPort(gRemoteDevicePort, gDeviceCodeDir, isCp);
-                    deviceFileExplorer.refresh();
-                }
-                updateSimulatorButton(true);
-            }, () => {
-                updateSimulatorButton(false);
-            });
-        })
+        vscode.commands.registerCommand('micropython-ide.startSimulator', () => launchSimulator(false)),
+        vscode.commands.registerCommand('micropython-ide.openVirtualHardwareLab', () => launchSimulator(true))
     );
 
     // Stop QEMU Simulator
     context.subscriptions.push(
-        vscode.commands.registerCommand('micropython-ide.stopSimulator', () => {
-            stopSimulator();
+        vscode.commands.registerCommand('micropython-ide.stopSimulator', async () => {
+            if (simulatorState() === 'idle') return false;
+            updateSimulatorButton('stopping');
+            try {
+                cancelSimulatorRun();
+                const owner = runLifecycle.active;
+                const stopped = await stopSimulator();
+                if (owner?.port === 'tcp:127.0.0.1:4444') await owner.done;
+                return stopped;
+            } catch (error) {
+                vscode.window.showErrorMessage('Simulator stop failed: ' + error.message);
+                updateSimulatorButton(simulatorState());
+                return false;
+            }
         })
     );
 
@@ -2740,14 +2792,22 @@ function createStatusBar(context) {
 
 // ─── Extension Deactivation ──────────────────────────────────────────────────
 
+function cancelSimulatorRun() {
+    const owner = runLifecycle.active;
+    if (owner?.port === 'tcp:127.0.0.1:4444') {
+        owner.cancelled = true;
+        owner.signalBackend();
+    }
+}
+
 async function deactivate() {
     console.log('MicroPython Studio extension deactivated');
     require('./wirelessCredentials').clearBindings();
 
     // Stop simulator if running
     try {
-        const { stopSimulator } = require('./simulator');
-        stopSimulator();
+        if (simulatorState() !== 'idle') cancelSimulatorRun();
+        await stopSimulator();
     } catch (_) {}
 
     // Clean up the terminal
