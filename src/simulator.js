@@ -7,7 +7,7 @@ const https = require('https');
 const crypto = require('crypto');
 const net = require('net');
 const { adaptEsp32S3 } = require('./simulatorFirmware');
-const { PERSISTENT_TARGETS, preparePersistentFlash } = require('./simulatorStorage');
+const { PERSISTENT_TARGETS, preparePersistentFlash, persistentFlashPath } = require('./simulatorStorage');
 const fileSession = require('./simulatorFileSession');
 const { DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 const { spawn, execFile } = require('./environmentUse');
@@ -415,7 +415,9 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     } else if (target.backend.startsWith('rp')) {
         executable = process.execPath;
         childEnv.ELECTRON_RUN_AS_NODE = '1';
-        args = [path.join(__dirname, 'picoSimulatorBridge.js'), target.id, firmwarePath];
+        session.persistentFlash = persistentFlashPath(context, target.id, assets.firmware.sha256);
+        const storageRoot = context.storageUri?.fsPath || context.globalStorageUri?.fsPath;
+        args = [path.join(__dirname, 'picoSimulatorBridge.js'), target.id, firmwarePath, storageRoot, assets.firmware.sha256];
     } else {
         if (!session.runtimeDir) session.runtimeDir = fs.mkdtempSync(path.join(binDir, 'sim-run-'));
         const source = fs.readFileSync(firmwarePath);

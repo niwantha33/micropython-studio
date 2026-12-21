@@ -139,7 +139,8 @@ async function backupConnectedMcu({connection,root,guard,intentKind='manual-file
         identity = parseRuntime(result.stdout, { allowVirtualUid: Boolean(disk) });
     } catch (_) { throw new Error('Could not verify MicroPython runtime identity'); }
     guard();
-    const board = disk ? (runtimeMatchesBoard(identity, disk.target) ? disk.target : null) : BOARDS.find(id => runtimeMatchesBoard(identity,id));
+    const diskBoard = disk && ({rp2040: 'RPI_PICO', rp2350: 'RPI_PICO2'}[disk.target] || disk.target);
+    const board = disk ? (runtimeMatchesBoard(identity, diskBoard) ? diskBoard : null) : BOARDS.find(id => runtimeMatchesBoard(identity,id));
     if (!board) throw new Error('Full snapshot currently supports Pico family, ESP32-C3 and ESP32-S3 MicroPython runtimes');
     return createVerifiedBackup({root,before:identity,board,
         intent:{kind:intentKind,scope:'visible-root-filesystem',transport:disk?'owned-simulator-daemon':'existing-usb-daemon',

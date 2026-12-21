@@ -3,16 +3,17 @@
 // Isolated emulator process. The extension owns its lifetime and the loopback
 // port. USB CDC carries the actual guest REPL.
 const net = require('net');
+const fs = require('fs');
+const crypto = require('crypto');
 const { RP2040, RP2350, USBCDC } = require('./vendor/rp2350js.cjs');
-const [target, firmware] = process.argv.slice(2);
-if (!['rp2040', 'rp2350'].includes(target) || !firmware) process.exit(2);
+const { attachPersistentFlash } = require('./picoFlash');
+const [target, firmware, storageRoot, firmwareHash] = process.argv.slice(2);
+if (!['rp2040', 'rp2350'].includes(target) || !firmware || !storageRoot || !firmwareHash) process.exit(2);
+if (crypto.createHash('sha256').update(fs.readFileSync(firmware)).digest('hex') !== firmwareHash)
+    throw new Error('Pico firmware checksum mismatch');
 const chip = target === 'rp2040' ? new RP2040() : new RP2350({ coreArch: 'arm' });
 chip.logger = { log() {}, error() {}, warn() {}, info() {}, debug() {}, trace() {}, write() {} };
 chip.loadFirmware(firmware, { initChip: false });
-chip.reset();
-// RP2040's UF2 starts with boot2. The emulator's direct flash entry is used
-// by its MicroPython example. RP2350 needs its boot ROM IMAGE_DEF handoff.
-if (target === 'rp2040') chip.core0.PC = 0x10000000;
 const cdc = new USBCDC(chip.usbCtrl);
 let client = null;
 let ready = false;
@@ -46,7 +47,14 @@ const server = net.createServer(socket => {
     socket.on('close', () => { if (client === socket) { client = null; blocked = false; } pending = []; });
 });
 server.on('error', error => { console.error(error.message); process.exit(1); });
-server.listen(4444, '127.0.0.1');
+server.listen(4444, '127.0.0.1', () => {
+    const disk = attachPersistentFlash(chip, target, { storageUri: { fsPath: storageRoot } }, firmwareHash);
+    process.once('exit', () => disk.close());
+    chip.reset();
+    // RP2040 enters boot2 directly; RP2350 uses ROM IMAGE_DEF handoff.
+    if (target === 'rp2040') chip.core0.PC = 0x10000000;
+    step();
+});
 function step() {
     if (blocked) { setTimeout(step, 10); return; }
     if (ready && pending.length) {
@@ -56,4 +64,3 @@ function step() {
     for (let i = 0; i < 50000 && !blocked; i++) chip.step();
     setImmediate(step);
 }
-step();

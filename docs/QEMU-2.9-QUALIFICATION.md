@@ -118,12 +118,14 @@ then uses the normal guarded upload path rather than a second guest socket.
 Whole-device downloads use the verified backup/export path.
 
 This is a candidate, not evidence that all targets have working flash.
-Cortex-M3/M4/M7 require writable firmware; Pico/Pico 2 require verified guest
-flash programming and persistence; the adapted S3 firmware still lacks
-physical flash/NVS initialization. These targets must not advertise writable
-virtual device files until implemented and qualified.
+Pico and Pico 2 now have a candidate NOR flash implementation at the bundled
+boot ROM entry points, with board-sized, durable flash images. Host tests
+exercise both actual emulator ROM tables, program/erase rules and reopen.
+Live guest acceptance is still required. Cortex-M3/M4/M7 require writable
+firmware; the adapted S3 firmware still lacks physical flash/NVS initialization.
+These four targets remain without writable virtual device files.
 
-For ESP32 and ESP32-C3, the opt-in live acceptance gate
+For ESP32, ESP32-C3, Pico and Pico 2, the opt-in live acceptance gate
 `MPS_QUALIFY_VFS=1` extends `simulator-live.cjs` with actual guest write,
 capacity, import after restart, deletion, protected upload/readback,
 backup, rename and restore checks. Run on both Linux and Windows with the

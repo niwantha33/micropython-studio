@@ -191,7 +191,7 @@ async function main() {
         // when the guest has no filesystem or the host recreates the image.
         const qualifyVfs = process.env.MPS_QUALIFY_VFS === '1';
         if (qualifyVfs) {
-            assert.ok(['esp32', 'esp32c3'].includes(targetId), 'Native persistent VFS is not qualified for ' + targetId);
+            assert.ok(['esp32', 'esp32c3', 'rp2040', 'rp2350'].includes(targetId), 'Native persistent VFS is not qualified for ' + targetId);
             await repl.execute([
                 'import os',
                 'with open("/mps_vfs_probe.py", "w") as f:',
