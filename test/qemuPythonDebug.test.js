@@ -76,3 +76,65 @@ suite('QEMU Python source debug protocol', () => {
         await assert.rejects(t.request('ping'),/unavailable/);
     }));
 });
+
+suite('QEMU Python DAP and ownership', () => {
+    test('source mapping, locals, breakpoint validation, ownership and stop recovery', async () => {
+        const { EventEmitter } = require('events');
+        const { RunLifecycle } = require('../src/runLifecycle');
+        const fs = require('fs'), path = require('path'), os = require('os'), vm = require('vm');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(),'mps-python-dap-'));
+        const program = path.join(dir,'main.py'); fs.writeFileSync(program,'x=1\nx=2\n');
+        const lifecycle = new RunLifecycle();
+        const lab = Object.assign(new EventEmitter(),{sourcePort:12345,breakpoints:new Set(),rsp:{running:true}});
+        const transport = new EventEmitter();
+        transport.close = () => { transport.closed=true; transport.emit('lost',Error('closed')); };
+        const commands=[];
+        transport.request=async (command, fields={}) => {
+            commands.push(command);
+            if (command==='launch') return {breakpoints:fields.lines.map(line=>({line,verified:line===1}))};
+            if (command==='stop') {
+                transport.ended=true; transport.rawDone=true;
+                transport.emit('terminated',{reason:'cancelled'});
+            }
+            return {ok:true};
+        };
+        class Emitter {
+            constructor(){this.e=new EventEmitter();this.event=fn=>this.e.on('message',fn);}
+            fire(value){this.e.emit('message',value);}
+            dispose(){this.e.removeAllListeners();}
+        }
+        const module={exports:{}};
+        const mocks={
+            vscode:{EventEmitter:Emitter,workspace:{textDocuments:[]},window:{showErrorMessage:()=>{}}},
+            './simulator':{getActiveLab:()=>lab,stopSimulator:async()=>{throw Error('Unexpected simulator kill');}},
+            './qemuPythonDebugProtocol':{PythonDebugTransport:{connect:async()=>transport}},
+            './runLifecycle':lifecycle,'./wsQueue':{pending:0,run:async fn=>fn()}
+        };
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/qemuPythonDebugAdapter.js'),'utf8'),{
+            module, require:name=>mocks[name]||require(name), AbortController, setTimeout, Date, Buffer
+        });
+        const adapter=new module.exports.QemuPythonAdapter(), messages=[];
+        adapter.onDidSendMessage(msg=>messages.push(msg)); let seq=0;
+        async function request(command,args={}){
+            const id=++seq; adapter.handleMessage({type:'request',seq:id,command,arguments:args});
+            await adapter.tail; return messages.find(m=>m.request_seq===id);
+        }
+        try {
+            assert((await request('initialize')).success);
+            assert((await request('launch',{program})).success);
+            assert.equal(lifecycle.active.port,'tcp:127.0.0.1:4444'); assert.equal(lab.debugOwner,adapter);
+            const b=await request('setBreakpoints',{source:{path:program},breakpoints:[{line:1},{line:2,condition:'x'}]});
+            assert.equal(b.body.breakpoints[1].verified,false);
+            assert((await request('configurationDone')).success);
+            assert(messages.some(m=>m.event==='breakpoint'&&m.body.breakpoint.verified));
+            transport.emit('stopped',{reason:'breakpoint',frames:[{line:1,name:'main',locals:[{name:'x',value:'1'}],globals:[]}]});
+            const stack=await request('stackTrace'); assert.equal(stack.body.stackFrames[0].source.path,program);
+            const scopes=await request('scopes',{frameId:1}); assert.equal(scopes.body.scopes[0].variablesReference,2);
+            const vars=await request('variables',{variablesReference:2}); assert.equal(vars.body.variables[0].value,'1');
+            assert((await request('next')).success); assert(commands.includes('next'));
+            assert((await request('disconnect')).success);
+            assert.equal(lab.debugOwner,null); assert.equal(lifecycle.active,null);
+            assert.equal(messages.filter(m=>m.event==='terminated').length,1);
+        } finally { await adapter.shutdown(false); fs.rmSync(dir,{recursive:true,force:true}); }
+    });
+});

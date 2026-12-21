@@ -100,7 +100,7 @@ class QemuPythonAdapter {
     async finishGuest() {
         const deadline = Date.now() + 5000;
         while (!(this.transport?.ended && this.transport?.rawDone) && !this.closing && Date.now() < deadline) await sleep(20);
-        if (this.closing) return;
+        if (this.closing) return this.closing;
         return this.shutdown(!(this.transport?.ended && this.transport?.rawDone));
     }
     shutdown(kill) {

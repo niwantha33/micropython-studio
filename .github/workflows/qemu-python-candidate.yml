@@ -15,6 +15,24 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Host protocol and DAP regressions
+        run: |
+          node - <<'JS'
+          const Module = require('module'), original = Module._load;
+          Module._load = function(name, ...args) {
+            if (name === 'vscode') return {};
+            return original.call(this, name, ...args);
+          };
+          const cases = [];
+          global.suite = (_, fn) => fn();
+          global.test = (name, fn) => cases.push([name, fn]);
+          require('./test/qemuDebugLab.test.js');
+          require('./test/qemuPythonDebug.test.js');
+          (async () => {
+            for (const [name, fn] of cases) { await fn(); console.log('PASS', name); }
+            console.log(cases.length + ' host checks PASS');
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+          JS
       - name: Install real QEMU and ARM toolchain
         run: |
           sudo apt-get update
