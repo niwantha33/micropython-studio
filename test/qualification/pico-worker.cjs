@@ -18,9 +18,16 @@ async function main() {
     const hash = crypto.createHash('sha256').update(fs.readFileSync(firmware)).digest('hex');
     assert.equal(hash, require('../../resource/simulator-manifest.json').targets[target].firmware.sha256);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mps-pico-worker-'));
-    let child, socket, closed;
+    let child, socket, closed, beforeRepair;
+    const disk = require('../../src/simulatorStorage').persistentFlashPath({ storageUri: { fsPath: root } }, target, hash);
     try {
         for (let run = 0; run < 2; run++) {
+            if (run === 1 && target === 'rp2350') {
+                const corrupted = fs.readFileSync(disk);
+                corrupted.fill(0, 0, 256);
+                fs.writeFileSync(disk, corrupted);
+                beforeRepair = corrupted;
+            }
             const controller = new AbortController();
             child = spawnPicoWorker([target, firmware, root, hash]);
             let error;
@@ -50,11 +57,21 @@ async function main() {
             socket.write('print("MPS_WORKER_OK")\x04');
             await until('\x04\x04>');
             assert.match(output, /MPS_WORKER_OK/);
+            output = '';
+            socket.write((run === 0 ? 'import os; f=open("/mps_worker.txt","w"); f.write("persistent"); f.close(); os.sync(); print("SAVED")' : 'print(open("/mps_worker.txt").read())') + '\x04');
+            await until('\x04\x04>');
+            assert.match(output, run === 0 ? /SAVED/ : /persistent/);
             socket.destroy();
             socket = null;
             child.kill();
             assert.equal(await closed, 0);
             child = null;
+        }
+        if (target === 'rp2350') {
+            const backups = fs.readdirSync(path.dirname(disk)).filter(name => name.startsWith('flash.bin.boot-recovery-'));
+            assert.equal(backups.length, 1);
+            assert.deepEqual(fs.readFileSync(path.join(path.dirname(disk), backups[0])), beforeRepair);
+            console.log('PASS: corrupted Pico 2 boot blocks repaired, original disk backup retained, guest file persisted');
         }
         console.log('PASS: ' + target + ' worker startup, raw REPL, shutdown and restart');
     } finally {

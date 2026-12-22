@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate a local qualification-only manifest from all four built images."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +14,11 @@ targets = {
     "mps2-an500": "mps-vnor-an500.elf",
     "esp32s3": "mps-vnor-esp32s3.bin",
 }
-for target, name in targets.items():
+parser = argparse.ArgumentParser()
+parser.add_argument("--target", choices=targets, action="append", help="Pin only the specified built candidates")
+args = parser.parse_args()
+for target in args.target or targets:
+    name = targets[target]
     image = root / "resource/qemu" / name
     data = image.read_bytes()
     if target.startswith("mps2") and not data.startswith(b"\x7fELF"):
