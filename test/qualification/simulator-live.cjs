@@ -91,7 +91,9 @@ async function qualifyManagerReconnect(simulator, start, python, persistent) {
         if (persistent) assert.equal(virtualFiles.transferPort(port), false);
         await Promise.all([closing, manager.disconnect(), manager.connect(port)]);
         await verify();
-        const disconnected = once(manager, 'disconnected');
+        // events.once also rejects on 'error'; a transport-loss notification
+        // is expected here, and the disconnect event is the actual gate.
+        const disconnected = new Promise(resolve => manager.once('disconnected', resolve));
         assert.equal(await simulator.stopSimulator(), true);
         await Promise.race([disconnected, delay(12000, null, { ref:false }).then(() => {
             throw Error('Daemon did not notice simulator disconnect');
