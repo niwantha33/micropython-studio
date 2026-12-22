@@ -97,6 +97,33 @@ suite('Virtual filesystem ownership and isolation', () => {
             assert.equal(planRestore(snapshot.record,snapshot.record).operations.length,0);
         } finally { virtualFiles.clear(owner); fs.rmSync(root,{recursive:true,force:true}); }
     });
+    test('Pico 2 snapshots recognise the pinned firmware label but reject mismatched guests', async () => {
+        const { backupConnectedMcu } = require('../src/fullMcuBackup');
+        const owner = {}, root = fs.mkdtempSync(path.join(os.tmpdir(),'mps-pico2-backups-'));
+        const disk = virtualFiles.publish('rp2350',path.join(root,'flash.bin'),owner);
+        const uid = '0000000000000000';
+        let machine = 'Raspberry Pi Pico2 with RP2350';
+        let reads = 0;
+        const conn = {...connection(), async runCodeSilently(code) {
+            if (code.includes('MPS_FW_ID=')) return {stdout:'MPS_FW_ID='+JSON.stringify({
+                implementation:'micropython',uid,machine,version:[1,29,0],release:'1.29.0',debug_present:false
+            }),stderr:''};
+            reads++;
+            const tag = /MPS_SNAPSHOT_[a-f0-9]{24}=/.exec(code)[0];
+            return {stdout:tag+JSON.stringify([uid,[0,[]]]),stderr:''};
+        }};
+        try {
+            await virtualFiles.probe(connection(),PORT);
+            const snapshot = await backupConnectedMcu({connection:conn,root,guard:()=>{}});
+            assert.equal(snapshot.record.board,'RPI_PICO2');
+            assert.equal(snapshot.record.intent.virtualDisk,disk.diskId);
+            assert.equal(reads,2,'Both complete snapshot reads are required');
+            for (machine of ['Raspberry Pi Pico 2 W with RP2350','Raspberry Pi Pico with RP2040']) {
+                await assert.rejects(backupConnectedMcu({connection:conn,root,guard:()=>{}}),/verified supported board/);
+                assert.equal(reads,2,'Wrong runtime was read or backed up');
+            }
+        } finally { virtualFiles.clear(owner); fs.rmSync(root,{recursive:true,force:true}); }
+    });
     test('physical UID validation remains strict', () => {
         const report='MPS_FW_ID='+JSON.stringify({implementation:'micropython',uid:'000000000000',machine:'ESP32C3 module',version:[1,29,0],release:'1.29.0',debug_present:false});
         assert.throws(()=>parseRuntime(report),/Invalid/);

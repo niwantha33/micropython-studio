@@ -8,41 +8,43 @@ const { createInterface } = require('node:readline');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
-async function qualifyShell(root, python) {
-    async function session(action) {
-        const child = spawn(python, [path.join(root, 'src', 'mpy_daemon.py')], {
-            stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
-        });
-        const events = [];
-        let output = '', stderr = '';
-        child.stderr.on('data', chunk => { stderr += chunk.toString(); });
-        const lines = createInterface({ input: child.stdout });
-        lines.on('line', line => {
-            try {
-                const event = JSON.parse(line);
-                events.push(event);
-                if (event.type === 'terminal_data') output += Buffer.from(event.data, 'base64').toString('utf8');
-            } catch (_) { stderr += '\nInvalid daemon output'; }
-        });
-        const closed = once(child, 'close');
-        const send = value => child.stdin.write(JSON.stringify(value) + '\n');
-        const wait = async predicate => {
-            const deadline = Date.now() + 20000;
-            while (!predicate() && Date.now() < deadline && child.exitCode === null) await delay(20);
-            assert.ok(predicate(), 'Simulator Shell timeout: ' + JSON.stringify(events.slice(-4)) + ' ' + stderr);
-        };
+async function withDaemonSession(root, python, action) {
+    const child = spawn(python, [path.join(root, 'src', 'mpy_daemon.py')], {
+        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
+    });
+    const events = [];
+    let output = '', stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk.toString(); });
+    const lines = createInterface({ input: child.stdout });
+    lines.on('line', line => {
         try {
-            send({ port: 'tcp:127.0.0.1:4444' });
-            await wait(() => events.some(e => e.type === 'connected'));
-            await wait(() => output.includes('>>> '));
-            await action({ send, wait, events, output: () => output });
-        } finally {
-            child.stdin.end();
-            await Promise.race([closed, delay(3000, null, { ref: false })]);
-            if (child.exitCode === null) { child.kill(); await closed; }
-            lines.close();
-        }
+            const event = JSON.parse(line);
+            events.push(event);
+            if (event.type === 'terminal_data') output += Buffer.from(event.data, 'base64').toString('utf8');
+        } catch (_) { stderr += '\nInvalid daemon output'; }
+    });
+    const closed = once(child, 'close');
+    const send = value => child.stdin.write(JSON.stringify(value) + '\n');
+    const wait = async (predicate, timeout = 20000) => {
+        const deadline = Date.now() + timeout;
+        while (!predicate() && Date.now() < deadline && child.exitCode === null) await delay(20);
+        assert.ok(predicate(), 'Simulator Shell timeout: ' + JSON.stringify(events.slice(-4)) + ' ' + stderr);
+    };
+    try {
+        send({ port: 'tcp:127.0.0.1:4444' });
+        await wait(() => events.some(e => e.type === 'connected'));
+        await wait(() => output.includes('>>> '));
+        await action({ send, wait, events, output: () => output });
+    } finally {
+        child.stdin.end();
+        await Promise.race([closed, delay(3000, null, { ref: false })]);
+        if (child.exitCode === null) { child.kill(); await closed; }
+        lines.close();
     }
+}
+
+async function qualifyShell(root, python) {
+    const session = action => withDaemonSession(root, python, action);
     await session(async ({ send, wait, events, output }) => {
         const input = data => send({ action: 'terminal_input', data: Buffer.from(data).toString('base64') });
         input("print('MPS_'+'SHELL_OK')\r");
@@ -78,4 +80,4 @@ async function qualifyShell(root, python) {
     await delay(400);
     console.log('PASS: production Shell daemon, interactive REPL, Run, interrupt and reconnect');
 }
-module.exports = { qualifyShell };
+module.exports = { qualifyShell, withDaemonSession };

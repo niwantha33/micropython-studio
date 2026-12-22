@@ -36,8 +36,12 @@ function runtimeMatchesBoard(identity, board) {
         RPI_PICO2: ['pico 2','rp2350'], RPI_PICO2_W: ['pico 2 w','rp2350']
     };
     if (Object.prototype.hasOwnProperty.call(pico, board)) {
-        const match = /^raspberry pi (pico(?: 2)?(?: w)?) with (rp2040|rp2350)\b/.exec(machine);
-        return Boolean(match && match[1] === pico[board][0] && match[2] === pico[board][1]);
+        // Official RPI_PICO2 firmware identifies itself as "Raspberry Pi Pico2
+        // with RP2350"; older builds can include a space. Recognise that exact
+        // model alias without accepting a different wireless model or chip.
+        const match = /^raspberry pi (pico(?: 2)?(?: w)?|pico2) with (rp2040|rp2350)\b/.exec(machine);
+        const model = match?.[1] === 'pico2' ? 'pico 2' : match?.[1];
+        return Boolean(match && model === pico[board][0] && match[2] === pico[board][1]);
     }
     const arm = {'mps2-an385':'cortex-m3','mps2-an386':'cortex-m4','mps2-an500':'cortex-m7'};
     if (arm[board]) return machine === board + ' with ' + arm[board];

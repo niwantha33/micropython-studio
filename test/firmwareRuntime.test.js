@@ -84,6 +84,19 @@ suite('Firmware runtime verification', () => {
         assert.ok(runtimeMatchesBoard(runtime({machine:'ESP32S3 module with ESP32S3'}), 'esp32s3'));
         assert.ok(!runtimeMatchesBoard(runtime({machine:'ESP32S3 module with ESP32S3'}), 'esp32'));
     });
+    test('official Pico2 runtime alias matches only the non-wireless RP2350 board', () => {
+        for (const machine of ['Raspberry Pi Pico2 with RP2350', 'Raspberry Pi Pico 2 with RP2350']) {
+            const observed = runtime({machine});
+            assert.ok(runtimeMatchesBoard(observed, 'RPI_PICO2'));
+            for (const board of ['RPI_PICO','RPI_PICO_W','RPI_PICO2_W','esp32c3']) {
+                assert.ok(!runtimeMatchesBoard(observed, board), board);
+            }
+        }
+        for (const machine of ['Raspberry Pi Pico2 with RP2040','Raspberry Pi Pico20 with RP2350',
+            'Raspberry Pi Pico 2 W with RP2350','Other Pico2 with RP2350']) {
+            assert.ok(!runtimeMatchesBoard(runtime({machine}), 'RPI_PICO2'), machine);
+        }
+    });
     test('same MCU and version observed is not exact image verification', () => {
         const before = runtime();
         const receipt = verifyRuntime({before, after: runtime(), board: 'RPI_PICO2_W', channel: 'standard', version: '1.27.0'});
