@@ -71,6 +71,7 @@ function registerAnnouncementCenter(context, options = {}) {
     const timers = options.timers || {setTimeout, clearTimeout, setInterval, clearInterval};
     const loadFeed = options.fetchFeed || feed.fetchFeed;
     const loadImage = options.fetchImage || feed.fetchImage;
+    const seen = options.seen || ((id, time) => feed.seenDay(context.globalStorageUri?.fsPath, id, time));
     const claim = options.claim || ((id, time) => feed.claimDay(context.globalStorageUri?.fsPath, id, time));
     const isBusy = options.isBusy || (() => false);
     const config = () => vscode.workspace.getConfiguration('micropython-ide');
@@ -156,8 +157,12 @@ function registerAnnouncementCenter(context, options = {}) {
             if (!current(task) || !automatic() || !safeToShow()) return;
             for (const item of available) {
                 if (!current(task) || !automatic() || !safeToShow() || !active([item]).length) return;
-                if (!claim(item.id, now())) continue;
+                if (seen(item.id, now())) continue;
                 const image = await photo(item,task);
+                if (!current(task) || !automatic() || !safeToShow() || !active([item]).length) return;
+                // Claim only when ready to display: a cancelled or busy
+                // image download must not consume today's announcement.
+                if (!claim(item.id, now())) continue;
                 showAuto(item,image,available,task);
                 return; // at most one automatic announcement per activation
             }

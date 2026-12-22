@@ -145,7 +145,9 @@ suite('Announcement Center publish feed', () => {
     test('daily claims are exclusive across windows, independent by ID/date and prune old dates', () => {
         const storage=fs.mkdtempSync(path.join(os.tmpdir(),'mps-announcements-'));
         try {
+            assert.equal(feed.seenDay(storage,'example',TODAY),false);
             assert.equal(feed.claimDay(storage,'example',TODAY),true);
+            assert.equal(feed.seenDay(storage,'example',TODAY),true);
             assert.equal(feed.claimDay(storage,'example',TODAY),false);
             assert.equal(feed.claimDay(storage,'another',TODAY),true);
             assert.equal(feed.claimDay(storage,'../invalid',TODAY),false);
@@ -275,6 +277,15 @@ suite('Announcement Center startup, rendering and lifecycle', () => {
         const g=fixture({entries:[rawItems()[1]],fetchImage:()=>new Promise(resolve=>{resolveImage=resolve;})});
         await g.start();g.dispose();resolveImage('data:image/jpeg;base64,AAAA');await flush();
         assert.equal(g.shown(),false);assert.equal(g.time.pending(),0);
+    });
+    test('busy or cancelled photo loading does not consume a daily display claim', async () => {
+        let resolveImage;
+        const f=fixture({entries:[rawItems()[1]],fetchImage:()=>new Promise(resolve=>{resolveImage=resolve;})});
+        try {
+            await f.start();assert.equal(f.claimed.size,0);
+            f.setBusy(true);resolveImage('data:image/jpeg;base64,AAAA');await flush();
+            assert.equal(f.shown(),false);assert.equal(f.claimed.size,0);
+        } finally {f.dispose();}
     });
     test('escaped HTML, restrictive CSP, stale/unknown messages and supplied URLs cannot execute or navigate', async () => {
         const entry={...rawItems()[0],title:'$(error) <script>alert(1)</script>',body:'<img src=x onerror=alert(1)>'};
