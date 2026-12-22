@@ -13,7 +13,7 @@ native LittleFS capacity and write, production daemon protected upload
 to root and /lib, verified snapshot and readback, rename, restore, delete,
 real official logging installation and import, persistent import after
 restart, stale-run exclusion, shell input/interrupt/reconnect, backend
-Run, and immediate Stop. The existing C3 also passed upload, logging,
+Run, and immediate Stop. The existing C3 and Pico 2 also passed upload, logging,
 persistence, and lifecycle acceptance. These runs were seeded from
 checksum-verified local archives; public cold download was not exercised.
 

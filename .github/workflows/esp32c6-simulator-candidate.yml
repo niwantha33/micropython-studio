@@ -76,7 +76,12 @@ jobs:
           archive="$(find "$candidate" -maxdepth 1 -name 'qemu-c6-*-x64.zip' -print)"
           test -f "$archive"
           export MPS_QEMU_TARGET=esp32c6 MPS_QUALIFY_PYTHON=python
-          export MPS_SIMULATOR_ASSETS="$candidate" MPS_ESP_C6_QUALIFY_ARCHIVE="$archive"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export MPS_SIMULATOR_ASSETS="$(cygpath -w "$candidate")"
+            export MPS_ESP_C6_QUALIFY_ARCHIVE="$(cygpath -w "$archive")"
+          else
+            export MPS_SIMULATOR_ASSETS="$candidate" MPS_ESP_C6_QUALIFY_ARCHIVE="$archive"
+          fi
           node test/qualification/simulator-live.cjs "$candidate/candidate-manifest.json" | tee "$candidate/live-results.txt"
       - name: Preserve exactly tested candidate, never enable or publish it
         uses: actions/upload-artifact@v4

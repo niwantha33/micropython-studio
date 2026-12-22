@@ -7,6 +7,7 @@ revision=093b0c343e5457f16ead57d89cf2a75361cf3acf
 src="$work/source"
 test ! -e "$src"
 git init "$src"
+git -C "$src" config core.autocrlf false
 git -C "$src" remote add origin https://github.com/espressif/qemu.git
 git -C "$src" fetch --depth=1 origin "$revision"
 git -C "$src" checkout --detach FETCH_HEAD
@@ -18,6 +19,8 @@ cd "$src/build"
 ../configure --target-list=riscv32-softmmu --without-default-features \
   --enable-tcg --enable-fdt=system --enable-slirp --enable-gcrypt \
   --disable-werror --disable-docs --disable-tools --disable-user
-ninja -j "${MPS_QEMU_JOBS:-4}" qemu-system-riscv32
+target=qemu-system-riscv32
+case "$(uname -s)" in MINGW*|MSYS*|UCRT*) target="$target.exe";; esac
+ninja -j "${MPS_QEMU_JOBS:-4}" "$target"
 cd "$script_dir"
 python3 package.py "$src" "$work"

@@ -53,6 +53,34 @@ suite('Simulator qualification safety boundary', () => {
             assert.deepStrictEqual(loadVerifiedManifest({ extensionPath: dir }), { qemu: good, firmware });
         });
     });
+    test('native C6 requires its isolated pinned runtime and exact source patch', async () => {
+        await fixture(async (dir, manifest) => {
+            const context = { extensionPath:dir };
+            const c6 = require('../resource/simulator-manifest.json').targets.esp32c6;
+            const qemu = {
+                url:'https://github.com/example/assets/releases/download/v1/c6.zip',
+                sha256:'a'.repeat(64), executableSha256:'b'.repeat(64),
+                archiveType:'zip', arch:process.arch, qualification:'qualified',
+                packagePath:'qemu-c6/bin/qemu-system-riscv32' + (process.platform === 'win32' ? '.exe' : ''),
+                sourceCommit:'093b0c343e5457f16ead57d89cf2a75361cf3acf',
+                patchSha256:'bc152fd021b1db101eab982e8260810261954ade4c7c1e9c1f311708badbadaf'
+            };
+            const value = asset => ({
+                enabled:true, targets:{esp32c6:{...c6, qualification:'qualified'}},
+                backends:{'qemu-riscv32-c6':{[process.platform]:asset}}
+            });
+            manifest(value(qemu));
+            assert.deepStrictEqual(loadVerifiedManifest(context,'esp32c6').qemu,qemu);
+            for (const asset of [
+                {...qemu,patchSha256:'c'.repeat(64)},
+                {...qemu,sourceCommit:'old'},
+                {...qemu,packagePath:qemu.packagePath.replace('qemu-c6','qemu')}
+            ]) {
+                manifest(value(asset));
+                assert.throws(() => loadVerifiedManifest(context,'esp32c6'), /runtime package or source revision/);
+            }
+        });
+    });
     test('complete artifact hash accepts exact bytes and rejects changes', async () => {
         await fixture(async dir => {
             const file = path.join(dir, 'artifact');
