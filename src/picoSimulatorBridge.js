@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { parentPort } = require('worker_threads');
 const { RP2040, RP2350, USBCDC } = require('./vendor/rp2350js.cjs');
 const { attachPersistentFlash, discardPico2Uf2Padding } = require('./picoFlash');
+const { fastForwardIdle, coresWaiting } = require('./picoIdleFastForward');
 const [target, firmware, storageRoot, firmwareHash] = process.argv.slice(2);
 if (!['rp2040', 'rp2350'].includes(target) || !firmware || !storageRoot || !firmwareHash) process.exit(2);
 const image = fs.readFileSync(firmware);
@@ -126,6 +127,26 @@ function step() {
         for (const byte of pending) cdc.sendSerialByte(byte);
         pending = [];
     }
-    for (let i = 0; i < 50000 && !blocked; i++) { chip.step(); stepsRun++; }
-    setImmediate(step);
+    try {
+        for (let i = 0; i < 50000 && !blocked; i++) {
+            // Guest idle (time.sleep/WFI): jump the clock to the next alarm
+            // instead of stepping 125M cycles per guest second. Without
+            // this a NeoPixel loop with sleep(2) appears stopped and the
+            // console disconnects before it completes.
+            if (i % 1000 === 0 && fastForwardIdle(chip)) break;
+            chip.step(); stepsRun++;
+        }
+    } catch (error) {
+        // An emulator fault must be visible in simulator output, not a
+        // silent console disconnect with the board view stuck on Stopped.
+        console.error('Pico simulator emulator fault: ' + (error && error.stack || error));
+        running = false;
+        client?.destroy();
+        server.close(() => { disk?.close(); process.exit(1); });
+        return;
+    }
+    // Still waiting after a fast-forward slice: yield briefly instead of
+    // spinning a host core while guest time advances in bounded slices.
+    if (coresWaiting(chip)) setTimeout(step, 10);
+    else setImmediate(step);
 }
