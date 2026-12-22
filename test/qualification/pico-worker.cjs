@@ -61,6 +61,18 @@ async function main() {
             socket.write((run === 0 ? 'import os; f=open("/mps_worker.txt","w"); f.write("persistent"); f.close(); os.sync(); print("SAVED")' : 'print(open("/mps_worker.txt").read())') + '\x04');
             await until('\x04\x04>');
             assert.match(output, run === 0 ? /SAVED/ : /persistent/);
+            if (run === 0) {
+                // Guest sleep must fast-forward idle time: cycle-stepping a
+                // waiting core made sleep(2) take tens of seconds, so a
+                // NeoPixel loop looked stopped and disconnected mid-run.
+                output = '';
+                const sleepStarted = Date.now();
+                socket.write('import time; t=time.ticks_ms(); time.sleep(2); print("SLEPT", time.ticks_diff(time.ticks_ms(), t))\x04');
+                await until('\x04\x04>');
+                assert.match(output, /SLEPT 2000/);
+                assert.ok(Date.now() - sleepStarted < 8000,
+                    'guest sleep(2) took ' + (Date.now() - sleepStarted) + 'ms wall time');
+            }
             socket.destroy();
             socket = null;
             child.kill();
