@@ -92,7 +92,7 @@ function activeItems(items, allowSponsors, now = Date.now()) {
     return items.filter(item => item.enabled && (item.kind !== 'sponsor' || allowSponsors) &&
         (item.startsAt === null || now >= item.startsAt) && (item.endsAt === null || now < item.endsAt))
         .sort((a,b) => Number(a.kind === 'sponsor') - Number(b.kind === 'sponsor') ||
-            b.priority - a.priority || a.id.localeCompare(b.id));
+            b.priority - a.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 // Fixed repository, branch and path: neither workspace settings nor remote feed
@@ -188,6 +188,12 @@ async function fetchImage(image, signal) { return imageData(image, await downloa
 
 // A profile-local, atomic daily claim prevents simultaneous VS Code windows
 // from showing the same announcement. Files contain no user/board information.
+function seenDay(storage, id, now = Date.now()) {
+    if (!storage || !ID.test(id)) return false;
+    try {
+        return fs.existsSync(path.join(storage, 'announcement-days', new Date(now).toISOString().slice(0,10), id));
+    } catch { return false; }
+}
 function claimDay(storage, id, now = Date.now()) {
     if (!storage || !ID.test(id)) return false;
     const day = new Date(now).toISOString().slice(0,10);
@@ -207,4 +213,4 @@ function claimDay(storage, id, now = Date.now()) {
         return true;
     } catch { return false; }
 }
-module.exports = { BASE, MANIFEST_LIMIT, IMAGE_LIMIT, parseFeed, activeItems, httpsLink, download, imageData, fetchFeed, fetchImage, claimDay };
+module.exports = { BASE, MANIFEST_LIMIT, IMAGE_LIMIT, parseFeed, activeItems, httpsLink, download, imageData, fetchFeed, fetchImage, seenDay, claimDay };

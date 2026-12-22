@@ -554,11 +554,13 @@ class ConnectionManager extends EventEmitter {
             }, this.sharedSerial ? 5500 : 2500);
             daemon.once('close', closed);
             try {
-                if (daemon.exitCode === null && daemon.signalCode == null) {
+                if (daemon.exitCode === null && daemon.signalCode == null && !daemon.killed) {
                     // EOF lets the actual Python interpreter clean its lock and
-                    // serial handle, including Windows venv redirectors.
-                    if (!daemon.stdin.destroyed && !daemon.stdin.writableEnded) daemon.stdin.end();
-                    else if (daemon.stdin.destroyed && !daemon.killed) daemon.kill();
+                    // serial handle, including Windows venv redirectors. A
+                    // signalled child only needs its close event; its stdin
+                    // may already have been torn down.
+                    if (daemon.stdin && !daemon.stdin.destroyed && !daemon.stdin.writableEnded) daemon.stdin.end();
+                    else if (!daemon.stdin || daemon.stdin.destroyed) daemon.kill();
                 }
             } catch (error) {
                 clearTimeout(deadline);
