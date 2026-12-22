@@ -6,6 +6,7 @@ const { isSimulatorPort } = require('./devicePortSelection');
 const { PERSISTENT_TARGETS, NOR_TARGETS } = require('./simulatorStorage');
 let active = null;
 let verified = null;
+let probeGeneration = 0;
 
 // This registry is populated by the simulator launcher only after it owns a
 // verified emulator process and a live console, never from a saved port.
@@ -22,10 +23,13 @@ function publish(target, flash, owner) {
     return active;
 }
 function clear(owner) {
-    if (active?.owner === owner) { active = null; verified = null; }
+    if (active?.owner === owner) { active = null; verified = null; probeGeneration++; }
 }
 function diskFor(port) {
     return isSimulatorPort(port) ? active : null;
+}
+function invalidate(port) {
+    if (isSimulatorPort(port)) { verified = null; probeGeneration++; }
 }
 function transferPort(port) {
     if (!port || /^(ws:|wss:)/i.test(port)) return false;
@@ -35,6 +39,7 @@ async function probe(connection, port) {
     const disk = diskFor(port);
     if (!disk || connection.portName !== port || !connection.isConnected) throw new Error('No owned simulator shell');
     verified = null;
+    const generation = ++probeGeneration;
     const tag = 'MPS_VFS_' + crypto.randomBytes(12).toString('hex') + '=';
     const code = [
         'import os, json, hashlib, binascii, machine',
@@ -43,7 +48,7 @@ async function probe(connection, port) {
         'print(' + JSON.stringify(tag) + '+json.dumps([_mps_vfs[0],_mps_vfs[2],_mps_vfs[3],binascii.hexlify(hashlib.sha256(machine.unique_id()).digest()).decode()]))'
     ].join('\n');
     const result = await connection.runCodeSilently(code, 45);
-    if (diskFor(port) !== disk || !connection.isConnected || connection.portName !== port)
+    if (generation !== probeGeneration || diskFor(port) !== disk || !connection.isConnected || connection.portName !== port)
         throw new Error('Simulator session changed during filesystem probe');
     const lines = String(result?.stdout || '').split(/\r?\n/).filter(line => line.startsWith(tag));
     if (result?.stderr?.trim() || lines.length !== 1) throw new Error('Guest filesystem is not available');
@@ -67,4 +72,4 @@ function backupRoot(context, port, name) {
     }
     return path.join(context.globalStorageUri.fsPath, name);
 }
-module.exports = { publish, clear, diskFor, transferPort, selection, backupRoot, probe };
+module.exports = { publish, clear, diskFor, transferPort, selection, backupRoot, probe, invalidate };

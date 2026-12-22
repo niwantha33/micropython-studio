@@ -458,7 +458,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
             const runtimeRoot = path.join(session.runtimeDir, 'qemu-c6');
             // The new backend is isolated from C3 and includes its exact ROM
             // and companion libraries inside the verified archive.
-            args.push('-L', path.join(runtimeRoot, 'share', 'qemu'));
+            args.push('-nic', 'none', '-L', path.join(runtimeRoot, 'share', 'qemu'));
             if (process.platform === 'linux') childEnv.LD_LIBRARY_PATH = path.join(runtimeRoot, 'lib');
         }
         if (target.id === 'esp32s3') args.push('-m', '4M');

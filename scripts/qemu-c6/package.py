@@ -45,6 +45,53 @@ shutil.copy2(patch, folder)
     "See Studio scripts/qemu-c6/build.sh for configure flags.\n",
     encoding="utf-8",
 )
+# Record redistribution notices and the exact distro package source/version
+# for every copied shared runtime library.
+notices = folder / "dependency-notices"
+notices.mkdir()
+packages = set()
+def record_dependency(library):
+    if platform == "linux":
+        # Debian usrmerge may report ownership at the old /lib pathname.
+        candidates = [str(library), str(library.resolve()), str(library).removeprefix("/usr")]
+        result = None
+        for candidate in candidates:
+            query = subprocess.run(["dpkg-query", "-S", candidate], text=True, capture_output=True)
+            if query.returncode == 0:
+                result = query.stdout.splitlines()[0].split(": ", 1)[0]
+                break
+        if not result:
+            raise SystemExit("Cannot identify Linux dependency package: " + str(library))
+        package = result
+        if package in packages:
+            return
+        packages.add(package)
+        details = subprocess.check_output(["dpkg-query", "-W", "-f=${binary:Package} ${Version} source=${source:Package} ${source:Version}\n", package], text=True)
+        copyright_file = Path("/usr/share/doc") / package.split(":")[0] / "copyright"
+        shutil.copy2(copyright_file, notices / (package.replace(":", "-") + ".copyright"))
+    else:
+        posix_path = subprocess.check_output(["cygpath", "-u", str(library)], text=True).strip()
+        package = subprocess.check_output(["pacman", "-Qoq", posix_path], text=True).strip()
+        if package in packages:
+            return
+        packages.add(package)
+        details = subprocess.check_output(["pacman", "-Qi", package], text=True)
+        # The full package file list includes all provided license notices.
+        files = subprocess.check_output(["pacman", "-Qlq", package], text=True).splitlines()
+        dest = notices / package
+        dest.mkdir()
+        for item in files:
+            if "/share/licenses/" in item and not item.endswith("/"):
+                # MSYS2 Python runs natively; translate POSIX paths.
+                native = subprocess.check_output(["cygpath", "-w", item], text=True).strip()
+                if Path(native).is_file():
+                    shutil.copy2(native, dest / (str(len(list(dest.iterdir()))) + "-" + Path(native).name))
+        if not list(dest.iterdir()):
+            (dest / "source.txt").write_text("Package license and source: https://packages.msys2.org/package/" + package + "\n", encoding="utf-8")
+        details += "\nPackage source and license: https://packages.msys2.org/package/" + package + "\n"
+    with (notices / "packages.txt").open("a", encoding="utf-8") as handle:
+        handle.write(details + "\n")
+
 if platform == "linux":
     lib_dir = folder / "lib"
     lib_dir.mkdir()
@@ -58,6 +105,7 @@ if platform == "linux":
             raise SystemExit("Missing dependency: " + name)
         if name.startswith(("libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so")):
             continue  # Host glibc ABI.
+        record_dependency(Path(path))
         shutil.copy2(Path(path), lib_dir / name)
 else:
     # Recursively bring MinGW dependencies next to the executable. Windows
@@ -76,6 +124,7 @@ else:
             seen.add(name.lower())
             library = mingw_bin / name
             if library.is_file():
+                record_dependency(library)
                 destination = bin_dir / name
                 shutil.copy2(library, destination)
                 queued.append(destination)

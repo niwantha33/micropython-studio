@@ -939,7 +939,7 @@ function activate(context) {
                         throw new Error('Device selection or USB ownership changed. Open Shell again.');
                 }
                 await openDeviceTerminal(context, port);
-                if (virtualFiles.diskFor(port) && !wsQueue.pending) {
+                if (virtualFiles.diskFor(port) && !wsQueue.pending && !virtualFiles.transferPort(port)) {
                     try {
                         const capacity = await wsQueue.run(() => virtualFiles.probe(connectionManager, port), 'Probe simulator filesystem', true, port);
                         if (samePort(port, gRemoteDevicePort) && deviceFileTreeView) {
@@ -2572,10 +2572,15 @@ function activate(context) {
 
     // Refresh device files tree
     context.subscriptions.push(
-        vscode.commands.registerCommand('micropython-ide.refreshDeviceFiles', () => {
-            if (!gRemoteDevicePort) {
-                vscode.window.showWarningMessage('No device connected. Run "Refresh Device Files" first.');
-                return;
+        vscode.commands.registerCommand('micropython-ide.refreshDeviceFiles', async () => {
+            // The tree toolbar is a real reconnect action, not just a cache clear.
+            if (!gRemoteDevicePort || simulatorState() !== 'idle') {
+                return vscode.commands.executeCommand('micropython-ide.refreshMcuFolder');
+            }
+            if (gDeviceFirmware !== 'CircuitPython' && !/^wss?:/i.test(gRemoteDevicePort) &&
+                (!connectionManager.isConnected || !samePort(connectionManager.portName, gRemoteDevicePort) ||
+                    connectionManager._disconnectPromise || connectionManager.isReconnecting)) {
+                if (!await vscode.commands.executeCommand('micropython-ide.openShell')) return;
             }
             deviceFileExplorer.refresh();
         })
@@ -2724,6 +2729,12 @@ function createStatusBar(context) {
     deviceStatusBarItem.show();
     context.subscriptions.push(deviceStatusBarItem);
     // Local lifecycle sampling only: never opens a port or sends REPL traffic.
+    const refreshLostSimulator = () => {
+        if (!require('./devicePortSelection').isSimulatorPort(gRemoteDevicePort)) return;
+        if (deviceFileTreeView) deviceFileTreeView.message = 'Disconnected. Refresh Device Files to reconnect.';
+        deviceFileExplorer?.refresh();
+    };
+    connectionManager.on('disconnected', refreshLostSimulator);
     const statusEvents = ['connected', 'disconnected', 'run-started', 'run-finished', 'reconnecting'];
     for (const event of statusEvents) connectionManager.on(event, updateDeviceStatusBar);
     const statusTimer = setInterval(updateDeviceStatusBar, 300);
@@ -2733,6 +2744,7 @@ function createStatusBar(context) {
         { dispose() {
             clearInterval(statusTimer);
             for (const event of statusEvents) connectionManager.removeListener(event, updateDeviceStatusBar);
+            connectionManager.removeListener('disconnected', refreshLostSimulator);
             deviceStatusBarItem = null;
             lastDeviceStatusKey = '';
         } },

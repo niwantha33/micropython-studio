@@ -44,6 +44,68 @@ function loadSimulator(python) {
     return module.exports;
 }
 
+function loadConnectionManager(python) {
+    const source = path.join(ROOT, 'src', 'connectionManager.js');
+    const realRequire = createRequire(source);
+    const module = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(source, 'utf8'), {
+        module, __dirname: path.dirname(source), process, Buffer, console,
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        require(name) {
+            if (name === 'vscode') return { workspace: { getConfiguration: () => ({ get: () => false }) } };
+            if (name === './commonFxn') return {
+                getVenvPythonPath: () => python,
+                getVenvPythonPathFolder: () => path.dirname(python)
+            };
+            if (name === './environmentUse') return { spawn, assertAvailable() {} };
+            if (name === './studioOutput') return { getStudioOutputChannel: () => ({ appendLine() {} }) };
+            return realRequire(name);
+        }
+    }, { filename: source });
+    return module.exports;
+}
+
+async function qualifyManagerReconnect(simulator, start, python, persistent) {
+    const manager = loadConnectionManager(python);
+    const virtualFiles = require('../../src/simulatorFileSession');
+    const port = 'tcp:127.0.0.1:4444';
+    const verify = async () => {
+        assert.ok(manager.isConnected);
+        assert.match((await manager.runCodeSilently('print("MPS_MANAGER_OK")')).stdout, /MPS_MANAGER_OK/);
+        if (persistent) {
+            await virtualFiles.probe(manager, port);
+            assert.ok(virtualFiles.transferPort(port));
+            assert.equal(typeof await manager.listDir('/'), 'string');
+            await manager.writeFile('/mps_reconnect_probe.py', Buffer.from('value = 29019\n'));
+            assert.match(await manager.listDir('/'), /mps_reconnect_probe.py/);
+            const result = await manager.runCodeSilently('import os; print(open("/mps_reconnect_probe.py").read()); os.remove("/mps_reconnect_probe.py"); os.sync()');
+            assert.match(result.stdout, /value = 29019/);
+        }
+    };
+    try {
+        await manager.connect(port);
+        await verify();
+        // A user may click reconnect while the previous daemon is closing.
+        const closing = manager.disconnect();
+        assert.equal(manager.isConnected, false);
+        if (persistent) assert.equal(virtualFiles.transferPort(port), false);
+        await Promise.all([closing, manager.disconnect(), manager.connect(port)]);
+        await verify();
+        const disconnected = once(manager, 'disconnected');
+        assert.equal(await simulator.stopSimulator(), true);
+        await Promise.race([disconnected, delay(12000, null, { ref:false }).then(() => {
+            throw Error('Daemon did not notice simulator disconnect');
+        })]);
+        assert.equal(manager.isConnected, false);
+        assert.equal(await start(), true);
+        await manager.connect(port);
+        await verify();
+        console.log('PASS: production ConnectionManager disconnect, concurrent reconnect, filesystem re-probe and simulator restart');
+    } finally {
+        await manager.disconnect();
+    }
+}
+
 async function connect() {
     const socket = net.createConnection({ host: HOST, port: PORT });
     socket.on('error', () => {}); // Errors are observed by the awaiting operation.
@@ -331,6 +393,7 @@ async function main() {
         console.log('PASS: verified warm restart, B output without stale A');
 
         await require('./simulator-shell.cjs').qualifyShell(ROOT, python);
+        await qualifyManagerReconnect(simulator, start, python, qualifyVfs);
 
         // Exercise the same Python command used by Studio's Run action.
         const script = path.join(root, 'main.py');

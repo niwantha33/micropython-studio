@@ -17,14 +17,14 @@ Run, and immediate Stop. The existing C3 and Pico 2 also passed upload, logging,
 persistence, and lifecycle acceptance. These runs were seeded from
 checksum-verified local archives; public cold download was not exercised.
 
-The candidate workflow builds and runs those gates independently on Linux
-and Windows x64. Its output is an Actions artifact, not a release.
-The shipped manifest remains **candidate** until both platforms pass and
-the exact artifact archives, checksums, complete corresponding source and
-dependency license obligations have been reviewed and distributed at a
-stable approved HTTPS release URL. In particular the test manifest is
-temporary and its URL is not published. Do not copy that manifest into
-a production VSIX. C3 uses its original backend and assets.
+The candidate workflow qualifies Linux and Windows independently, publishes
+only their verified runtime ZIPs plus corresponding sources as a runtime
+prerelease, then repeats live qualification using the actual HTTPS download
+URLs. Only after both cold-download jobs pass does it activate the C6 entry
+on the exact qualified branch. It does not publish an extension or tag a
+product release. C3 uses its original backend and assets. C6 networking is
+not enabled in the native runtime build; slirp is excluded to prevent the
+Windows static/shared GLib link conflict.
 
 No Wi-Fi, Bluetooth, 802.15.4, analog accuracy or firmware source-level
 debugger qualification is implied by the filesystem and lifecycle results.

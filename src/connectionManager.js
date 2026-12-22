@@ -87,6 +87,7 @@ class ConnectionManager extends EventEmitter {
         this._resumePending = null;
         this._autoResumeTimer = null;
         this._connectPromise = null;
+        this._disconnectPromise = null;
         this._connectingPort = null;
     }
 
@@ -102,6 +103,13 @@ class ConnectionManager extends EventEmitter {
         if (this.sharedSerial && this.isConnected && require('./devicePortSelection').samePort(this.portName, portName)) return;
         if (this.sharedSerial && this.isConnected) throw new Error('Disconnect shared serial before changing ports.');
         if (this.requiresSharedReset(portName)) throw new Error('Shared serial session ended. Press RESET on the board, then open Shell and confirm the reset.');
+        // Reopen only after the previous daemon has actually released the port.
+        if (this._disconnectPromise) {
+            await this._disconnectPromise;
+            if (this._connectPromise) {
+                try { await this._connectPromise; } catch (_) { /* cancelled startup */ }
+            }
+        }
         if (this._connectPromise) {
             if (require('./devicePortSelection').samePort(this._connectingPort, portName)) {
                 if (options.sharedSerial === true) throw new Error('Wait for the existing connection attempt before changing transport.');
@@ -188,13 +196,13 @@ class ConnectionManager extends EventEmitter {
             }, 10000);
 
             daemon.stdout.on('data', (data) => {
-                if (this.daemonProcess !== daemon) return;
+                if (this.daemonProcess !== daemon || this._disconnectPromise) return;
                 stdoutBuffer += data.toString();
                 let newlineIndex;
                 while ((newlineIndex = stdoutBuffer.indexOf('\n')) !== -1) {
                     const line = stdoutBuffer.slice(0, newlineIndex).trim();
                     stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
-                    if (!line) continue;
+                    if (!line || this._disconnectPromise) continue;
                     
                     try {
                         const msg = JSON.parse(line);
@@ -214,6 +222,7 @@ class ConnectionManager extends EventEmitter {
                 settle(err);
                 if (this.daemonProcess !== daemon) return;
                 this._daemonGone(err);
+                void this.disconnect().catch(() => {});
                 if (this.listenerCount('error')) this.emit('error', err);
                 try { daemon.kill(); } catch (_) {}
             });
@@ -326,7 +335,7 @@ class ConnectionManager extends EventEmitter {
             case 'disconnected':
                 logMsg(`[ConnectionManager] Received 'disconnected' event from daemon`);
                 this.isSuspended = false;
-                this.disconnect();
+                void this.disconnect().catch(() => {});
                 break;
             case 'run_result':
                 const req = this._runCodeRequests.get(msg.id);
@@ -485,6 +494,7 @@ class ConnectionManager extends EventEmitter {
     }
 
     _daemonGone(error) {
+        require('./simulatorFileSession').invalidate(this.portName);
         this.daemonOwnerPid = null;
         this.stopAutoResumeCheck();
         if (this.sharedSerial) {
@@ -508,8 +518,21 @@ class ConnectionManager extends EventEmitter {
 
     async disconnect() {
         this.stopAutoResumeCheck();
+        if (this._disconnectPromise) return this._disconnectPromise;
         if (!this.daemonProcess) return;
         const daemon = this.daemonProcess;
+        // Do not report a closing daemon as ready or accept a late connected event.
+        this.isConnected = false;
+        require('./simulatorFileSession').invalidate(this.portName);
+        const task = this._closeDaemon(daemon);
+        this._disconnectPromise = task;
+        try { await task; }
+        finally {
+            if (this._disconnectPromise === task) this._disconnectPromise = null;
+        }
+    }
+
+    async _closeDaemon(daemon) {
         // Even an exited child can have a pending close event. The close
         // handler releases our ownership state; do not return before it.
         // ChildProcess.killed only means a signal was sent. The Windows COM
@@ -533,8 +556,10 @@ class ConnectionManager extends EventEmitter {
             daemon.once('close', closed);
             try {
                 if (daemon.exitCode === null && daemon.signalCode == null) {
-                    if (this.sharedSerial && !daemon.stdin.destroyed) daemon.stdin.end();
-                    else if (!daemon.killed) daemon.kill();
+                    // EOF lets the actual Python interpreter clean its lock and
+                    // serial handle, including Windows venv redirectors.
+                    if (!daemon.stdin.destroyed && !daemon.stdin.writableEnded) daemon.stdin.end();
+                    else if (daemon.stdin.destroyed && !daemon.killed) daemon.kill();
                 }
             } catch (error) {
                 clearTimeout(deadline);
