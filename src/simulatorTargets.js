@@ -9,6 +9,7 @@ const TARGETS = Object.freeze([
     { id: 'esp32', label: 'ESP32', board: 'Espressif ESP32', backend: 'qemu-xtensa' },
     { id: 'esp32s3', label: 'ESP32-S3', board: 'Espressif ESP32-S3', backend: 'qemu-xtensa' },
     { id: 'esp32c3', label: 'ESP32-C3', board: 'Espressif ESP32-C3', backend: 'qemu-riscv32' },
+    { id: 'esp32c6', label: 'ESP32-C6', board: 'Espressif ESP32-C6', backend: 'qemu-riscv32-c6' },
     { id: 'rp2040', label: 'Pico', board: 'RP2040', backend: 'rp2040-emulator' },
     { id: 'rp2350', label: 'Pico 2', board: 'RP2350', backend: 'rp2350-emulator' }
 ]);
@@ -25,6 +26,12 @@ function isTargetEnabled(target, manifest) {
     if (!entry?.firmware) return false;
     if (target.backend === 'qemu-arm') return true;
     if (entry.qualification !== 'qualified') return false;
+    // C6 requires a distinct, newer binary and its own host qualification.
+    // It must never fall back to the C3 package or an unsupported platform.
+    if (target.id === 'esp32c6') {
+        const asset = manifest.backends?.[target.backend]?.[process.platform];
+        return Boolean(asset && asset.arch === process.arch && asset.qualification === 'qualified');
+    }
     return target.backend.startsWith('rp') || !!manifest.backends?.[target.backend];
 }
 module.exports = { TARGETS, DEFAULT_TARGET, getTarget, isTargetEnabled };

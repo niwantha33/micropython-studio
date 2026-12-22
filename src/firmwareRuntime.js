@@ -45,7 +45,7 @@ function runtimeMatchesBoard(identity, board) {
     }
     const arm = {'mps2-an385':'cortex-m3','mps2-an386':'cortex-m4','mps2-an500':'cortex-m7'};
     if (arm[board]) return machine === board + ' with ' + arm[board];
-    if (['esp32','esp32s2','esp32s3','esp32c3'].includes(board)) {
+    if (['esp32','esp32s2','esp32s3','esp32c3','esp32c6'].includes(board)) {
         const chips = [...machine.matchAll(/\besp32(?:[-_ ]?([sc]\d+))?\b/g)].map(m => 'esp32' + (m[1] || ''));
         // Generic board labels can include a generic ESP32 prefix alongside the actual chip.
         const specific = [...new Set(chips.filter(x => x !== 'esp32'))];

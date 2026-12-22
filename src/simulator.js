@@ -130,6 +130,11 @@ function loadVerifiedManifest(context, targetId = DEFAULT_TARGET) {
             target.backend === 'qemu-xtensa' ? 'qemu-system-xtensa' : 'qemu-system-riscv32';
         if (qemu.packagePath && (['.', '..'].includes(qemu.packagePath.split('/')[0]) || !new RegExp('^[a-zA-Z0-9._-]+/bin/' + executable + '(?:\\.exe)?$').test(qemu.packagePath) ||
             !['zip', 'tar.gz', 'tar.xz'].includes(qemu.archiveType))) throw new Error('Invalid QEMU package layout.');
+        if (targetId === 'esp32c6' && (qemu.archiveType !== 'zip' ||
+            qemu.packagePath !== 'qemu-c6/bin/qemu-system-riscv32' + (process.platform === 'win32' ? '.exe' : '') ||
+            qemu.sourceCommit !== '093b0c343e5457f16ead57d89cf2a75361cf3acf' ||
+            qemu.patchSha256 !== 'bc152fd021b1db101eab982e8260810261954ade4c7c1e9c1f311708badbadaf'))
+            throw new Error('Invalid ESP32-C6 runtime package or source revision.');
         if (qemu.arch && qemu.arch !== process.arch) throw new Error('QEMU is not qualified for this CPU architecture.');
         if (!SHA256.test(qemu.executableSha256 || ''))
             throw new Error('Unverified simulator: QEMU executable checksum is missing.');
@@ -448,7 +453,14 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
         args = ['-display', 'none', '-monitor', 'none', '-serial', 'tcp:127.0.0.1:4444,server,nowait',
             '-machine', target.id, '-drive', 'file=' + flash.replace(/,/g, ',,') + ',if=mtd,format=raw' +
                 (persistent ? ',cache=writethrough' : '')];
-        if (target.id === 'esp32c3') args.push('-icount', '3');
+        if (target.id === 'esp32c3' || target.id === 'esp32c6') args.push('-icount', '3');
+        if (target.id === 'esp32c6') {
+            const runtimeRoot = path.join(session.runtimeDir, 'qemu-c6');
+            // The new backend is isolated from C3 and includes its exact ROM
+            // and companion libraries inside the verified archive.
+            args.push('-L', path.join(runtimeRoot, 'share', 'qemu'));
+            if (process.platform === 'linux') childEnv.LD_LIBRARY_PATH = path.join(runtimeRoot, 'lib');
+        }
         if (target.id === 'esp32s3') args.push('-m', '4M');
         if (assets.qemu.library && process.platform === 'linux') {
             const lib = assets.qemu.library;

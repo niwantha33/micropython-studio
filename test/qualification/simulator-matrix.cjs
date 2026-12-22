@@ -6,8 +6,10 @@ const manifest = require('../../resource/simulator-manifest.json');
 const { PERSISTENT_TARGETS, NOR_TARGETS } = require('../../src/simulatorStorage');
 const fullVfs = process.env.MPS_QUALIFY_VFS === '1' || NOR_TARGETS.every(id =>
     (id === 'mps2-an385' ? manifest.firmware : manifest.targets?.[id]?.firmware)?.storage === 'uart-nor-v1');
-if (fullVfs && !TARGETS.every(target => isTargetEnabled(target, manifest))) {
-    console.error('Full VFS qualification requires all eight enabled targets.');
+// The original eight must continue to qualify. Optional C6 remains fail-closed
+// until the separate backend and host qualification are approved.
+if (fullVfs && !TARGETS.filter(target => target.id !== 'esp32c6').every(target => isTargetEnabled(target, manifest))) {
+    console.error('Full VFS qualification requires all eight baseline targets.');
     process.exit(1);
 }
 for (const target of TARGETS.filter(t => isTargetEnabled(t, manifest))) {
