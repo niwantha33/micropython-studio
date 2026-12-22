@@ -7,6 +7,7 @@ const https = require('https');
 const crypto = require('crypto');
 const net = require('net');
 const { adaptEsp32S3 } = require('./simulatorFirmware');
+const { waitForBoardRepl } = require('./simulatorRepl');
 const { PERSISTENT_TARGETS, preparePersistentFlash, persistentFlashPath } = require('./simulatorStorage');
 const { startNor, TARGETS: NOR_TARGETS } = require('./simulatorNor');
 const fileSession = require('./simulatorFileSession');
@@ -268,50 +269,6 @@ function extractZip(zipPath, destDir) {
     });
 }
 
-// Probe the actual guest console. A listening TCP port alone can precede
-// firmware boot by many seconds on ESP boards.
-function waitForBoardRepl(session) {
-    return new Promise((resolve, reject) => {
-        const signal = session.controller.signal;
-        const deadline = Date.now() + 90000;
-        let socket, retry, interrupt, timeout, done = false, buffer = '';
-        function finish(error) {
-            if (done) return;
-            done = true;
-            clearTimeout(retry); clearTimeout(timeout); clearTimeout(interrupt);
-            signal.removeEventListener('abort', abort);
-            if (socket) socket.destroy();
-            if (error) reject(error); else resolve();
-        }
-        function abort() { finish(new Error('Simulator startup cancelled.')); }
-        function connect() {
-            if (done) return;
-            if (Date.now() > deadline) return finish(new Error('Simulator firmware did not reach the MicroPython REPL.'));
-            socket = net.createConnection({ host: SIMULATOR_HOST, port: SIMULATOR_PORT });
-            socket.on('connect', () => {
-                // Interrupting an ESP during boot can crash its firmware.
-                // Give it time to print its first prompt before trying Ctrl-C.
-                interrupt = setTimeout(() => {
-                    if (!socket.destroyed) socket.write('\r\x03\x03');
-                }, 25000);
-            });
-            socket.on('data', data => {
-                buffer = (buffer + data.toString()).slice(-65536);
-                if (buffer.includes('>>> ')) finish();
-            });
-            socket.on('error', () => {});
-            socket.on('close', () => {
-                clearTimeout(interrupt);
-                if (!done) retry = setTimeout(connect, 250);
-            });
-        }
-        timeout = setTimeout(() => finish(new Error('Simulator firmware did not reach the MicroPython REPL.')), 90000);
-        if (signal.aborted) return abort();
-        signal.addEventListener('abort', abort, { once: true });
-        connect();
-    });
-}
-
 async function startSimulator(context, outputChannel, onConnect, onExit, targetId = DEFAULT_TARGET) {
     if (activeSession) {
         vscode.window.showInformationMessage('Simulator is already starting, running or stopping.');
@@ -328,11 +285,14 @@ async function startSimulator(context, outputChannel, onConnect, onExit, targetI
         return await session.startup;
     } catch (error) {
         if (session.cancelled) return false;
+        const failure = session.closed
+            ? (session.processError || new Error('Simulator process exited during startup (code ' + session.exitCode + '). Check simulator output.'))
+            : error;
         session.cancelled = true;
         fileSession.clear(session);
         session.controller.abort();
         await terminate(session);
-        throw error;
+        throw failure;
     } finally {
         session.startupDone = true;
         if (!session.stopTask) finishSession(session);
@@ -492,6 +452,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     child.once('close', code => {
         if (visible()) outputChannel.appendLine('QEMU exited with code ' + code);
         session.closed = true;
+        session.exitCode = code;
         fileSession.clear(session);
         session.controller.abort();
         resolveClose();
@@ -501,7 +462,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     // Wait for the guest REPL on board emulators before publishing the port.
     if (target.backend === 'qemu-arm' && !session.nor) await waitForStartupDelay(session, 1500);
     else {
-        await waitForBoardRepl(session);
+        await waitForBoardRepl(session, { target: target.label });
         // Let the emulator observe the probe disconnect before the REPL client connects.
         await waitForStartupDelay(session, 350);
     }
