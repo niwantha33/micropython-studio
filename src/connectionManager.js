@@ -813,7 +813,7 @@ except Exception as e:
             const timer = setTimeout(() => {
                 this._runCodeRequests.delete(id);
                 reject(new Error('Stop was not acknowledged by the serial daemon.'));
-            }, 2500);
+            }, 5500);
             this._runCodeRequests.set(id, { resolve, reject, timer });
             const fail = error => {
                 if (!error || !this._runCodeRequests.has(id)) return;
@@ -841,7 +841,7 @@ except Exception as e:
         }
     }
 
-    observeStop(timeoutMs = 5000) {
+    observeStop(timeoutMs = 8000) {
         // Register BEFORE sending Ctrl+C: a fast MCU can return its prompt
         // before the daemon's write acknowledgement reaches this process.
         let finish;
