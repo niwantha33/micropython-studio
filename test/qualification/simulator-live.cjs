@@ -99,6 +99,7 @@ async function qualifyManagerReconnect(simulator, start, python, persistent) {
             throw Error('Daemon did not notice simulator disconnect');
         })]);
         assert.equal(manager.isConnected, false);
+        await assert.rejects(manager.connect(port), /./, 'Connection falsely succeeded with simulator stopped');
         assert.equal(await start(), true);
         await manager.connect(port);
         await verify();

@@ -179,20 +179,20 @@ class ConnectionManager extends EventEmitter {
             let stdoutBuffer = '';
             let connected = false;
             let settled = false;
-            const settle = err => {
+            const settle = (err, processClosed = false) => {
                 if (settled) return;
                 settled = true;
                 clearTimeout(startTimeout);
                 if (err) {
                     // Failed startup must not leave an untracked daemon
                     // holding COM when the user retries Shell or Run.
-                    try { daemon.kill(); } catch (_) {}
+                    if (!processClosed && this.daemonProcess === daemon)
+                        void this.disconnect().catch(() => {});
                     reject(err);
                 } else resolve();
             };
             const startTimeout = setTimeout(() => {
                 settle(new Error(`Timed out connecting to ${portName}. Shell could not confirm the REPL. Check the selected board and running code.`));
-                try { daemon.kill(); } catch (_) {}
             }, 10000);
 
             daemon.stdout.on('data', (data) => {
@@ -224,7 +224,6 @@ class ConnectionManager extends EventEmitter {
                 this._daemonGone(err);
                 void this.disconnect().catch(() => {});
                 if (this.listenerCount('error')) this.emit('error', err);
-                try { daemon.kill(); } catch (_) {}
             });
 
             daemon.stderr.on('data', (data) => {
@@ -234,7 +233,7 @@ class ConnectionManager extends EventEmitter {
             daemon.on('close', (code) => {
                 logMsg(`[ConnectionManager] Daemon closed with code: ${code}`);
                 const error = new Error(`Serial daemon stopped (exit code ${code}).`);
-                if (!connected) settle(error);
+                if (!connected) settle(error, true);
                 if (this.daemonProcess === daemon) {
                     this._daemonGone(error);
                     this.daemonProcess = null;
