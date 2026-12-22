@@ -1,0 +1,2 @@
+scripts/qemu-c6/*.patch text eol=lf
+scripts/qemu-c6/*.sh text eol=lf

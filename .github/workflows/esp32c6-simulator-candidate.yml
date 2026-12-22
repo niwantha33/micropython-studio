@@ -4,6 +4,7 @@ on:
     branches: [feature/esp32c6-simulator]
     paths:
       - '.github/workflows/esp32c6-simulator-candidate.yml'
+      - '.gitattributes'
       - 'scripts/qemu-c6/**'
       - 'src/**'
       - 'resource/simulator-manifest.json'

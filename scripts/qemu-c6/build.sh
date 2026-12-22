@@ -12,6 +12,7 @@ git -C "$src" remote add origin https://github.com/espressif/qemu.git
 git -C "$src" fetch --depth=1 origin "$revision"
 git -C "$src" checkout --detach FETCH_HEAD
 test "$(git -C "$src" rev-parse HEAD)" = "$revision"
+python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()=="bc152fd021b1db101eab982e8260810261954ade4c7c1e9c1f311708badbadaf", "C6 patch checksum mismatch (check checkout line endings)"' "$script_dir/esp32c6-micropython.patch"
 git -C "$src" apply --check "$script_dir/esp32c6-micropython.patch"
 git -C "$src" apply "$script_dir/esp32c6-micropython.patch"
 mkdir "$src/build"
