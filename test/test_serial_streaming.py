@@ -18,6 +18,7 @@ SOURCE = Path(__file__).resolve().parents[1] / "src" / "mpy_daemon.py"
 
 def load_daemon():
     stub = types.ModuleType("serial")
+    stub.SerialTimeoutException = type("SerialTimeoutException", (OSError,), {})
     previous = sys.modules.get("serial")
     sys.modules["serial"] = stub
     try:
@@ -210,6 +211,40 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         self.assertEqual(self.port.writes, [b'\x03', b'\x03'])
         self.assertNotIn(b'\x04', self.port.writes)
 
+    def test_stop_retries_transient_ctrl_c_write_timeout(self):
+        original = self.port.write
+        attempts = []
+        def write(data):
+            attempts.append(data)
+            if len(attempts) == 1:
+                raise self.mod.serial.SerialTimeoutException("Write timeout")
+            return original(data)
+        self.port.write = write
+        self.daemon.interrupt()
+        self.assertEqual(attempts, [b'\x03'] * 3)
+        self.assertEqual(self.port.writes, [b'\x03'] * 2)
+
+    def test_stop_does_not_fail_if_second_ctrl_c_times_out(self):
+        original = self.port.write
+        def write(data):
+            if self.port.writes:
+                raise self.mod.serial.SerialTimeoutException("Write timeout")
+            return original(data)
+        self.port.write = write
+        self.daemon.interrupt()
+        self.assertEqual(self.port.writes, [b'\x03'])
+
+    def test_stop_reports_persistent_timeout_without_reset(self):
+        attempts = []
+        def write(data):
+            attempts.append(data)
+            raise self.mod.serial.SerialTimeoutException("Write timeout")
+        self.port.write = write
+        with self.assertRaisesRegex(OSError, "MCU stop not confirmed"):
+            self.daemon.interrupt()
+        self.assertEqual(attempts, [b'\x03'] * 3)
+        self.assertIs(self.daemon.serial, self.port)
+
     def test_stop_during_foreground_start_is_latched(self):
         self.daemon._foreground_active = True
         self.daemon._foreground_executing = False
@@ -395,6 +430,35 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         self.assertIn(b'\x03', self.port.writes)
         self.assertTrue(any(ev == "terminal_run_finished" and msg["success"]
                             for ev, msg in self.events))
+
+    def test_stdin_stop_recovers_foreground_loop_after_write_timeout(self):
+        self.daemon.enter_raw_repl = lambda: None
+        self.daemon._do_raw_paste = lambda code: None
+        self.daemon.exit_raw_repl = lambda: True
+        original = self.port.write
+        attempts = []
+        def write(data):
+            if data == b'\x03':
+                attempts.append(data)
+                if len(attempts) == 1:
+                    raise self.mod.serial.SerialTimeoutException("Write timeout")
+                with self.daemon._rx_lock:
+                    self.daemon._rx_queue.extend(b'KeyboardInterrupt\r\n\x04\x04>')
+            return original(data)
+        self.port.write = write
+        self.daemon.process_command({
+            "action": "run_in_terminal", "code": "while True: print('hello')"
+        })
+        self.wait_for(lambda: any(ev == "terminal_run_started" for ev, _ in self.events))
+        self.mod.read_commands(self.daemon, queue.Queue(), io.StringIO(
+            json.dumps({"action": "interrupt", "id": 96, "ensure_prompt": True}) + '\n'))
+        self.daemon._foreground_thread.join(3)
+        self.assertFalse(self.daemon._foreground_thread.is_alive())
+        self.assertTrue(any(ev == "run_result" and msg["id"] == 96 and msg["success"]
+                            for ev, msg in self.events))
+        self.assertTrue(any(ev == "terminal_run_finished" and msg["prompt_confirmed"]
+                            for ev, msg in self.events))
+        self.assertNotIn(b'\x04', self.port.writes)
 
     def test_busy_foreground_rejects_other_raw_operations_without_deadlock(self):
         self.daemon.enter_raw_repl = lambda: None
