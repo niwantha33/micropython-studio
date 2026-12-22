@@ -20,7 +20,7 @@ suite('Simulator REPL readiness', () => {
         const controller = new AbortController();
         const options = {
             port: server.address().port, timeoutMs: 1500, bootGraceMs: 20,
-            probeIntervalMs: 30, reconnectMs: 10, target: 'test board'
+            probeIntervalMs: 30, reconnectMs: 10, interruptAfterMs: 20, target: 'test board'
         };
         try { await run({ controller }, options); }
         finally {
@@ -48,6 +48,21 @@ suite('Simulator REPL readiness', () => {
         }, async (session, options) => {
             await waitForBoardRepl(session, options);
             assert.equal(interrupts, 2);
+        });
+    });
+
+    test('does not interrupt a silent guest before the interrupt grace', async () => {
+        let interrupts = 0;
+        await fixture(socket => {
+            socket.on('data', bytes => {
+                if (bytes.includes(3) && ++interrupts === 1) socket.write('\r\n>>> ');
+            });
+        }, async (session, options) => {
+            const started = Date.now();
+            await waitForBoardRepl(session, { ...options, timeoutMs: 3000, interruptAfterMs: 250 });
+            assert.equal(interrupts, 1);
+            assert.ok(Date.now() - started >= 200,
+                'Ctrl-C must wait for console output or the interrupt grace');
         });
     });
 

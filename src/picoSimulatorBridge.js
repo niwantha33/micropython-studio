@@ -22,6 +22,8 @@ let client = null;
 let ready = false;
 let blocked = false;
 let pending = [];
+let pendingOutput = [];
+let stepsRun = 0;
 // The guest can finish booting before the extension's first TCP connection.
 // Keep a bounded copy of that output until the first client attaches.
 let bootOutput = Buffer.alloc(0);
@@ -47,13 +49,28 @@ cdc.onSerialData = (bytes, length) => {
             if (process.env.MPS_PICO_BOOT_TRACE === '1') console.error('PICO_REPL_BOOTED');
         }
     }
-    if (client && !client.destroyed && !blocked) {
-        if (!client.write(data)) {
+    if (client && !client.destroyed) {
+        // Queue while the socket is backpressured instead of dropping
+        // guest output; stepping pauses below until drain.
+        if (blocked) pendingOutput.push(data);
+        else if (!client.write(data)) {
             blocked = true;
-            client.once('drain', () => { blocked = false; });
+            client.once('drain', flushOutput);
         }
     }
 };
+function flushOutput() {
+    blocked = false;
+    while (client && !client.destroyed && pendingOutput.length) {
+        const data = pendingOutput.shift();
+        if (!client.write(data)) {
+            blocked = true;
+            client.once('drain', flushOutput);
+            return;
+        }
+    }
+    if (!client || client.destroyed) pendingOutput = [];
+}
 const server = net.createServer(socket => {
     if (client) { socket.destroy(); return; }
     client = socket;
@@ -61,7 +78,7 @@ const server = net.createServer(socket => {
         firstClientAttached = true;
         if (bootOutput.length && !socket.write(bootOutput)) {
             blocked = true;
-            socket.once('drain', () => { if (client === socket) blocked = false; });
+            socket.once('drain', flushOutput);
         }
         bootOutput = Buffer.alloc(0);
     }
@@ -74,7 +91,7 @@ const server = net.createServer(socket => {
         }
     });
     socket.on('error', () => {});
-    socket.on('close', () => { if (client === socket) { client = null; blocked = false; pending = []; } });
+    socket.on('close', () => { if (client === socket) { client = null; blocked = false; pending = []; pendingOutput = []; } });
 });
 server.on('error', error => { console.error(error.message); process.exit(1); });
 parentPort?.on('message', message => {
@@ -100,13 +117,15 @@ function step() {
     if (target === 'rp2350' && consoleBytes === 0 && Date.now() >= nextBootReport) {
         nextBootReport = Date.now() + 10000;
         console.error('Pico 2 boot: USB CDC ' + (ready ? 'ready' : 'not enumerated') +
-            ', PC0=0x' + chip.core[0].PC.toString(16) + ', PC1=0x' + chip.core[1].PC.toString(16));
+            ', PC0=0x' + chip.core[0].PC.toString(16) + ', PC1=0x' + chip.core[1].PC.toString(16) +
+            ', waiting=' + Boolean(chip.core[0].waiting) + ', steps=' + stepsRun +
+            ', consoleBytes=' + consoleBytes);
     }
     if (blocked) { setTimeout(step, 10); return; }
     if (ready && pending.length) {
         for (const byte of pending) cdc.sendSerialByte(byte);
         pending = [];
     }
-    for (let i = 0; i < 50000 && !blocked; i++) chip.step();
+    for (let i = 0; i < 50000 && !blocked; i++) { chip.step(); stepsRun++; }
     setImmediate(step);
 }
