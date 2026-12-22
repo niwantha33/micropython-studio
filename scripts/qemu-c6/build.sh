@@ -18,10 +18,21 @@ git -C "$src" apply "$script_dir/esp32c6-micropython.patch"
 mkdir "$src/build"
 cd "$src/build"
 ../configure --target-list=riscv32-softmmu --without-default-features \
-  --enable-tcg --enable-fdt=system --enable-slirp --enable-gcrypt \
+  --enable-tcg --enable-fdt=system --disable-slirp --enable-gcrypt \
   --disable-werror --disable-docs --disable-tools --disable-user
 target=qemu-system-riscv32
 case "$(uname -s)" in MINGW*|MSYS*|UCRT*) target="$target.exe";; esac
 ninja -j "${MPS_QEMU_JOBS:-4}" "$target"
 cd "$script_dir"
 python3 package.py "$src" "$work"
+# Preserve the complete patched build inputs (including downloaded Meson
+# subprojects) alongside each exact runtime. Do not include build objects.
+cp "$script_dir/build.sh" "$src/MPS-build.sh"
+cp "$script_dir/package.py" "$src/MPS-package.py"
+cp "$script_dir/esp32c6-micropython.patch" "$src/MPS-source.patch"
+cp "$script_dir/README.md" "$src/MPS-build-notes.md"
+case "$(uname -s)" in
+  MINGW*|MSYS*|UCRT*) host=windows ;;
+  *) host=linux ;;
+esac
+tar --exclude=source/build --exclude=.git -czf "$work/qemu-c6-$host-source.tar.gz" -C "$work" source

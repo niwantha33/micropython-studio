@@ -36,7 +36,7 @@ async function openDeviceTerminal(_context, devicePort) {
     }
 
     async function ensureConnection() {
-        if (connectionManager.isConnected && samePort(connectionManager.portName, devicePort)) {
+        if (connectionManager.isConnected && !connectionManager.isReconnecting && !connectionManager._disconnectPromise && samePort(connectionManager.portName, devicePort)) {
             return; // Revealing Shell must not interrupt a running program.
         }
         if (connectionManager.isScriptRunning || connectionManager._foregroundPending ||

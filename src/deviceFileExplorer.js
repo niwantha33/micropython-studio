@@ -148,6 +148,7 @@ class DeviceFileExplorerProvider {
      * Force refresh the entire tree.
      */
     refresh() {
+        this._selectionGeneration++; // discard results from earlier listings
         this._cache.clear();
         this._onDidChangeTreeData.fire();
     }
@@ -254,10 +255,11 @@ class DeviceFileExplorerProvider {
         const lsOp = async () => {
             if (!isCurrent()) return [];
             const connectionManager = require('./connectionManager');
+            if (isSimulatorPort(port) && (!virtualFiles.transferPort(port) || !connectionManager.isConnected || connectionManager._disconnectPromise)) return [];
             if (canUseSharedSerial(connectionManager, port)) {
                 try {
                     const stdout = await connectionManager.listDir(dirPath);
-                    if (!isCurrent()) return [];
+                    if (!isCurrent() || (isSimulatorPort(port) && !virtualFiles.transferPort(port))) return [];
                     const items = this._parseListOutput(stdout, dirPath);
                     this._cache.set(dirPath, items);
                     return items;

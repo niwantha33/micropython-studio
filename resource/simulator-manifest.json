@@ -78,7 +78,7 @@
         "url": "https://micropython.org/resources/firmware/ESP32_GENERIC_C6-20260824-v1.29.0.bin",
         "sha256": "3688ba4e2c3949e639f5772e99fdb0efa1258b162a496133f78c108434195c89"
       },
-      "qualification": "candidate"
+      "qualification": "qualified"
     }
   },
   "backends": {
@@ -124,6 +124,30 @@
         "arch": "x64",
         "archiveType": "tar.xz",
         "packagePath": "qemu/bin/qemu-system-riscv32.exe"
+      }
+    },
+    "qemu-riscv32-c6": {
+      "linux": {
+        "url": "https://github.com/niwantha33/micropython-studio/releases/download/esp32c6-qemu-51044850653-1/qemu-c6-linux-x64.zip",
+        "sha256": "e2f3e12604b6fa5b5e20e4e58916ff8be6d44841c58568896363578a72a726c8",
+        "executableSha256": "29a455c54dbff68933df48879719a2ef6ae246baa67ba196edfe5b9191e68778",
+        "archiveType": "zip",
+        "packagePath": "qemu-c6/bin/qemu-system-riscv32",
+        "arch": "x64",
+        "qualification": "qualified",
+        "sourceCommit": "093b0c343e5457f16ead57d89cf2a75361cf3acf",
+        "patchSha256": "bc152fd021b1db101eab982e8260810261954ade4c7c1e9c1f311708badbadaf"
+      },
+      "win32": {
+        "url": "https://github.com/niwantha33/micropython-studio/releases/download/esp32c6-qemu-51044850653-1/qemu-c6-windows-x64.zip",
+        "sha256": "851300af669dbb5e455034dfa5d900a0b131a081ccc86014cc977069e128eaa4",
+        "executableSha256": "800b12004d1b93263107cefadc4388578acb9938c00d460bc3f39c3184542e02",
+        "archiveType": "zip",
+        "packagePath": "qemu-c6/bin/qemu-system-riscv32.exe",
+        "arch": "x64",
+        "qualification": "qualified",
+        "sourceCommit": "093b0c343e5457f16ead57d89cf2a75361cf3acf",
+        "patchSha256": "bc152fd021b1db101eab982e8260810261954ade4c7c1e9c1f311708badbadaf"
       }
     }
   }

@@ -70,6 +70,26 @@ suite('Virtual filesystem ownership and isolation', () => {
             await assert.rejects(pending,/changed/);
         } finally { virtualFiles.clear(owner); }
     });
+    test('disconnect invalidates filesystem proof and rejects an in-flight probe until reverified', async () => {
+        const owner = {};
+        virtualFiles.publish('esp32c6', flash, owner);
+        try {
+            await virtualFiles.probe(connection(), PORT);
+            assert.equal(virtualFiles.transferPort(PORT), true);
+            virtualFiles.invalidate(PORT);
+            assert.equal(virtualFiles.transferPort(PORT), false);
+            let finish;
+            const pending = virtualFiles.probe({...connection(), runCodeSilently: code => new Promise(resolve => {
+                finish = () => resolve({stdout: /MPS_VFS_[a-f0-9]{24}=/.exec(code)[0] + JSON.stringify([4096,100,80,'a'.repeat(64)])});
+            })}, PORT);
+            virtualFiles.invalidate(PORT);
+            finish();
+            await assert.rejects(pending, /changed/);
+            assert.equal(virtualFiles.transferPort(PORT), false);
+            await virtualFiles.probe(connection(), PORT);
+            assert.equal(virtualFiles.transferPort(PORT), true);
+        } finally { virtualFiles.clear(owner); }
+    });
     test('verified virtual snapshots isolate zero-UID guests from physical and other virtual disks', async () => {
         const { backupConnectedMcu } = require('../src/fullMcuBackup');
         const { planRestore } = require('../src/fullMcuRestore');

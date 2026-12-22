@@ -27,6 +27,8 @@ suite('Simulator target selection', () => {
         const target = getTarget('esp32c6');
         assert.equal(target.backend, 'qemu-riscv32-c6');
         const candidate = JSON.parse(JSON.stringify(manifest));
+        candidate.targets.esp32c6.qualification = "candidate";
+        delete candidate.backends[target.backend];
         assert.equal(isTargetEnabled(target, candidate), false);
         candidate.targets.esp32c6.qualification = 'qualified';
         assert.equal(isTargetEnabled(target, candidate), false);
