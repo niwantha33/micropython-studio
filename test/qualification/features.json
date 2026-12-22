@@ -377,7 +377,8 @@
       "python": ["test_simulator_package_stage.py", "test_simulator_nor_guest.py"],
       "js": [
         "simulatorQualification.test.js",
-        "simulatorTargets.test.js", "simulatorNor.test.js", "simulatorStorage.test.js", "simulatorFileSession.test.js", "simulatorPackage.test.js", "picoFlash.test.js"
+        "simulatorTargets.test.js", "simulatorNor.test.js", "simulatorStorage.test.js", "simulatorFileSession.test.js", "simulatorPackage.test.js", "picoFlash.test.js",
+        "simulatorBoardView.test.js", "simulatorRepl.test.js"
       ],
       "paths": [
         "src/extension.js",
@@ -385,6 +386,8 @@
         "resource/simulator-manifest.json",
         "test/qualification/simulator-live.cjs",
         "src/simulatorTargets.js",
+        "src/simulatorBoardArt.js", "src/simulatorBoardView.js", "src/simulatorRepl.js", "src/picoWorker.js",
+        "test/qualification/pico-boot-replay.cjs", "test/qualification/pico-worker.cjs",
         "src/picoSimulatorBridge.js",
         "src/simulatorFirmware.js",
         "src/simulatorSerial.py",

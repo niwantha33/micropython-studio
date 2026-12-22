@@ -59,6 +59,7 @@ const groups = {
         "stopRun",
         "selectSimulatorTarget",
         "startSimulator",
+        "openSimulatorBoard",
         "stopSimulator"
     ],
     "Debug & Runtime": [
