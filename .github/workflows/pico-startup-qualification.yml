@@ -1,7 +1,7 @@
 name: Pico simulator startup qualification
 on:
   push:
-    branches: [fix/pico-simulator-startup-qualification]
+    branches: [fix/pico-simulator-startup-qualification, fix/pico-vscode-worker-runtime]
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,3 +47,8 @@ jobs:
           TARGET: ${{ matrix.target }}
         shell: bash
         run: node test/qualification/pico-boot-replay.cjs "$TARGET" "$RUNNER_TEMP/$TARGET.uf2"
+      - name: Verify extension-host Pico worker startup and restart
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: node test/qualification/pico-worker.cjs "$TARGET" "$RUNNER_TEMP/$TARGET.uf2"
