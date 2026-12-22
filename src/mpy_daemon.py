@@ -993,6 +993,7 @@ class MpyDaemon:
             # lost before the foreground worker enters its execution phase.
             if self._foreground_active and not self._foreground_executing:
                 self._foreground_interrupt = True
+        needs_fresh_prompt = ensure_prompt and not self.in_raw_repl and not self._foreground_active
         self._terminal_input_buffer = b''
         self._cancel_upload.set()
         if self._raw_uploading:
@@ -1002,13 +1003,41 @@ class MpyDaemon:
         # MicroPython may need a second Ctrl+C to cancel nested asyncio tasks
         # and return to the friendly prompt. Neither byte is a soft reset.
         # Never acquire the raw-operation lock here; it may be held by a loop.
-        self.serial.write(b'\x03')
-        time.sleep(0.05)
-        self.serial.write(b'\x03')
-        if ensure_prompt and not self.in_raw_repl and not self._foreground_active:
-            # An idle friendly REPL must produce a fresh prompt even if the
-            # first Ctrl+C was handled before the host attached its observer.
-            self.serial.write(b'\r')
+        # USB CDC can temporarily reject a write while the MCU is producing
+        # output. Retry only the interrupt byte, never arbitrary user input,
+        # and keep the same connection and the RX worker alive.
+        port = self.serial
+        delivered = 0
+        last_timeout = None
+        for attempt in range(3):
+            if self.serial is not port or not port.is_open or self.suspended:
+                raise OSError('REPL connection changed during Stop')
+            if self._raw_uploading:
+                return  # The upload worker owns cancellation of this payload.
+            try:
+                if port.write(b'\x03') != 1:
+                    raise serial.SerialTimeoutException('Incomplete Ctrl+C write')
+                delivered += 1
+                if delivered == 2:
+                    break
+            except serial.SerialTimeoutException as error:
+                last_timeout = error
+            if attempt < 2:
+                time.sleep(0.05 if last_timeout is None else 0.1)
+        if not delivered:
+            raise OSError('Ctrl+C write timed out; MCU stop not confirmed. Check the USB connection and retry Stop.') from last_timeout
+        # One byte may already have interrupted the program even if a second
+        # write timed out. The host must still verify the live idle REPL.
+        if needs_fresh_prompt and not self.in_raw_repl and not self._foreground_active:
+            # Request a fresh prompt only on a session that was already idle.
+            # A timeout here must not discard the delivered interrupt; the
+            # host's independent prompt observer still decides success.
+            if self.serial is not port or not port.is_open or self.suspended:
+                raise OSError('REPL connection changed during Stop')
+            try:
+                port.write(b'\r')
+            except serial.SerialTimeoutException:
+                pass
 
 
 def read_commands(daemon, commands, stream):
