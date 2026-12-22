@@ -526,7 +526,7 @@ targets. Open **Shell** after starting to use the interactive MicroPython
 |--------|---------|--------|
 | Cortex-M3, M4, M7 | QEMU MPS2 | Qualified on Linux |
 | ESP32, ESP32-C3 | Espressif QEMU | Qualified on Linux |
-| ESP32-C6 | Independent patched Espressif QEMU | Linux candidate passed; Windows and distribution pending |
+| ESP32-C6 | Independent patched Espressif QEMU | Qualified Linux and Windows x64; persistent device files |
 | Pico, Pico 2 | RP2040/RP2350 emulator | Qualified on Linux |
 | ESP32-S3 | Espressif QEMU, adapted generic firmware | Qualified on Linux |
 
