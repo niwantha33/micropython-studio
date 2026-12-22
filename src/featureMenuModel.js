@@ -86,6 +86,8 @@ const groups = {
         "enterAiAssistance",
         "searchStudioFeatures",
         "openStudioSettings",
+        "openAnnouncementCenter",
+        "dismissAnnouncementCenter",
         "openStudioHelp"
     ]
 };

@@ -786,6 +786,13 @@ function activate(context) {
     // ── Create Status Bar ────────────────────────────────────────────────
 
     createStatusBar(context);
+    // Public news never opens an editor, interrupts a device transfer or
+    // launches a second serial owner. Sponsors require user opt-in.
+    require('./announcementCenter').registerAnnouncementCenter(context, {
+        isBusy: () => !!(runLifecycle.active || wsQueue.pending ||
+            connectionManager.isScriptRunning || connectionManager._foregroundPending ||
+            connectionManager.isReconnecting || ['starting', 'stopping'].includes(simulatorState()))
+    });
 
     // ── Register Commands ────────────────────────────────────────────────
 

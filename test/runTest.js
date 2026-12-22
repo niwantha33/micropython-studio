@@ -52,6 +52,11 @@ async function main() {
         fs.writeFileSync(path.join(workspace, '.vscode', 'settings.json'), JSON.stringify({
             'files.autoSave': 'off', 'micropython-ide.liveSyntaxChecking': true
         }));
+        const userSettings = path.join(root, 'user-data', 'User');
+        fs.mkdirSync(userSettings, { recursive: true });
+        fs.writeFileSync(path.join(userSettings, 'settings.json'), JSON.stringify({
+            'micropython-ide.announcements.enabled': false, 'micropython-ide.announcements.showSponsors': false
+        }));
         recordStage('DOWNLOAD_VSCODE');
         const version = process.env.MPS_TEST_VSCODE_VERSION || '1.105.1';
         const vscodeExecutablePath = await downloadAndUnzipVSCode(version);

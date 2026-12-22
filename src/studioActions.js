@@ -1,6 +1,7 @@
 'use strict';
 
 const hints = {
+    openAnnouncementCenter: 'Read Studio news, board spotlights and optional sponsored announcements.',
     refreshMcuFolder: 'Find your board and open Shell. Connecting stops startup code.',
     openShell: 'Type Python commands on the board. Opening a new connection stops startup code.',
     openFileManager: 'Drag local files onto a board folder to upload. Drag board files to the download area to save copies.',

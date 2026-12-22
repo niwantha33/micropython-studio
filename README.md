@@ -10,6 +10,23 @@
 
 **Quick start languages:** [English](https://niwantha33.github.io/micropython-studio/getting-started.html) · [Español](https://niwantha33.github.io/micropython-studio/getting-started-es.html) · [Deutsch](https://niwantha33.github.io/micropython-studio/getting-started-de.html) · [Français](https://niwantha33.github.io/micropython-studio/getting-started-fr.html) · [Português (Brasil)](https://niwantha33.github.io/micropython-studio/getting-started-pt-br.html) · [简体中文](https://niwantha33.github.io/micropython-studio/getting-started-zh-cn.html) · [日本語](https://niwantha33.github.io/micropython-studio/getting-started-ja.html)
 
+## Announcement Center
+
+Studio news and board photographs appear for 10 seconds in the Studio sidebar
+or as a clickable status-bar notice, without opening an editor or interrupting
+development. Use **MicroPython: Open Announcement Center** to browse or
+dismiss messages manually. Disable automatic requests in Settings with
+`micropython-ide.announcements.enabled`. Sponsored announcements are clearly
+labelled and disabled until you opt in with
+`micropython-ide.announcements.showSponsors`.
+
+Content is maintained in the [public announcement-publish branch](https://github.com/niwantha33/micropython-studio/tree/announcement-publish/publish/announcements)
+and can be changed independently of extension releases. Studio fetches a
+strictly validated public HTTPS feed and checksum-verified images from that
+fixed GitHub folder. No telemetry, tracking pixels, device or workspace data
+are sent; GitHub receives normal network request information. Links open only
+on explicit clicks.
+
 ## Quick Start — blink an LED
 
 1. Install MicroPython Studio in VS Code and ensure host CPython 3.10 or newer with venv support is installed.

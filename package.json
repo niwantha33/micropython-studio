@@ -131,6 +131,18 @@
           "default": "compact",
           "scope": "window",
           "description": "Compact keeps the Studio launcher and core Run/Debug controls in the status bar. Full restores the additional legacy status-bar shortcuts; all features remain available in the Studio sidebar."
+        },
+        "micropython-ide.announcements.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Show one Studio announcement when Studio activates in a trusted, idle window. It hides after 10 seconds. Reads public content from the Studio GitHub publish branch; no telemetry. Turn off to prevent automatic announcement requests and displays."
+        },
+        "micropython-ide.announcements.showSponsors": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Opt in to clearly labelled sponsored announcements. Off by default. The publisher cannot change this setting; sponsor images are only fetched after consent."
         }
       }
     },
@@ -160,6 +172,14 @@
         }
       ],
       "micropython-ide-launch": [
+        {
+          "id": "micropython-ide-announcement-center",
+          "type": "webview",
+          "name": "Announcement Center",
+          "icon": "$(megaphone)",
+          "when": "micropythonStudio.announcementVisible",
+          "visibility": "visible"
+        },
         {
           "id": "micropython-ide-quick-actions",
           "name": "Quick Actions",
@@ -597,6 +617,18 @@
         "title": "MicroPython: Open Studio Settings",
         "category": "MicroPython Studio",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "micropython-ide.openAnnouncementCenter",
+        "title": "MicroPython: Open Announcement Center",
+        "category": "MicroPython Studio",
+        "icon": "$(megaphone)"
+      },
+      {
+        "command": "micropython-ide.dismissAnnouncementCenter",
+        "title": "MicroPython: Dismiss Announcement Center",
+        "category": "MicroPython Studio",
+        "icon": "$(close)"
       },
       {
         "command": "micropython-ide.openStudioHelp",
