@@ -86,7 +86,7 @@ class RawRepl {
             if (this.closed) throw Error('REPL closed before expected response');
             await delay(20);
         }
-        throw Error('MicroPython raw REPL response timed out');
+        throw Error('MicroPython raw REPL response timed out waiting for ' + JSON.stringify(marker.toString()) + '; received ' + JSON.stringify(this.buffer.toString('utf8').slice(-500)));
     }
     async enter() {
         this.socket.write('\r\x03\x03');
@@ -161,6 +161,7 @@ async function main() {
         // Optional local archive seed for network-restricted build hosts. The
         // production launcher still verifies its complete SHA-256 before use.
         const localArchive = targetId.startsWith('mps2-') ? process.env.MPS_QEMU_QUALIFY_ARCHIVE :
+            targetId === 'esp32c6' ? process.env.MPS_ESP_C6_QUALIFY_ARCHIVE :
             targetId === 'esp32c3' ? process.env.MPS_ESP_RISCV_QUALIFY_ARCHIVE :
             targetId.startsWith('esp32') ? process.env.MPS_ESP_XTENSA_QUALIFY_ARCHIVE : undefined;
         if (localArchive && assets.qemu) {
@@ -170,7 +171,7 @@ async function main() {
                 'qemu-' + assets.qemu.sha256 + '.' + assets.qemu.archiveType));
         }
         await assertPortFree();
-        const output = { append() {}, appendLine() {} };
+        const output = { append(msg) { if (process.env.MPS_SIMULATOR_TRACE === '1') process.stderr.write(String(msg)); }, appendLine(msg) { if (process.env.MPS_SIMULATOR_TRACE === '1') console.error(msg); } };
         const start = () => simulator.startSimulator({ extensionPath: root, storageUri: { fsPath: path.join(root, 'workspace-storage') } }, output, undefined, undefined, targetId);
         const first = start();
         assert.equal(await start(), false, 'Duplicate Start was accepted');
@@ -181,7 +182,7 @@ async function main() {
         await repl.execute('import sys; print(sys.implementation.name); print(sys.implementation._machine); print(42)');
         const result = await repl.readUntil('\x04\x04>');
         const identities = {
-            esp32: 'ESP32', esp32s3: 'ESP32S3', esp32c3: 'ESP32-C3',
+            esp32: 'ESP32', esp32s3: 'ESP32S3', esp32c3: 'ESP32-C3', esp32c6: 'ESP32-C6',
             rp2040: 'RP2040', rp2350: 'RP2350'
         };
         assert.ok(result.includes(identities[targetId] || targetId), 'Firmware machine identity mismatch: ' + result);
@@ -190,7 +191,7 @@ async function main() {
         // Mandatory qualification for enabled writable flash. This must not pass
         // when the guest has no filesystem or the host recreates the image.
         const { PERSISTENT_TARGETS } = require('../../src/simulatorStorage');
-        const fullVfs = process.env.MPS_QUALIFY_VFS === '1' || firmware.storage === 'uart-nor-v1';
+        const fullVfs = process.env.MPS_QUALIFY_VFS === '1' || firmware.storage === 'uart-nor-v1' || targetId === 'esp32c6';
         const qualifyVfs = fullVfs || PERSISTENT_TARGETS.includes(targetId);
         if (qualifyVfs) {
             assert.ok(PERSISTENT_TARGETS.includes(targetId) || firmware.storage === 'uart-nor-v1', 'Native persistent VFS is not qualified for ' + targetId);
@@ -265,6 +266,24 @@ async function main() {
                             action:{kind:'delete',path:remote,recursive:false}})).status,'verified');
                     }
                 }
+                if (targetId === 'esp32c6' || process.env.MPS_QUALIFY_PACKAGES === '1') {
+                    const { installSimulatorPackage } = require('../../src/simulatorPackage');
+                    const installed = await installSimulatorPackage({
+                        python, extensionPath:ROOT, packageName:'logging', port:connection.portName, disk,
+                        protect:async (port, action) => {
+                            assert.equal(port, connection.portName);
+                            assert.equal(action.virtualSession, disk.sessionId);
+                            return protectMutation({connection, root:backupRoot, guard, action});
+                        }
+                    });
+                    assert.equal(installed.status,'verified');
+                    const imported = await connection.runCodeSilently(
+                        'import logging; print("MPS_PACKAGE", logging.__file__); print(logging.getLogger("mps").name)');
+                    assert.match(imported.stdout, /MPS_PACKAGE \/lib\/logging(?:\.py|\/__init__\.py)/);
+                    assert.match(imported.stdout, /(?:^|\n)mps(?:\r?\n|$)/);
+                    assert.ok((await readRemote(connection,'/lib/logging.py')).bytes.length > 0);
+                    console.log('PASS: official logging package downloaded, protected upload, readback and import');
+                }
             });
             await delay(400);
             socket = await connect();
@@ -298,6 +317,10 @@ async function main() {
             if (!fullVfs) {
                 await repl.execute('import mps_vfs_upload, mps_vfs_library; print("MPS_VFS_PROTECTED_PERSISTED", mps_vfs_upload.value, mps_vfs_library.value)');
                 assert.match(await repl.readUntil('\x04\x04>'), /MPS_VFS_PROTECTED_PERSISTED 29018 29018/);
+            }
+            if (targetId === 'esp32c6' || process.env.MPS_QUALIFY_PACKAGES === '1') {
+                await repl.execute('import logging; print("MPS_PACKAGE_PERSISTED", logging.getLogger("mps").name)');
+                assert.match(await repl.readUntil('\x04\x04>'), /MPS_PACKAGE_PERSISTED mps/);
             }
             await repl.execute('import os; os.remove("/mps_vfs_probe.py"); os.sync(); print("MPS_VFS_REMOVED")');
             assert.match(await repl.readUntil('\x04\x04>'), /MPS_VFS_REMOVED/);

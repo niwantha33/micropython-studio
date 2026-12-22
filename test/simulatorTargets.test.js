@@ -23,4 +23,18 @@ suite('Simulator target selection', () => {
         assert.throws(() => getTarget('unknown'), /Unknown simulator target/);
         assert.equal(isTargetEnabled(getTarget('mps2-an386'), { enabled: false }), false);
     });
+    test('C6 stays disabled unless its independent native host asset is qualified', () => {
+        const target = getTarget('esp32c6');
+        assert.equal(target.backend, 'qemu-riscv32-c6');
+        const candidate = JSON.parse(JSON.stringify(manifest));
+        assert.equal(isTargetEnabled(target, candidate), false);
+        candidate.targets.esp32c6.qualification = 'qualified';
+        assert.equal(isTargetEnabled(target, candidate), false);
+        candidate.backends[target.backend] = { [process.platform]: { arch:process.arch, qualification:'candidate' } };
+        assert.equal(isTargetEnabled(target, candidate), false);
+        candidate.backends[target.backend][process.platform].qualification = 'qualified';
+        assert.equal(isTargetEnabled(target, candidate), true);
+        candidate.backends[target.backend][process.platform].arch = 'wrong-architecture';
+        assert.equal(isTargetEnabled(target, candidate), false);
+    });
 });

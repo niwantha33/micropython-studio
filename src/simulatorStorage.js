@@ -6,7 +6,7 @@ const crypto = require('crypto');
 
 const FLASH_BYTES = 4 * 1024 * 1024;
 const NOR_TARGETS = Object.freeze(['mps2-an385', 'mps2-an386', 'mps2-an500', 'esp32s3']);
-const PERSISTENT_TARGETS = Object.freeze(['esp32', 'esp32c3', 'rp2040', 'rp2350']);
+const PERSISTENT_TARGETS = Object.freeze(['esp32', 'esp32c3', 'esp32c6', 'rp2040', 'rp2350']);
 
 // VS Code's workspace storage is isolated between workspaces, and its global
 // storage is reserved for the no-workspace simulator. Never keep mutable state
@@ -27,7 +27,7 @@ function validateFlash(file, size = FLASH_BYTES) {
 }
 
 function preparePersistentFlash(context, target, firmwareHash, image) {
-    if (!['esp32', 'esp32c3'].includes(target)) throw new Error('Invalid ESP flash target.');
+    if (!['esp32', 'esp32c3', 'esp32c6'].includes(target)) throw new Error('Invalid ESP flash target.');
     const offset = target === 'esp32' ? 0x1000 : 0;
     if (!Buffer.isBuffer(image) || !image.length || image.length > FLASH_BYTES - offset)
         throw new Error('Firmware exceeds flash size or is empty.');

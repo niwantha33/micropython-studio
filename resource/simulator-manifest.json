@@ -72,6 +72,13 @@
         "sha256": "6bfc5d110f293870f60150468dfeec8aec5323b57415a0b9a86e6c334e876e93"
       },
       "qualification": "qualified"
+    },
+    "esp32c6": {
+      "firmware": {
+        "url": "https://micropython.org/resources/firmware/ESP32_GENERIC_C6-20260824-v1.29.0.bin",
+        "sha256": "3688ba4e2c3949e639f5772e99fdb0efa1258b162a496133f78c108434195c89"
+      },
+      "qualification": "candidate"
     }
   },
   "backends": {

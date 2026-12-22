@@ -84,6 +84,14 @@ suite('Firmware runtime verification', () => {
         assert.ok(runtimeMatchesBoard(runtime({machine:'ESP32S3 module with ESP32S3'}), 'esp32s3'));
         assert.ok(!runtimeMatchesBoard(runtime({machine:'ESP32S3 module with ESP32S3'}), 'esp32'));
     });
+    test('native ESP32-C6 identity matches only the C6 family', () => {
+        const observed = runtime({machine:'ESP32C6 module with ESP32-C6'});
+        assert.ok(runtimeMatchesBoard(observed, 'esp32c6'));
+        for (const id of ['esp32','esp32s2','esp32s3','esp32c3']) {
+            assert.ok(!runtimeMatchesBoard(observed, id), id);
+            assert.ok(!runtimeMatchesBoard(runtime({machine:'ESP32C3 module with ESP32-C3'}), 'esp32c6'));
+        }
+    });
     test('official Pico2 runtime alias matches only the non-wireless RP2350 board', () => {
         for (const machine of ['Raspberry Pi Pico2 with RP2350', 'Raspberry Pi Pico 2 with RP2350']) {
             const observed = runtime({machine});

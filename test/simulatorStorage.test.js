@@ -16,9 +16,9 @@ suite('Persistent simulator flash', () => {
         } finally { fs.rmSync(root, { recursive: true, force: true }); }
     }
 
-    test('ESP32 firmware starts at 0x1000; C3 starts at zero; unprogrammed flash erased', () => fixture((_root, context) => {
+    test('ESP32 firmware starts at 0x1000; C3 and C6 start at zero; unprogrammed flash erased', () => fixture((_root, context) => {
         const image = Buffer.from([0xe9, 0x01, 0x02, 0x03]);
-        for (const [target, offset] of [['esp32', 0x1000], ['esp32c3', 0]]) {
+        for (const [target, offset] of [['esp32', 0x1000], ['esp32c3', 0], ['esp32c6', 0]]) {
             const file = preparePersistentFlash(context, target, hash(image), image);
             const data = fs.readFileSync(file);
             assert.equal(data.length, FLASH_BYTES);
