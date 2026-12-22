@@ -110,6 +110,17 @@ suite('IDE command qualification', function () {
         assert.deepStrictEqual(fs.readFileSync(config), before);
     });
 
+    test('desktop announcement center opens and dismisses without opening an editor tab', async () => {
+        const before = vscode.window.visibleTextEditors.map(editor => editor.document.uri.toString()).sort();
+        assert.strictEqual(vscode.workspace.getConfiguration('micropython-ide').get('announcements.enabled'), false);
+        try {
+            await vscode.commands.executeCommand(id + 'openAnnouncementCenter');
+            assert.deepStrictEqual(vscode.window.visibleTextEditors.map(editor => editor.document.uri.toString()).sort(), before);
+        } finally {
+            await vscode.commands.executeCommand(id + 'dismissAnnouncementCenter');
+        }
+    });
+
     test('executed micropython-ide.openStudioHelp', async () => {
         const extension = vscode.extensions.getExtension(manifest.publisher + '.' + manifest.name);
         const readme = vscode.Uri.joinPath(extension.extensionUri, 'README.md');

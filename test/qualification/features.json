@@ -549,6 +549,22 @@
         "test/qualification/host_tool_audit.py"
       ],
       "critical": true
+    },
+    {
+      "id": "ANN",
+      "name": "Announcement Center / public feed",
+      "python": [],
+      "js": [
+        "announcementCenter.test.js"
+      ],
+      "paths": [
+        "src/announcementFeed.js",
+        "src/announcementCenter.js",
+        "scripts/validate-announcements.cjs",
+        "publish/announcements/manifest.json",
+        "package.json"
+      ],
+      "critical": true
     }
   ]
 }

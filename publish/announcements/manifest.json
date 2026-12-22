@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "announcements": [
+    {
+      "id": "studio-news-2026-12",
+      "kind": "message",
+      "enabled": true,
+      "priority": 20,
+      "title": "Welcome to Studio Announcements",
+      "body": "Find product updates, new supported boards and practical MicroPython tips here. Open Announcement Center anytime from Studio’s Feature Menu.",
+      "startsAt": "2026-12-22T00:00:00Z",
+      "endsAt": "2027-01-31T00:00:00Z",
+      "link": {
+        "label": "Studio project news",
+        "url": "https://github.com/niwantha33/micropython-studio"
+      }
+    },
+    {
+      "id": "board-spotlight-pico2",
+      "kind": "board",
+      "enabled": true,
+      "priority": 10,
+      "title": "Board spotlight: Raspberry Pi Pico 2",
+      "body": "Explore the RP2350 and try the Pico 2 simulator in MicroPython Studio.",
+      "startsAt": "2026-12-22T00:00:00Z",
+      "endsAt": "2027-01-31T00:00:00Z",
+      "image": {
+        "file": "images/pico2.jpg",
+        "sha256": "b86758e9c5a0f713b4b4502c8f9d77099f76f87d5cb5c21440df3cc904ea70ac",
+        "alt": "Photograph of a Raspberry Pi Pico 2 development board.",
+        "credit": "Photo: Shoot stufz · CC BY-SA 4.0 (330px thumbnail)",
+        "sourceUrl": "https://commons.wikimedia.org/wiki/File:Raspberry_Pi_Pico_2_microcontroller_development_board_002.jpg",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/"
+      },
+      "link": {
+        "label": "Learn about Pico 2",
+        "url": "https://www.raspberrypi.com/products/raspberry-pi-pico-2/"
+      }
+    },
+    {
+      "id": "sponsor-example-disabled",
+      "kind": "sponsor",
+      "enabled": false,
+      "priority": 0,
+      "sponsorName": "Example sponsor (demo only)",
+      "title": "Example sponsored announcement",
+      "body": "This is a disabled format example, not a paid sponsorship. Replace with approved sponsor content before enabling.",
+      "startsAt": "2026-12-22T00:00:00Z",
+      "endsAt": "2027-01-31T00:00:00Z",
+      "image": {
+        "file": "images/studio-example.png",
+        "sha256": "3b97b5d1b5e0939ec6afed6a2e0ca26d710b8135d6ad5ada13d8739d8d3b4635",
+        "alt": "MicroPython Studio icon used as a placeholder."
+      },
+      "link": {
+        "label": "Example destination",
+        "url": "https://github.com/niwantha33/micropython-studio"
+      }
+    }
+  ]
+}
