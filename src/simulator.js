@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const net = require('net');
 const { adaptEsp32S3 } = require('./simulatorFirmware');
 const { waitForBoardRepl } = require('./simulatorRepl');
+const { spawnPicoWorker, waitForPicoListener } = require('./picoWorker');
 const { PERSISTENT_TARGETS, preparePersistentFlash, persistentFlashPath } = require('./simulatorStorage');
 const { startNor, TARGETS: NOR_TARGETS } = require('./simulatorNor');
 const fileSession = require('./simulatorFileSession');
@@ -387,11 +388,9 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
             '-serial', 'tcp:127.0.0.1:4444,server,nowait', '-nographic', '-monitor', 'null',
             '-semihosting-config', 'enable=off'];
     } else if (target.backend.startsWith('rp')) {
-        executable = process.execPath;
-        childEnv.ELECTRON_RUN_AS_NODE = '1';
         session.persistentFlash = persistentFlashPath(context, target.id, assets.firmware.sha256);
         const storageRoot = context.storageUri?.fsPath || context.globalStorageUri?.fsPath;
-        args = [path.join(__dirname, 'picoSimulatorBridge.js'), target.id, firmwarePath, storageRoot, assets.firmware.sha256];
+        args = [target.id, firmwarePath, storageRoot, assets.firmware.sha256];
     } else {
         if (!session.runtimeDir) session.runtimeDir = fs.mkdtempSync(path.join(binDir, 'sim-run-'));
         const source = fs.readFileSync(firmwarePath);
@@ -437,7 +436,9 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     }
     if (session.nor) args.push('-serial', 'tcp:127.0.0.1:' + session.nor.port);
     outputChannel.appendLine('Launching verified ' + target.label + ' simulator.');
-    const child = spawn(executable, args, { cwd: binDir, shell: false, windowsHide: true, env: childEnv });
+    const pico = target.backend.startsWith('rp');
+    const child = pico ? spawnPicoWorker(args) :
+        spawn(executable, args, { cwd: binDir, shell: false, windowsHide: true, env: childEnv });
     session.child = child;
     let resolveClose;
     session.closeTask = new Promise(resolve => { resolveClose = resolve; });
@@ -460,6 +461,7 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     });
 
     // Wait for the guest REPL on board emulators before publishing the port.
+    if (pico) await waitForPicoListener(child, signal);
     if (target.backend === 'qemu-arm' && !session.nor) await waitForStartupDelay(session, 1500);
     else {
         await waitForBoardRepl(session, target.backend.startsWith('rp')

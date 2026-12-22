@@ -5,6 +5,7 @@
 const net = require('net');
 const fs = require('fs');
 const crypto = require('crypto');
+const { parentPort } = require('worker_threads');
 const { RP2040, RP2350, USBCDC } = require('./vendor/rp2350js.cjs');
 const { attachPersistentFlash, discardPico2Uf2Padding } = require('./picoFlash');
 const [target, firmware, storageRoot, firmwareHash] = process.argv.slice(2);
@@ -26,6 +27,8 @@ let pending = [];
 let bootOutput = Buffer.alloc(0);
 let firstClientAttached = false;
 let bootPromptSeen = false;
+let disk;
+let running = true;
 cdc.onDeviceConnected = () => {
     ready = true;
     cdc.sendSerialByte(13);
@@ -70,15 +73,26 @@ const server = net.createServer(socket => {
     socket.on('close', () => { if (client === socket) { client = null; blocked = false; pending = []; } });
 });
 server.on('error', error => { console.error(error.message); process.exit(1); });
+parentPort?.on('message', message => {
+    if (message !== 'stop') return;
+    running = false;
+    client?.destroy();
+    server.close(() => {
+        disk?.close();
+        parentPort.close();
+    });
+});
 server.listen(4444, '127.0.0.1', () => {
-    const disk = attachPersistentFlash(chip, target, { storageUri: { fsPath: storageRoot } }, firmwareHash);
+    disk = attachPersistentFlash(chip, target, { storageUri: { fsPath: storageRoot } }, firmwareHash);
     process.once('exit', () => disk.close());
+    parentPort?.postMessage('listening');
     chip.reset();
     // RP2040 enters boot2 directly; RP2350 uses ROM IMAGE_DEF handoff.
     if (target === 'rp2040') chip.core0.PC = 0x10000000;
     step();
 });
 function step() {
+    if (!running) return;
     if (blocked) { setTimeout(step, 10); return; }
     if (ready && pending.length) {
         for (const byte of pending) cdc.sendSerialByte(byte);
