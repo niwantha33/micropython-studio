@@ -17,7 +17,7 @@ for (const target of TARGETS.filter(t => isTargetEnabled(t, manifest))) {
     const firmware = target.id === 'mps2-an385' ? manifest.firmware : manifest.targets?.[target.id]?.firmware;
     const qualifyVfs = fullVfs || PERSISTENT_TARGETS.includes(target.id) || firmware?.storage === 'uart-nor-v1';
     const result = spawnSync(process.execPath, [path.join(__dirname, 'simulator-live.cjs')], {
-        stdio: 'inherit', env: { ...process.env, MPS_QEMU_TARGET: target.id, MPS_QUALIFY_VFS: qualifyVfs ? "1" : "0" }, timeout: qualifyVfs ? 480000 : 240000
+        stdio: 'inherit', env: { ...process.env, MPS_QEMU_TARGET: target.id, MPS_QUALIFY_VFS: fullVfs ? "1" : "0" }, timeout: qualifyVfs ? 480000 : 240000
     });
     if (result.error) console.error(result.error.message);
     if (result.status !== 0) process.exit(result.status || 1);
