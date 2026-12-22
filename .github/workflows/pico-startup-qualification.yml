@@ -29,8 +29,7 @@ jobs:
           MPS_QEMU_TARGET: ${{ matrix.target }}
           MPS_SIMULATOR_TRACE: '1'
         run: node test/qualification/simulator-live.cjs
-      - name: Collect pinned Pico firmware for diagnostics
-        if: always() && matrix.os == 'ubuntu-24.04'
+      - name: Download and verify pinned Pico firmware
         env:
           TARGET: ${{ matrix.target }}
         shell: bash
@@ -41,11 +40,10 @@ jobs:
           asset = json.load(open('resource/simulator-manifest.json'))['targets'][target]['firmware']
           data = urllib.request.urlopen(asset['url'], timeout=60).read()
           assert hashlib.sha256(data).hexdigest() == asset['sha256']
-          pathlib.Path(target + '.uf2').write_bytes(data)
+          pathlib.Path(os.environ['RUNNER_TEMP'], target + '.uf2').write_bytes(data)
           PY
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.os == 'ubuntu-24.04'
-        with:
-          name: pinned-${{ matrix.target }}-firmware
-          path: ${{ matrix.target }}.uf2
-          if-no-files-found: warn
+      - name: Verify delayed first Pico console connection
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: node test/qualification/pico-boot-replay.cjs "$TARGET" "$RUNNER_TEMP/$TARGET.uf2"

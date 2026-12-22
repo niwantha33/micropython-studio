@@ -21,14 +21,27 @@ let client = null;
 let ready = false;
 let blocked = false;
 let pending = [];
+// The guest can finish booting before the extension's first TCP connection.
+// Keep a bounded copy of that output until the first client attaches.
+let bootOutput = Buffer.alloc(0);
+let firstClientAttached = false;
+let bootPromptSeen = false;
 cdc.onDeviceConnected = () => {
     ready = true;
     cdc.sendSerialByte(13);
     cdc.sendSerialByte(10);
 };
 cdc.onSerialData = (bytes, length) => {
+    const data = Buffer.from(bytes.subarray(0, length));
+    if (!firstClientAttached) {
+        bootOutput = Buffer.concat([bootOutput, data]).subarray(-65536);
+        if (!bootPromptSeen && bootOutput.includes('>>> ')) {
+            bootPromptSeen = true;
+            if (process.env.MPS_PICO_BOOT_TRACE === '1') console.error('PICO_REPL_BOOTED');
+        }
+    }
     if (client && !client.destroyed && !blocked) {
-        if (!client.write(Buffer.from(bytes.subarray(0, length)))) {
+        if (!client.write(data)) {
             blocked = true;
             client.once('drain', () => { blocked = false; });
         }
@@ -37,6 +50,14 @@ cdc.onSerialData = (bytes, length) => {
 const server = net.createServer(socket => {
     if (client) { socket.destroy(); return; }
     client = socket;
+    if (!firstClientAttached) {
+        firstClientAttached = true;
+        if (bootOutput.length && !socket.write(bootOutput)) {
+            blocked = true;
+            socket.once('drain', () => { if (client === socket) blocked = false; });
+        }
+        bootOutput = Buffer.alloc(0);
+    }
     socket.on('data', bytes => {
         if (!ready) {
             if (pending.length + bytes.length > 4096) { socket.destroy(); return; }
@@ -46,7 +67,7 @@ const server = net.createServer(socket => {
         }
     });
     socket.on('error', () => {});
-    socket.on('close', () => { if (client === socket) { client = null; blocked = false; } pending = []; });
+    socket.on('close', () => { if (client === socket) { client = null; blocked = false; pending = []; } });
 });
 server.on('error', error => { console.error(error.message); process.exit(1); });
 server.listen(4444, '127.0.0.1', () => {

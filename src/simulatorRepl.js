@@ -1,0 +1,73 @@
+'use strict';
+
+const net = require('net');
+const { stripVTControlCharacters } = require('util');
+
+// A TCP listener can be available before the guest console is ready. The
+// initial prompt can also be printed before the probe connects.
+function waitForBoardRepl(session, options = {}) {
+    const {
+        host = '127.0.0.1', port = 4444, timeoutMs = 90000,
+        bootGraceMs = 25000, probeIntervalMs = 8000, reconnectMs = 250,
+        target = 'simulator'
+    } = options;
+    return new Promise((resolve, reject) => {
+        const signal = session.controller.signal;
+        let socket, retry, probe, timeout, finished = false;
+        let buffer = '', received = 0, attempts = 0, lastError = '';
+        const finish = error => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(retry);
+            clearTimeout(probe);
+            clearTimeout(timeout);
+            signal.removeEventListener('abort', abort);
+            socket?.destroy();
+            if (error) reject(error);
+            else resolve();
+        };
+        const abort = () => finish(new Error('Simulator startup cancelled.'));
+        const wake = () => {
+            if (finished || !socket || socket.destroyed) return;
+            // A single interrupt can be lost while the guest initializes its
+            // UART or USB CDC endpoint. Retry at a bounded rate after boot.
+            socket.write('\r\x03\x03');
+            probe = setTimeout(wake, probeIntervalMs);
+        };
+        const connect = () => {
+            if (finished) return;
+            attempts++;
+            buffer = '';
+            const current = net.createConnection({ host, port });
+            socket = current;
+            current.on('connect', () => {
+                if (!finished) probe = setTimeout(wake, bootGraceMs);
+            });
+            current.on('data', data => {
+                if (finished) return;
+                received += data.length;
+                buffer = (buffer + data.toString('utf8')).slice(-65536);
+                // Match the friendly prompt even when it arrives in chunks.
+                if (/(?:^|[\r\n])>>> /.test(stripVTControlCharacters(buffer))) finish();
+            });
+            current.on('error', error => { lastError = error.code || 'socket error'; });
+            current.on('close', () => {
+                if (socket !== current || finished) return;
+                clearTimeout(probe);
+                socket = null;
+                retry = setTimeout(connect, reconnectMs);
+            });
+        };
+        timeout = setTimeout(() => finish(new Error(
+            'Simulator firmware did not reach the MicroPython REPL (' + target +
+            '; ' + attempts + ' connection attempts, ' + received + ' console bytes' +
+            (lastError ? ', last socket error ' + lastError : '') +
+            '). Check the simulator output and retry Start.'
+        )), timeoutMs);
+        if (signal.aborted) return abort();
+        signal.addEventListener('abort', abort, { once: true });
+        connect();
+    });
+}
+
+module.exports = { waitForBoardRepl };
