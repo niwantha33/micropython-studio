@@ -468,6 +468,11 @@
         "icon": "$(play-circle)"
       },
       {
+        "command": "micropython-ide.openSimulatorBoard",
+        "title": "MicroPython: Show Simulator Board",
+        "category": "MicroPython Studio"
+      },
+      {
         "command": "micropython-ide.stopSimulator",
         "title": "MicroPython: Stop Emulated Simulator",
         "category": "MicroPython Studio",

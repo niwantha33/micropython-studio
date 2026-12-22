@@ -43,6 +43,7 @@ const { createDeviceOperation } = require('./deviceOperationLog');
 const { openWebReplTerminal } = require('./webreplBridge.js');
 const { startSimulator, stopSimulator, simulatorState } = require('./simulator');
 const virtualFiles = require('./simulatorFileSession');
+const { registerSimulatorBoardView } = require('./simulatorBoardView');
 const { TARGETS, DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 
 // Firmware downloads are now deliberate browser actions to board-specific CI artifacts.
@@ -631,6 +632,9 @@ async function sendCleanCommand(terminal, command) {
 }
 
 function activate(context) {
+    const simulatorBoardView = registerSimulatorBoardView(context, () => ({
+        id: selectedSimulatorTarget, status: simulatorState() === 'running' ? 'running' : 'preview'
+    }));
     let fileSyncController = null;
     let fileRecovery = null;
     outputChannel = require('./studioOutput').getStudioOutputChannel();
@@ -2050,6 +2054,7 @@ function activate(context) {
             return;
         }
         selectedSimulatorTarget = choice.target.id;
+        simulatorBoardView.update(selectedSimulatorTarget, 'preview');
         await context.workspaceState?.update('simulatorTarget', selectedSimulatorTarget);
         updateSimulatorButton('idle');
     }));
@@ -2091,6 +2096,7 @@ function activate(context) {
                     deviceFileExplorer?.setPort(newPort, gDeviceCodeDir, false);
                     updateSimulatorButton('running');
                 }, () => {
+                    simulatorBoardView.update(selectedSimulatorTarget, 'stopped');
                     if (simulatorPort) {
                         cancelSimulatorRun();
                         if (samePort(connectionManager.portName, simulatorPort))
@@ -2112,6 +2118,10 @@ function activate(context) {
                     }
                     updateSimulatorButton('idle');
                 }, selectedSimulatorTarget);
+                if (started && simulatorState() === 'running') {
+                    try { simulatorBoardView.show(selectedSimulatorTarget, 'running'); }
+                    catch (error) { console.warn('Simulator board view:', error.message); }
+                }
                 if (started && simulatorState() === 'running' && virtualFiles.diskFor(gRemoteDevicePort))
                     await vscode.commands.executeCommand('micropython-ide.openShell');
                 return started;
