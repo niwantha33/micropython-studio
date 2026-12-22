@@ -164,6 +164,9 @@ class MpyDaemon:
         # Reconnect can be requested from a normal terminal write while
         # holding this lock. Raw execution intentionally does NOT reconnect.
         self._lock = threading.RLock()
+        # Serialize physical REPL writes separately from long raw operations.
+        # Explicit Stop must never wait for a running program's raw lock.
+        self._tx_lock = threading.RLock()
         self._state_lock = threading.Lock()
         self._event_lock = threading.Lock()
         # A foreground MCU program runs on its own worker. The main stdin
@@ -247,6 +250,10 @@ class MpyDaemon:
                 return res
         return b""
 
+    def _write_serial(self, data):
+        with self._tx_lock:
+            return self.serial.write(data)
+
     def _paced_serial_write(self, data: bytes):
         if not self.serial or not self.serial.is_open:
             return
@@ -254,7 +261,7 @@ class MpyDaemon:
         for i in range(0, len(data), chunk_size):
             chunk = data[i:i + chunk_size]
             try:
-                self.serial.write(chunk)
+                self._write_serial(chunk)
             except OSError:
                 # A partial write may already have executed. Never replay it.
                 if self.running and not self.in_raw_repl and not self._foreground_active:
@@ -318,13 +325,13 @@ class MpyDaemon:
             raise TimeoutError(f"MCU did not return to idle REPL ({stage}, {count} bytes received); check running code or debugger pause")
 
         def interrupt_and_enter_raw():
-            self.serial.write(b'\x03')
+            self._write_serial(b'\x03')
             time.sleep(0.05)
-            self.serial.write(b'\x03')
+            self._write_serial(b'\x03')
             # The native USB controller may still be delivering the interrupt
             # and prompt. Match the backend's longer settling interval.
             time.sleep(0.2 if self.native_usb_jtag else 0.05)
-            self.serial.write(b'\r\x01')
+            self._write_serial(b'\r\x01')
             await_marker(b'raw REPL; CTRL-B to exit\r\n>', 'raw entry')
 
         self.serial.reset_input_buffer()
@@ -336,12 +343,12 @@ class MpyDaemon:
             # USB Serial/JTAG can already be in raw mode after an interrupted
             # session. Try the friendly-mode transition once; never send EOT
             # or reset the board. Keep the original COM owner throughout.
-            self.serial.write(b'\r\x02')
+            self._write_serial(b'\r\x02')
             time.sleep(0.1)
             self.serial.reset_input_buffer()
             interrupt_and_enter_raw()
 
-        self.serial.write(b'\r\x02')
+        self._write_serial(b'\r\x02')
         await_marker(b'>>> ', 'friendly entry')
         # The random token is split in the input expression, so even an echoed
         # command cannot match the expected output line. No imports, writes,
@@ -349,7 +356,7 @@ class MpyDaemon:
         token = "MPS_" + os.urandom(12).hex()
         mid = len(token) // 2
         command = ("print(" + repr(token[:mid]) + "+" + repr(token[mid:]) + ")\r").encode("ascii")
-        self.serial.write(command)
+        self._write_serial(command)
         return await_marker(b'\r\n' + token.encode("ascii") + b'\r\n>>> ', 'live REPL proof')
 
     def connect(self):
@@ -552,7 +559,7 @@ class MpyDaemon:
 
     def enter_raw_repl(self):
         # Interrupt
-        self.serial.write(b'\r\x03\x03')
+        self._write_serial(b'\r\x03\x03')
         time.sleep(0.1)
         
         # The RX worker is the sole reader for all serial profiles. Clear
@@ -562,11 +569,11 @@ class MpyDaemon:
             self._read_buf = b""
 
         # Enter raw REPL
-        self.serial.write(b'\r\x01')
+        self._write_serial(b'\r\x01')
         self._read_until(b'raw REPL; CTRL-B to exit\r\n>')
 
     def exit_raw_repl(self):
-        self.serial.write(b'\r\x02')
+        self._write_serial(b'\r\x02')
         try:
             self._read_until(b'>>> ', timeout=2.0)
             return True
@@ -586,7 +593,7 @@ class MpyDaemon:
             if self._raw_payload_open:
                 # Raw-paste still expects source bytes. Force a syntax error
                 # before EOT so a partial user file is never executed.
-                self.serial.write(b'\x03\x04')
+                self._write_serial(b'\x03\x04')
                 try:
                     self._read_until(b'>', timeout=1.0)
                 except Exception:
@@ -609,7 +616,7 @@ class MpyDaemon:
         code_bytes = code.encode('utf-8')
         
         # Enter raw paste
-        self.serial.write(b'\x05A\x01')
+        self._write_serial(b'\x05A\x01')
         resp = self._read_until(b'R\x01', timeout=2.0)
         
         # Next 2 bytes are window size
@@ -1010,18 +1017,32 @@ class MpyDaemon:
         delivered = 0
         last_timeout = None
         for attempt in range(3):
-            if self.serial is not port or not port.is_open or self.suspended:
-                raise OSError('REPL connection changed during Stop')
-            if self._raw_uploading:
-                return  # The upload worker owns cancellation of this payload.
-            try:
-                if port.write(b'\x03') != 1:
-                    raise serial.SerialTimeoutException('Incomplete Ctrl+C write')
-                delivered += 1
-                if delivered == 2:
-                    break
-            except serial.SerialTimeoutException as error:
-                last_timeout = error
+            with self._tx_lock:
+                if self.serial is not port or not port.is_open or self.suspended:
+                    raise OSError('REPL connection changed during Stop')
+                if self._raw_uploading:
+                    return  # The upload worker owns cancellation of this payload.
+                try:
+                    if port.write(b'\x03') != 1:
+                        raise serial.SerialTimeoutException('Incomplete Ctrl+C write')
+                    delivered += 1
+                    if delivered == 2:
+                        break
+                except serial.SerialTimeoutException as error:
+                    last_timeout = error
+                    # On Windows the serial driver may retain blocked TX data.
+                    # Explicit Stop cancels that unsent input. Purge only TX,
+                    # never RX, and never purge a raw upload or multiplexed link.
+                    if (not delivered and attempt < 2 and sys.platform == "win32"
+                            and not self.shared_serial and not self.is_simulator
+                            and not self._raw_uploading and not self.suspended
+                            and self.serial is port and port.is_open):
+                        purge = getattr(port, "reset_output_buffer", None)
+                        if callable(purge):
+                            try:
+                                purge()
+                            except OSError:
+                                pass  # Retry remains bounded; no reset/reopen.
             if attempt < 2:
                 time.sleep(0.05 if last_timeout is None else 0.1)
         if not delivered:
@@ -1032,12 +1053,14 @@ class MpyDaemon:
             # Request a fresh prompt only on a session that was already idle.
             # A timeout here must not discard the delivered interrupt; the
             # host's independent prompt observer still decides success.
-            if self.serial is not port or not port.is_open or self.suspended:
-                raise OSError('REPL connection changed during Stop')
-            try:
-                port.write(b'\r')
-            except serial.SerialTimeoutException:
-                pass
+            with self._tx_lock:
+                if self.serial is not port or not port.is_open or self.suspended:
+                    raise OSError('REPL connection changed during Stop')
+                if not self._raw_uploading:
+                    try:
+                        port.write(b'\r')
+                    except serial.SerialTimeoutException:
+                        pass
 
 
 def read_commands(daemon, commands, stream):
