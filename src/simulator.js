@@ -270,7 +270,7 @@ function extractZip(zipPath, destDir) {
     });
 }
 
-async function startSimulator(context, outputChannel, onConnect, onExit, targetId = DEFAULT_TARGET) {
+async function startSimulator(context, outputChannel, onConnect, onExit, targetId = DEFAULT_TARGET, recoveryAttempt = false) {
     if (activeSession) {
         vscode.window.showInformationMessage('Simulator is already starting, running or stopping.');
         return false;
@@ -282,6 +282,7 @@ async function startSimulator(context, outputChannel, onConnect, onExit, targetI
     activeSession = session;
     // Reserve synchronously, before asset verification or any other await.
     session.startup = Promise.resolve().then(() => launch(session, context, outputChannel, onConnect, targetId));
+    let retryFreshDisk = false;
     try {
         return await session.startup;
     } catch (error) {
@@ -293,11 +294,35 @@ async function startSimulator(context, outputChannel, onConnect, onExit, targetI
         fileSession.clear(session);
         session.controller.abort();
         await terminate(session);
-        throw failure;
+        // A Pico guest that enumerates USB but never reaches the REPL is
+        // usually stuck in its persistent disk (boot.py/main.py loop or a
+        // damaged filesystem); firmware-block repair cannot fix that.
+        // Offer to quarantine the disk byte-for-byte and retry once on a
+        // fresh disk. Never delete or overwrite the user's disk.
+        if (!recoveryAttempt && error?.simulatorFlash && fs.existsSync(error.simulatorFlash)) {
+            const choice = await vscode.window.showErrorMessage(
+                failure.message + ' The persistent simulator disk may contain startup code or a damaged filesystem: ' +
+                error.simulatorFlash,
+                'Quarantine disk and retry', 'Keep disk');
+            if (choice === 'Quarantine disk and retry') {
+                const quarantined = error.simulatorFlash + '.quarantine-' +
+                    new Date().toISOString().replace(/[:.]/g, '-');
+                fs.renameSync(error.simulatorFlash, quarantined);
+                outputChannel.appendLine('Quarantined unbootable simulator disk at ' + quarantined +
+                    '; retrying with a fresh disk.');
+                retryFreshDisk = true;
+            }
+        }
+        if (!retryFreshDisk) throw failure;
     } finally {
         session.startupDone = true;
         if (!session.stopTask) finishSession(session);
     }
+    if (retryFreshDisk) {
+        if (activeSession === session && session.closed) activeSession = null;
+        return startSimulator(context, outputChannel, onConnect, onExit, targetId, true);
+    }
+    return false;
 }
 
 async function launch(session, context, outputChannel, onConnect, targetId) {
@@ -464,9 +489,14 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
     if (pico) await waitForPicoListener(child, signal);
     if (target.backend === 'qemu-arm' && !session.nor) await waitForStartupDelay(session, 1500);
     else {
-        await waitForBoardRepl(session, target.backend.startsWith('rp')
-            ? { target: target.label, bootGraceMs: 5000, probeIntervalMs: 3000 }
-            : { target: target.label });
+        try {
+            await waitForBoardRepl(session, target.backend.startsWith('rp')
+                ? { target: target.label, timeoutMs: 45000, bootGraceMs: 5000, probeIntervalMs: 3000, interruptAfterMs: 25000 }
+                : { target: target.label });
+        } catch (error) {
+            if (pico && session.persistentFlash) error.simulatorFlash = session.persistentFlash;
+            throw error;
+        }
         // Let the emulator observe the probe disconnect before the REPL client connects.
         await waitForStartupDelay(session, 350);
     }
