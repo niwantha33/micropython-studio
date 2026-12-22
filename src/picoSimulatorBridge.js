@@ -29,13 +29,17 @@ let firstClientAttached = false;
 let bootPromptSeen = false;
 let disk;
 let running = true;
+let consoleBytes = 0;
+let nextBootReport = Date.now() + 10000;
 cdc.onDeviceConnected = () => {
     ready = true;
+    if (target === 'rp2350') console.error('Pico 2 USB CDC enumerated');
     cdc.sendSerialByte(13);
     cdc.sendSerialByte(10);
 };
 cdc.onSerialData = (bytes, length) => {
     const data = Buffer.from(bytes.subarray(0, length));
+    consoleBytes += data.length;
     if (!firstClientAttached) {
         bootOutput = Buffer.concat([bootOutput, data]).subarray(-65536);
         if (!bootPromptSeen && bootOutput.includes('>>> ')) {
@@ -83,7 +87,7 @@ parentPort?.on('message', message => {
     });
 });
 server.listen(4444, '127.0.0.1', () => {
-    disk = attachPersistentFlash(chip, target, { storageUri: { fsPath: storageRoot } }, firmwareHash);
+    disk = attachPersistentFlash(chip, target, { storageUri: { fsPath: storageRoot } }, firmwareHash, image);
     process.once('exit', () => disk.close());
     parentPort?.postMessage('listening');
     chip.reset();
@@ -93,6 +97,11 @@ server.listen(4444, '127.0.0.1', () => {
 });
 function step() {
     if (!running) return;
+    if (target === 'rp2350' && consoleBytes === 0 && Date.now() >= nextBootReport) {
+        nextBootReport = Date.now() + 10000;
+        console.error('Pico 2 boot: USB CDC ' + (ready ? 'ready' : 'not enumerated') +
+            ', PC0=0x' + chip.core[0].PC.toString(16) + ', PC1=0x' + chip.core[1].PC.toString(16));
+    }
     if (blocked) { setTimeout(step, 10); return; }
     if (ready && pending.length) {
         for (const byte of pending) cdc.sendSerialByte(byte);

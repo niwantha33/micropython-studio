@@ -60,13 +60,55 @@ function discardPico2Uf2Padding(chip, target, image) {
     chip.flash.fill(0xff, offset, offset + 256);
 }
 
-function attachPersistentFlash(chip, target, context, firmwareHash) {
+
+// A persistent disk includes the bootloader and application. Only repair exact
+// non-filesystem UF2 payload blocks when they differ from the pinned seed.
+// Save a complete byte-for-byte disk copy first; the filesystem remains intact.
+function repairPico2Firmware(file, image) {
+    const original = fs.readFileSync(file);
+    const fixed = Buffer.from(original);
+    const blocks = [];
+    for (let offset = 0; offset + 512 <= image.length; offset += 512) {
+        if (image.readUInt32LE(offset) !== 0x0a324655 ||
+            image.readUInt32LE(offset + 4) !== 0x9e5d5157 ||
+            image.readUInt32LE(offset + 508) !== 0x0ab16f30) throw new Error('Invalid Pico UF2 record');
+        const flags = image.readUInt32LE(offset + 8);
+        const address = image.readUInt32LE(offset + 12) - FLASH_BASE;
+        const length = image.readUInt32LE(offset + 16);
+        if (flags !== 0x2000 || image.readUInt32LE(offset + 28) !== 0xe48bff59) continue;
+        if (!length || length > 476 || address < 0 || address + length > original.length)
+            throw new Error('Invalid Pico 2 firmware block');
+        const payload = image.subarray(offset + 32, offset + 32 + length);
+        if (!original.subarray(address, address + length).equals(payload)) {
+            payload.copy(fixed, address);
+            blocks.push(address);
+        }
+    }
+    if (!blocks.length) return null;
+    const suffix = require('crypto').randomBytes(8).toString('hex');
+    const backup = file + '.boot-recovery-' + suffix;
+    const temporary = file + '.repair-' + suffix;
+    const write = (path, data) => {
+        const fd = fs.openSync(path, 'wx', 0o600);
+        try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    };
+    write(backup, original);
+    try {
+        write(temporary, fixed);
+        fs.renameSync(temporary, file);
+    } finally { fs.rmSync(temporary, { force: true }); }
+    return { backup, blocks: blocks.length };
+}
+
+function attachPersistentFlash(chip, target, context, firmwareHash, image) {
     if (!['rp2040', 'rp2350'].includes(target)) throw new Error('Invalid Pico flash target');
     const size = (target === 'rp2040' ? 2 : 4) * 1024 * 1024;
     const entries = romFlashFunctions(chip, target);
     if (chip.flash.subarray(size).some(byte => byte !== 0xff))
         throw new Error('Pico firmware exceeds board flash capacity');
     const file = initializeFlash(context, target, firmwareHash, Buffer.from(chip.flash.subarray(0, size)));
+    const repair = target === 'rp2350' && image ? repairPico2Firmware(file, image) : null;
+    if (repair) console.error('Pico 2 boot firmware recovered (' + repair.blocks + ' blocks); original disk preserved at ' + repair.backup);
     const fd = fs.openSync(file, 'r+');
     try {
         const data = Buffer.alloc(size);
@@ -132,4 +174,4 @@ function attachPersistentFlash(chip, target, context, firmwareHash) {
         fs.closeSync(fd);
     } };
 }
-module.exports = { attachPersistentFlash, romFlashFunctions, discardPico2Uf2Padding };
+module.exports = { attachPersistentFlash, romFlashFunctions, discardPico2Uf2Padding, repairPico2Firmware };
