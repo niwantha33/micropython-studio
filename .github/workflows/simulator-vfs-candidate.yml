@@ -1,7 +1,7 @@
 name: Simulator VFS candidate
 on:
   push:
-    branches: [feature/multi-simulator-selection]
+    branches: [feature/multi-simulator-selection, pre_release]
   workflow_dispatch:
 permissions:
   contents: read
@@ -99,20 +99,21 @@ jobs:
           git add resource/simulator-manifest.json
           git add -f resource/qemu/mps-vnor-*.elf resource/qemu/mps-vnor-esp32s3.bin
           git commit -m "Local candidate firmware for VFS qualification"
-      - name: All eight live VFS targets and full regression qualification
+      - name: All enabled live VFS targets and full regression qualification
         env:
           MPS_QUALIFY_VFS: '1'
+          MPS_QUALIFY_PACKAGES: '1'
         run: npm run qualify -- --require-clean
   activate:
     needs: qualify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/multi-simulator-selection'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/feature/multi-simulator-selection' || github.ref == 'refs/heads/pre_release')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: feature/multi-simulator-selection
+          ref: ${{ github.ref_name }}
       - uses: actions/download-artifact@v4
         with:
           pattern: vfs-*
@@ -128,5 +129,5 @@ jobs:
           git add resource/simulator-manifest.json
           git add -f resource/qemu/mps-vnor-*.elf resource/qemu/mps-vnor-esp32s3.bin
           git diff --cached --quiet && exit 0
-          git commit -m "Activate all eight persistent simulator VFS targets after live qualification"
-          git push origin HEAD:refs/heads/feature/multi-simulator-selection
+          git commit -m "Activate persistent simulator VFS targets after live qualification"
+          git push origin "HEAD:${GITHUB_REF}"

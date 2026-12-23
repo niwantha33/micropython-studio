@@ -378,11 +378,13 @@
       "js": [
         "simulatorQualification.test.js",
         "simulatorTargets.test.js", "simulatorNor.test.js", "simulatorStorage.test.js", "simulatorFileSession.test.js", "simulatorPackage.test.js", "picoFlash.test.js",
+        "picoIdleFastForward.test.js",
         "simulatorBoardView.test.js", "simulatorRepl.test.js"
       ],
       "paths": [
         "src/extension.js",
-        "src/simulator.js", "src/simulatorNor.js", "src/simulatorStorage.js", "src/simulatorFileSession.js", "src/picoFlash.js", "src/simulatorPackageStage.py", "src/simulatorPackage.js", "scripts/qemu-c6/build.sh", "scripts/qemu-c6/package.py", "scripts/qemu-c6/esp32c6-micropython.patch", "scripts/build-simulator-vfs.py", "scripts/qemu-boards/mps_vnor.py", "scripts/qemu-boards/mps_vnor_boot.py", "scripts/prepare-vfs-manifest.py",
+        "src/simulator.js", "src/simulatorNor.js", "src/simulatorStorage.js", "src/simulatorFileSession.js", "src/picoFlash.js",
+        "src/picoIdleFastForward.js", "src/simulatorPackageStage.py", "src/simulatorPackage.js", "scripts/qemu-c6/build.sh", "scripts/qemu-c6/package.py", "scripts/qemu-c6/esp32c6-micropython.patch", "scripts/build-simulator-vfs.py", "scripts/qemu-boards/mps_vnor.py", "scripts/qemu-boards/mps_vnor_boot.py", "scripts/prepare-vfs-manifest.py",
         "resource/simulator-manifest.json",
         "test/qualification/simulator-live.cjs",
         "src/simulatorTargets.js",

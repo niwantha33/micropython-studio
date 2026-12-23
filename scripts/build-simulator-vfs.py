@@ -33,6 +33,13 @@ def prepare_arm(source):
 #define MICROPY_PY_OS_UNAME        (1)
 #define MICROPY_PY_OS_SYNC         (1)
 #define MICROPY_MPS_VNOR           (1)""")
+    # QEMU MPS2 has no wall-clock RTC. LittleFS links this HAL symbol even
+    # when the guest mounts the disk with mtime=False; zero denotes no time.
+    replace(port / "mphalport.c", "mp_uint_t mp_hal_ticks_cpu(void) {", """uint64_t mp_hal_time_ns(void) {
+    return 0;
+}
+
+mp_uint_t mp_hal_ticks_cpu(void) {""")
     mod = source / "extmod/modmachine.c"
     replace(mod, "// Miscellaneous functions.", """// Miscellaneous functions.
     #if MICROPY_MPS_VNOR

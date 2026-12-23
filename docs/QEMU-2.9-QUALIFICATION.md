@@ -127,6 +127,8 @@ with LittleFS mounted by frozen MicroPython startup code. UART0 remains the
 console. The guest owns filesystem metadata and file operations; the host
 only handles bounded, durable NOR reads, programs, erases and syncs. Blank
 media can be formatted, but a damaged nonblank disk is never reformatted.
+Cortex-M virtual disks omit LittleFS modification timestamps because the
+QEMU port does not expose a wall-clock RTC.
 ESP32-S3 physical SPI flash calibration and NVS remain unsupported by the
 candidate; UART1 is reserved for the virtual flash on these four targets.
 

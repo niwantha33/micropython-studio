@@ -10,13 +10,15 @@ SOURCE = pathlib.Path(__file__).resolve().parents[1] / "scripts/qemu-boards/mps_
 
 
 class GuestNorTests(unittest.TestCase):
-    def load_driver(self, blank, corrupt=False):
+    def load_driver(self, blank, corrupt=False, platform=None):
         calls = []
+        mount_options = {}
         class VfsLfs2:
             @staticmethod
             def mkfs(disk, **kwargs):
                 calls.append("format")
             def __init__(self, disk, **kwargs):
+                mount_options.update(kwargs)
                 calls.append("open")
                 if corrupt:
                     raise OSError(5)
@@ -26,6 +28,9 @@ class GuestNorTests(unittest.TestCase):
         with patch.dict(sys.modules, {"machine": types.SimpleNamespace(), "vfs": vfs}):
             spec.loader.exec_module(module)
         module.Nor = lambda: types.SimpleNamespace(blank=lambda: blank, uid=lambda: b"0123456789abcdef")
+        if platform is not None:
+            module.sys = types.SimpleNamespace(platform=platform, path=[])
+        module.mount_options = mount_options
         return module, calls
 
     def test_only_blank_media_formatted(self):
@@ -35,6 +40,12 @@ class GuestNorTests(unittest.TestCase):
                 driver.mount()
             self.assertEqual(calls, expected)
             self.assertEqual(driver.uid(), b"0123456789abcdef")
+
+    def test_mtime_only_on_guest_with_wall_clock(self):
+        for platform, expected in (("qemu", False), ("esp32", True)):
+            driver, _ = self.load_driver(False, platform=platform)
+            driver.mount()
+            self.assertIs(driver.mount_options["mtime"], expected)
 
     def test_corrupt_disk_never_formatted(self):
         driver, calls = self.load_driver(False, corrupt=True)

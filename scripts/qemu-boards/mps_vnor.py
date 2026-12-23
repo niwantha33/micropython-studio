@@ -107,7 +107,9 @@ def mount():
     # Never format on a failed mount unless the entire disk is erased.
     if disk.blank():
         vfs.VfsLfs2.mkfs(disk, readsize=256, progsize=256)
-    vfs.mount(vfs.VfsLfs2(disk, readsize=256, progsize=256), "/")
+    # Cortex-M QEMU has no wall-clock RTC; do not persist invented timestamps.
+    vfs.mount(vfs.VfsLfs2(disk, readsize=256, progsize=256,
+                         mtime=sys.platform != "qemu"), "/")
     _disk = disk
     if "/lib" not in sys.path:
         sys.path.append("/lib")
