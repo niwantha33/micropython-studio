@@ -3,7 +3,7 @@
 This folder is the public content feed. Studio reads it from the permanent
 **announcement-publish** Git branch, independently of the installed extension
 version or release tag. Edit this folder on that branch to publish content.
-No VSIX rebuild or Marketplace release is needed when only content changes.
+No VSIX rebuild or Marketplace release is needed when only content changes. The public website news page also reads this feed. Its sponsored-post toggle is separate from the Studio setting and is off by default.
 
 ## Publishing
 
@@ -70,7 +70,5 @@ device details or user identifiers. GitHub necessarily receives normal network
 request information (such as IP address). No third-party images are loaded;
 approved images are downloaded from this folder and verified before rendering.
 No link is opened automatically. Offline or malformed feeds are quiet on startup.
-The rich card appears in the Studio sidebar when it is already visible. In other
-layouts a 10-second status bar notice opens the center only on click. An automatic
-card never opens a new editor tab, steals focus or interrupts debug/run/transfer.
+When Studio is idle, an automatic announcement opens its sidebar and remains visible until dismissed, expired, or disabled. The website loads current entries from the same feed. It shows sponsored posts and their images only when the visitor enables them. The website renders plain text and fixed-origin images, but does not verify image checksums in the browser.
 Users can opt out of automatic requests and can still open the center explicitly.
