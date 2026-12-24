@@ -16,6 +16,17 @@
     .news-card .eyebrow { color: #a9caff; }
     .news-card a { color: #a9caff; text-decoration: underline; text-underline-offset: 4px; }
     .news-card + .news-card { margin-top: 0; }
+    .news-controls { display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+    .news-controls label { cursor:pointer; }
+    .news-controls input { width:18px; height:18px; vertical-align:middle; accent-color:#82b8ff; }
+    .news-controls button { background:#252d3a; color:#fff; border:1px solid #52637c; border-radius:8px; padding:9px 15px; cursor:pointer; font:inherit; }
+    .news-controls button:focus-visible { outline:3px solid #ff965c; outline-offset:3px; }
+    .news-note { color:#a6aab5; font-size:.9rem; }
+    .news-card img { display:block; max-width:100%; max-height:320px; object-fit:contain; border-radius:10px; margin:22px 0 8px; }
+    .news-card .credit { color:#a6aab5; font-size:.85rem; }
+    .news-card .body { white-space:pre-wrap; }
+    .news-card .cta { display:inline-block; background:#82b8ff; color:#101114; padding:10px 16px; border-radius:8px; font-weight:700; text-decoration:none; }
+    .news-card .sponsor-label { color:#ffcd7c; }
   </style>
 </head>
 <body>
@@ -32,20 +43,18 @@
       <h1>News and updates.</h1>
       <p class="lead">Product updates, board spotlights and practical MicroPython tips.</p>
     </div></section>
-    <section class="content"><div class="container news-list">
-      <article class="news-card" id="studio-news-2026-12">
-        <p class="eyebrow"><time datetime="2026-12-22">22 December 2026</time> · Studio news</p>
-        <h2>Welcome to Studio Announcements</h2>
-        <p>Find product updates, new supported boards and practical MicroPython tips here. Open Announcement Center anytime from Studio’s Feature Menu.</p>
-      </article>
-      <article class="news-card" id="board-spotlight-pico2">
-        <p class="eyebrow"><time datetime="2026-12-22">22 December 2026</time> · Board spotlight</p>
-        <h2>Raspberry Pi Pico 2</h2>
-        <p>Explore the RP2350 and try the Pico 2 simulator in MicroPython Studio.</p>
-        <p><a href="https://www.raspberrypi.com/products/raspberry-pi-pico-2/">Learn about Pico 2 ↗</a></p>
-      </article>
+    <section class="content"><div class="container">
+      <div class="news-controls">
+        <label><input id="sponsor-toggle" type="checkbox"> Show sponsored posts</label>
+        <button id="refresh-news" type="button">Refresh news</button>
+      </div>
+      <p class="news-note">Sponsored posts are optional. Your choice on this page is separate from the Studio setting.</p>
+      <p id="news-status" role="status" aria-live="polite">Loading news…</p>
+      <div class="news-list" id="news-list"></div>
+      <noscript>Turn on JavaScript to view the latest news, or visit the <a href="./">Studio home page</a>.</noscript>
     </div></section>
   </main>
   <footer class="content"><div class="container"><a href="./">MicroPython Studio home</a></div></footer>
+  <script src="./news-feed.js" defer></script>
 </body>
 </html>
