@@ -6,7 +6,6 @@ const VIEW = 'micropython-ide-announcement-center';
 const OPEN = 'micropython-ide.openAnnouncementCenter';
 const DISMISS = 'micropython-ide.dismissAnnouncementCenter';
 const VISIBLE = 'micropythonStudio.announcementVisible';
-const DISPLAY_MS = 10000;
 const START_DELAY = 1800;
 
 function escapeHtml(value) {
@@ -44,7 +43,7 @@ function renderHtml(model, token, nonce = crypto.randomBytes(18).toString('hex')
             button('previous','Previous',model.index === 0 ? 'disabled' : '') +
             '<span aria-live="polite">' + (model.index+1) + ' / ' + model.count + '</span>' +
             button('next','Next',model.index === model.count-1 ? 'disabled' : '') + '</nav>' : '';
-    const actions = '<footer>' + (model.mode === 'auto' ? '<span class="muted">Hides after 10 seconds</span>' :
+    const actions = '<footer>' + (model.mode === 'auto' ? '' :
         button('refresh','Refresh','class="link"')) + button('settings','Settings','class="link"') +
         button('dismiss','Dismiss','class="link"') + '</footer>';
     return '<!doctype html><html lang="en"><head><meta charset="UTF-8">' +
@@ -83,14 +82,13 @@ function registerAnnouncementCenter(context, options = {}) {
     status.name = 'MicroPython Studio Announcement';
     status.command = OPEN;
     let view, token, model = null, items = [], generation = 0, request;
-    let startTimer, hideTimer, guardTimer, disposed = false;
+    let startTimer, guardTimer, disposed = false;
     const imageCache = new Map();
 
     const visibility = show => Promise.resolve(vscode.commands.executeCommand('setContext', VISIBLE, show)).catch(() => {});
     function clearDisplayTimers() {
-        if (hideTimer !== undefined) timers.clearTimeout(hideTimer);
         if (guardTimer !== undefined) timers.clearInterval(guardTimer);
-        hideTimer = guardTimer = undefined;
+        guardTimer = undefined;
     }
     function cancelRequest() {
         generation++;
@@ -143,10 +141,13 @@ function registerAnnouncementCenter(context, options = {}) {
         status.tooltip = (item.kind === 'sponsor' ? 'Sponsored by ' + item.sponsorName + '\n' : '') + item.title + '\nOpen Announcement Center';
         status.show();
         render();
-        void visibility(true); // never reveal/focus a sidebar on startup
-        hideTimer = timers.setTimeout(close, DISPLAY_MS);
+        void visibility(true).then(() => {
+            if (current(task) && model?.mode === 'auto') {
+                return vscode.commands.executeCommand(VIEW + '.focus');
+            }
+        }).catch(() => {});
         guardTimer = timers.setInterval(() => {
-            if (!automatic() || !safeToShow() || !active([item]).length) close();
+            if (!automatic() || !active([item]).length) close();
         }, 250);
     }
     async function startAuto() {
@@ -258,15 +259,13 @@ function registerAnnouncementCenter(context, options = {}) {
             close(); // cancel pending async responses as well as visible notices
         }
     });
-    const debugWatcher = vscode.debug.onDidStartDebugSession(() => { if (model?.mode === 'auto') close(); });
-    const focusWatcher = vscode.window.onDidChangeWindowState(state => { if (!state.focused && model?.mode === 'auto') close(); });
     const disposable = {dispose() {
         if (disposed) return;
         disposed = true;
         cancelStartup();
         close();
         imageCache.clear();
-        for (const sub of [commands,dismissCommand,viewRegistration,configWatcher,debugWatcher,focusWatcher,status]) sub.dispose();
+        for (const sub of [commands,dismissCommand,viewRegistration,configWatcher,status]) sub.dispose();
     }};
     context.subscriptions.push(disposable);
     void visibility(false);
@@ -274,4 +273,4 @@ function registerAnnouncementCenter(context, options = {}) {
     return disposable;
 }
 
-module.exports = { registerAnnouncementCenter, renderHtml, statusText, DISPLAY_MS, START_DELAY, VIEW, OPEN, DISMISS, VISIBLE };
+module.exports = { registerAnnouncementCenter, renderHtml, statusText, START_DELAY, VIEW, OPEN, DISMISS, VISIBLE };
