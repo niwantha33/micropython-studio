@@ -560,14 +560,17 @@
       "name": "Announcement Center / public feed",
       "python": [],
       "js": [
-        "announcementCenter.test.js"
+        "announcementCenter.test.js",
+        "newsWebsite.test.js"
       ],
       "paths": [
         "src/announcementFeed.js",
         "src/announcementCenter.js",
         "scripts/validate-announcements.cjs",
         "publish/announcements/manifest.json",
-        "package.json"
+        "package.json",
+        "news.html",
+        "news-feed.js"
       ],
       "critical": true
     }

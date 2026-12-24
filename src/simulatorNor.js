@@ -75,8 +75,15 @@ async function startNor(context, target, hash) {
             if (closed) return;
             buffer = Buffer.concat([buffer, chunk]);
             while (buffer.length >= HEADER_BYTES) {
-                if (buffer.toString('ascii', 0, 4) !== MAGIC ||
-                    buffer[5] || buffer[6] || buffer[7]) { socket.destroy(); return; }
+                if (buffer.toString('ascii', 0, 4) !== MAGIC) {
+                    // Resync after a dropped/garbled byte instead of
+                    // permanently killing the disk session at boot.
+                    const at = buffer.indexOf(MAGIC, 1);
+                    if (at < 0) { buffer = buffer.subarray(buffer.length - 3); return; }
+                    buffer = buffer.subarray(at);
+                    continue;
+                }
+                if (buffer[5] || buffer[6] || buffer[7]) { socket.destroy(); return; }
                 const op = buffer[4], block = buffer.readUInt32LE(8),
                     offset = buffer.readUInt32LE(12), length = buffer.readUInt32LE(16);
                 if (length > BLOCK_BYTES || op < 1 || op > 6) { socket.destroy(); return; }

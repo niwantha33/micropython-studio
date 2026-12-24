@@ -103,6 +103,8 @@ def uid():
 
 def mount():
     global _disk
+    if _disk is not None:
+        return
     disk = Nor()
     # Never format on a failed mount unless the entire disk is erased.
     if disk.blank():
