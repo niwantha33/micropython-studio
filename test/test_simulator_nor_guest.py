@@ -75,5 +75,53 @@ class GuestNorTests(unittest.TestCase):
         self.assertEqual(sent[1], b"abc")
 
 
+class PrepareS3FreezeTests(unittest.TestCase):
+    """Pinned upstream ESP32 manifest freezes the whole modules dir.
+
+    Regression: searching boards/**/manifest.py for an explicit
+    "_boot.py" list entry found zero manifests and exited, failing the
+    s3 VFS build job and blocking Cortex-M3/M4/M7 activation.
+    """
+
+    def make_tree(self, root, board_manifest):
+        source = root / "micropython"
+        idf = root / "esp-idf"
+        (source / "ports/esp32/modules").mkdir(parents=True)
+        (source / "ports/esp32/boards").mkdir(parents=True)
+        (idf / "components/esp_adc").mkdir(parents=True)
+        (idf / "components/esp_adc/adc_common.c").write_text(
+            "static __attribute__((constructor)) void adc_hw_calibration(void)\n{\n}\n")
+        (source / "ports/esp32/main.c").write_text("    MICROPY_BOARD_STARTUP();\n")
+        (source / "ports/esp32/boards/manifest.py").write_text(board_manifest)
+        return source, idf
+
+    def load_builder(self):
+        builder = pathlib.Path(__file__).resolve().parents[1] / "scripts/build-simulator-vfs.py"
+        spec = importlib.util.spec_from_file_location("build_simulator_vfs", builder)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.check_source = lambda *_: None
+        return module
+
+    def test_prepare_s3_accepts_whole_modules_freeze(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            source, idf = self.make_tree(
+                pathlib.Path(tmp), 'freeze("$(PORT_DIR)/modules")\n')
+            self.load_builder().prepare_s3(source, idf)
+            modules = source / "ports/esp32/modules"
+            self.assertTrue((modules / "mps_vnor.py").is_file())
+            self.assertIn("from mps_vnor import mount",
+                          (modules / "_boot.py").read_text())
+
+    def test_prepare_s3_rejects_changed_freeze_shape(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            source, idf = self.make_tree(
+                pathlib.Path(tmp), 'freeze("$(PORT_DIR)/modules", "_boot.py")\n')
+            with self.assertRaises(SystemExit):
+                self.load_builder().prepare_s3(source, idf)
+
+
 if __name__ == "__main__":
     unittest.main()

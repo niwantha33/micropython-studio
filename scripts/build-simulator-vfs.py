@@ -82,14 +82,16 @@ def prepare_s3(source, idf):
     for name in ("mps_vnor.py", "mps_vnor_boot.py"):
         shutil.copyfile(HERE / "qemu-boards" / name, port / "modules" / name)
     (port / "modules/_boot.py").write_text("from mps_vnor import mount\nmount()\n", encoding="utf-8")
-    # The ESP32 board manifest freezes an explicit module list; without
-    # this, _boot.py imports a module that is not in the firmware and
-    # the guest reaches the REPL with no filesystem.
-    manifests = [p for p in (port / "boards").rglob("manifest.py")
-                 if '"_boot.py"' in p.read_text(encoding="utf-8")]
-    if len(manifests) != 1:
-        raise SystemExit(f"Expected one ESP32 freeze manifest, found {manifests}")
-    replace(manifests[0], '"_boot.py",', '"_boot.py", "mps_vnor.py",')
+    # Pinned upstream ports/esp32/boards/manifest.py freezes the whole
+    # $(PORT_DIR)/modules directory, so the mps_vnor modules copied above
+    # are frozen with _boot.py; there is no explicit "_boot.py" list entry
+    # to extend. Fail loudly if upstream ever changes that freeze shape,
+    # instead of searching for a list that does not exist.
+    board_manifest = (port / "boards/manifest.py").read_text(encoding="utf-8")
+    if 'freeze("$(PORT_DIR)/modules")' not in board_manifest:
+        raise SystemExit(
+            "ESP32 board manifest no longer freezes $(PORT_DIR)/modules; "
+            "mps_vnor freeze wiring must be updated")
 
 
 def main():
