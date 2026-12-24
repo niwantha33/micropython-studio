@@ -136,7 +136,7 @@
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "description": "Show one Studio announcement when Studio activates in a trusted, idle window. It hides after 10 seconds. Reads public content from the Studio GitHub publish branch; no telemetry. Turn off to prevent automatic announcement requests and displays."
+          "description": "Show one Studio announcement when Studio activates in a trusted, idle window. Reads public content from the Studio GitHub publish branch; no telemetry. Turn off to prevent automatic announcement requests and displays."
         },
         "micropython-ide.announcements.showSponsors": {
           "type": "boolean",
