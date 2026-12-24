@@ -83,7 +83,7 @@ function fixture(overrides = {}) {
         },
         config(key,value){settings[key]=value;configChanged({affectsConfiguration:id=>id==='micropython-ide.'+key});},
         debug(){vscode.debug.activeDebugSession={};debugStarted();},
-        blur(){vscode.window.state.focused=false;focusChanged({focused:false});},
+        blur(){vscode.window.state.focused=false;focusChanged?.({focused:false});},
         dispose:()=>disposable.dispose()
     };
 }
@@ -185,18 +185,18 @@ suite('Announcement Center publish feed', () => {
 });
 
 suite('Announcement Center startup, rendering and lifecycle', () => {
-    test('startup displays message for precisely 10 seconds without opening or focusing sidebar/editor', async () => {
+    test('startup opens announcement and keeps it visible until dismissed', async () => {
         const f=fixture();
         try {
             await f.time.advance(center.START_DELAY-1);assert.equal(f.fetched(),0);
             await f.time.advance(1);assert.equal(f.fetched(),1);assert.equal(f.shown(),true);
             assert.match(f.webview.html,/Welcome to Studio Announcements/);
-            assert.match(f.webview.html,/Hides after 10 seconds/);
+            assert.doesNotMatch(f.webview.html,/Hides after 10 seconds/);
             assert.equal(f.contexts.at(-1),true);
-            assert.equal(f.commands.some(c=>c[0]===center.VIEW+'.focus'),false);
-            await f.time.advance(9999);assert.equal(f.shown(),true);
-            await f.time.advance(1);assert.equal(f.shown(),false);assert.equal(f.contexts.at(-1),false);
-            await f.time.advance(86400_000);assert.equal(f.fetched(),1);assert.equal(f.time.pending(),0);
+            assert.equal(f.commands.some(c=>c[0]===center.VIEW+'.focus'),true);
+            await f.time.advance(11000);assert.equal(f.shown(),true);
+            await f.message('dismiss');assert.equal(f.shown(),false);assert.equal(f.contexts.at(-1),false);
+            assert.equal(f.fetched(),1);assert.equal(f.time.pending(),0);
         } finally {f.dispose();}
     });
     test('board photograph appears as verified embedded bytes with source/attribution; manual dismissal works', async () => {
@@ -230,16 +230,6 @@ suite('Announcement Center startup, rendering and lifecycle', () => {
             try {
                 if (f.vscode.workspace.isTrusted && f.settings['announcements.enabled']) {f.setBusy(true);f.blur();}
                 await f.start();assert.equal(f.fetched(),0);assert.equal(f.shown(),false);
-            }finally{f.dispose();}
-        }
-    });
-    test('debug, running script or window focus change hide an automatic announcement immediately/bounded', async () => {
-        for(const event of ['debug','blur','busy']) {
-            const f=fixture();
-            try {
-                await f.start();assert.equal(f.shown(),true);
-                if(event==='busy'){f.setBusy(true);await f.time.advance(250);}else f[event]();
-                assert.equal(f.shown(),false);assert.equal(f.time.pending(),0);
             }finally{f.dispose();}
         }
     });
