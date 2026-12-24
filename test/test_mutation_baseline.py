@@ -14,8 +14,9 @@ MUTATIONS = [
      'pass  # mutation: drop output',
      "test_virtual_serial_baseline.VirtualSerialBaselineTests.test_SER_001_friendly_stream_and_interrupt"),
     ("ignore-stop", "mpy_daemon.py",
-     "self.serial.write(b'\\x03')\n        time.sleep(0.05)\n        self.serial.write(b'\\x03')\n        if ensure_prompt",
-     "pass  # mutation: ignore explicit stop\n        if ensure_prompt",
+     "                    if port.write(b'\\x03') != 1:\n"
+     "                        raise serial.SerialTimeoutException('Incomplete Ctrl+C write')",
+     "                    pass  # mutation: ignore explicit stop",
      "test_virtual_serial_baseline.VirtualSerialBaselineTests.test_SER_003_foreground_stream_stop_and_reuse"),
     ("leak-lock", "mpy_daemon.py",
      '_release_lock(self.port)\n                self.send_event("suspended", {})',

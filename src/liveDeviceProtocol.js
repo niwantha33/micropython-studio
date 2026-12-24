@@ -53,7 +53,7 @@ async function readRemote(connection, path, { allowMissing = false } = {}) {
         '    return _b.hexlify(_d).decode()',
         'print(' + JSON.stringify(tag) + ' + _identity + ":" + _read())'
     ].join('\n');
-    const payload = responseLine(await connection.runCodeSilently(script), tag);
+    const payload = responseLine(await connection.runCodeSilently(script, 45), tag);
     const missing = /^((?:[0-9a-f]{2})+):MISSING$/.exec(payload);
     if (missing) {
         if (!allowMissing) throw new Error('Device file does not exist.');
@@ -135,7 +135,7 @@ async function saveRemote(connection, path, identity, baseline, next) {
     const op = buildSave(path, identity, baseline, next, randomBytes(12).toString('hex'));
     let status;
     try {
-        status = responseLine(await connection.runCodeSilently(op.script), op.tag);
+        status = responseLine(await connection.runCodeSilently(op.script, 45), op.tag);
     } catch (_) {
         throw new Error('Save outcome is uncertain. Keep the editor open; inspect the device before retrying. Recovery files, if present: ' + op.backup + ' and ' + op.stage);
     }
@@ -189,7 +189,7 @@ async function createRemote(connection, path, identity, next) {
     const op = buildCreate(path, identity, next, randomBytes(12).toString('hex'));
     let status;
     try {
-        status = responseLine(await connection.runCodeSilently(op.script), op.tag);
+        status = responseLine(await connection.runCodeSilently(op.script, 45), op.tag);
     } catch (_) {
         throw new Error('Creation outcome is uncertain. Inspect target and staging file before retrying: ' + op.stage);
     }

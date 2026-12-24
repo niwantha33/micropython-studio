@@ -69,6 +69,12 @@ def run_job(name, argv, timeout=300, env=None):
         status, log = "ERROR", str(error)
         failure_kind = "LAUNCH_ERROR"
     print(f"{name}: {status}", flush=True)
+    if status != "PASS" and name != "VS Code suite":
+        # CI logs are otherwise name-only: the captured job log is the only
+        # evidence of which target/assertion failed. VS Code suite output
+        # stays withheld under the safe-diagnostics policy below.
+        for line in log.splitlines()[-30:]:
+            print(f"  [{name}] {line}", flush=True)
     return {"name": name, "status": status, "seconds": round(time.monotonic()-start, 3),
             "log": log, "failure_kind": failure_kind}
 

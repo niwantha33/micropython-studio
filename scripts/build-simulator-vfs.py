@@ -81,7 +81,10 @@ def prepare_s3(source, idf):
     replace(port / "main.c", "    MICROPY_BOARD_STARTUP();", "    /* Studio QEMU: no physical flash/NVS startup. */")
     for name in ("mps_vnor.py", "mps_vnor_boot.py"):
         shutil.copyfile(HERE / "qemu-boards" / name, port / "modules" / name)
-    (port / "modules/_boot.py").write_text("from mps_vnor import mount\nmount()\n", encoding="utf-8")
+    # Same retry/visible-failure boot as ARM: one stale byte or slow first
+    # transaction must not leave the S3 REPL without a filesystem.
+    shutil.copyfile(HERE / "qemu-boards" / "mps_vnor_boot.py",
+                    port / "modules/_boot.py")
     # Pinned upstream ports/esp32/boards/manifest.py freezes the whole
     # $(PORT_DIR)/modules directory, so the mps_vnor modules copied above
     # are frozen with _boot.py; there is no explicit "_boot.py" list entry

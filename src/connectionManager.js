@@ -916,12 +916,18 @@ except Exception as e:
         }
 
         const reqId = this._nextReqId++;
-        
+
+        // Cortex-M simulator UART/LittleFS operations legitimately take
+        // longer than the daemon's 5s physical-device default; every other
+        // simulator file operation already budgets 45s.
+        const timeout = executionTimeout === undefined &&
+            require('./devicePortSelection').isSimulatorPort(this.portName)
+            ? 45 : executionTimeout;
         const cmd = {
             action: 'run_code',
             id: reqId,
             code: codeString,
-            ...(executionTimeout === undefined ? {} : { execution_timeout: executionTimeout })
+            ...(timeout === undefined ? {} : { execution_timeout: timeout })
         };
 
         return new Promise((resolve, reject) => {
