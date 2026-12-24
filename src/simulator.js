@@ -492,7 +492,11 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
         try {
             await waitForBoardRepl(session, target.backend.startsWith('rp')
                 ? { target: target.label, timeoutMs: 45000, bootGraceMs: 5000, probeIntervalMs: 3000, interruptAfterMs: 25000 }
-                : { target: target.label });
+                : session.nor
+                    // First NOR boot formats/mounts LittleFS over UART1;
+                    // do not Ctrl-C a silent guest mid-mount at 25s.
+                    ? { target: target.label, timeoutMs: 120000, bootGraceMs: 60000, interruptAfterMs: 60000, probeIntervalMs: 8000 }
+                    : { target: target.label });
         } catch (error) {
             if (pico && session.persistentFlash) error.simulatorFlash = session.persistentFlash;
             throw error;

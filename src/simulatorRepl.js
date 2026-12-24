@@ -20,6 +20,8 @@ function waitForBoardRepl(session, options = {}) {
         const finish = error => {
             if (finished) return;
             finished = true;
+            if (process.env.MPS_SIMULATOR_TRACE === '1' && buffer)
+                console.error('[simulator console tail] ' + buffer.slice(-2048));
             clearTimeout(retry);
             clearTimeout(probe);
             clearTimeout(timeout);

@@ -82,6 +82,14 @@ def prepare_s3(source, idf):
     for name in ("mps_vnor.py", "mps_vnor_boot.py"):
         shutil.copyfile(HERE / "qemu-boards" / name, port / "modules" / name)
     (port / "modules/_boot.py").write_text("from mps_vnor import mount\nmount()\n", encoding="utf-8")
+    # The ESP32 board manifest freezes an explicit module list; without
+    # this, _boot.py imports a module that is not in the firmware and
+    # the guest reaches the REPL with no filesystem.
+    manifests = [p for p in (port / "boards").rglob("manifest.py")
+                 if '"_boot.py"' in p.read_text(encoding="utf-8")]
+    if len(manifests) != 1:
+        raise SystemExit(f"Expected one ESP32 freeze manifest, found {manifests}")
+    replace(manifests[0], '"_boot.py",', '"_boot.py", "mps_vnor.py",')
 
 
 def main():
