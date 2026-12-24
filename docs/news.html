@@ -7,6 +7,16 @@
   <meta name="description" content="Product updates, board spotlights and MicroPython tips from MicroPython Studio.">
   <link rel="canonical" href="https://niwantha33.github.io/micropython-studio/news.html">
   <link rel="stylesheet" href="./site-docs.css">
+  <style>
+    .news-intro { max-width: 720px; }
+    .news-list { display: grid; gap: 22px; max-width: 900px; }
+    .news-card { background: #15171c; border: 1px solid #303640; border-radius: 16px; padding: clamp(24px, 4vw, 40px); }
+    .news-card h2 { margin: 12px 0; font-size: clamp(1.5rem, 3vw, 2.2rem); }
+    .news-card p { max-width: 68ch; line-height: 1.7; }
+    .news-card .eyebrow { color: #a9caff; }
+    .news-card a { color: #a9caff; text-decoration: underline; text-underline-offset: 4px; }
+    .news-card + .news-card { margin-top: 0; }
+  </style>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -17,18 +27,18 @@
     </nav>
   </div></header>
   <main id="main">
-    <section class="hero"><div class="container">
+    <section class="hero"><div class="container news-intro">
       <div class="eyebrow">MicroPython Studio</div>
       <h1>News and updates.</h1>
       <p class="lead">Product updates, board spotlights and practical MicroPython tips.</p>
     </div></section>
-    <section class="content"><div class="container">
-      <article id="studio-news-2026-12">
+    <section class="content"><div class="container news-list">
+      <article class="news-card" id="studio-news-2026-12">
         <p class="eyebrow"><time datetime="2026-12-22">22 December 2026</time> · Studio news</p>
         <h2>Welcome to Studio Announcements</h2>
         <p>Find product updates, new supported boards and practical MicroPython tips here. Open Announcement Center anytime from Studio’s Feature Menu.</p>
       </article>
-      <article id="board-spotlight-pico2">
+      <article class="news-card" id="board-spotlight-pico2">
         <p class="eyebrow"><time datetime="2026-12-22">22 December 2026</time> · Board spotlight</p>
         <h2>Raspberry Pi Pico 2</h2>
         <p>Explore the RP2350 and try the Pico 2 simulator in MicroPython Studio.</p>
