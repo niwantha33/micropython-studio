@@ -39,4 +39,14 @@ function fastForwardIdle(chip) {
     return true;
 }
 
-module.exports = { fastForwardIdle, coresWaiting, MAX_FAST_FORWARD_NANOS };
+// Host CPU cap: the bridge used to run 50k guest steps then setImmediate,
+// i.e. 100% of one host core forever while the simulator was open, even at
+// an idle REPL that busy-polls USB instead of WFI (fan/heat, 25 Dec 2026).
+// Yield at least as long as the slice took (<=~50% of one core), and much
+// longer when the guest has produced/consumed nothing recently (idle REPL).
+function hostYieldMs(sliceMs, idleMs) {
+    if (idleMs >= 1000) return 50;
+    return Math.min(16, Math.max(1, Math.round(sliceMs)));
+}
+
+module.exports = { fastForwardIdle, coresWaiting, hostYieldMs, MAX_FAST_FORWARD_NANOS };

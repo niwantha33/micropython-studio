@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { fastForwardIdle, MAX_FAST_FORWARD_NANOS } = require('../src/picoIdleFastForward');
+const { fastForwardIdle, hostYieldMs, MAX_FAST_FORWARD_NANOS } = require('../src/picoIdleFastForward');
 
 function fakeChip(overrides = {}) {
     const chip = {
@@ -61,5 +61,17 @@ suite('Pico simulator idle fast-forward', () => {
         const chip = fakeChip();
         chip.clock.nanosToNextAlarm = 0;
         assert.equal(fastForwardIdle(chip), false);
+    });
+});
+
+suite('Pico simulator host CPU cap', () => {
+    test('active guest yields about as long as it ran, bounded', () => {
+        assert.equal(hostYieldMs(0, 0), 1);
+        assert.equal(hostYieldMs(8, 0), 8);
+        assert.equal(hostYieldMs(500, 0), 16);
+    });
+    test('idle REPL yields long instead of spinning a host core', () => {
+        assert.equal(hostYieldMs(8, 1000), 50);
+        assert.equal(hostYieldMs(8, 60000), 50);
     });
 });
