@@ -105,7 +105,7 @@ suite('Announcement Center publish feed', () => {
             [{...m,id:'../oops'}],[m,m],[{...m,kind:'html'}],[{...m,enabled:'true'}],
             [{...m,title:'a\nline'}],[{...m,body:'a'.repeat(651)}],[{...m,priority:101}],
             [{...m,startsAt:'2026-02-30T00:00:00Z'}],[{...m,startsAt:'2028-01-01T00:00:00Z'}],
-            [{...m,link:{label:'Click',url:'command:evil'}}],[{...m,link:{label:'Click',url:'https://admin@host.example/'}}],
+            [{...m,link:{label:'Click',url:'command:evil'}}],[{...m,link:{label:'Click',url:'https://admin@example.com/'}}],
             [{...m,link:{label:'Click',url:'https://127.0.0.1/'} }],
             [{...m,link:{label:'Click',url:'https://server.local/'}}],
             [{...b,image:{...b.image,file:'images/../../secret.png'}}],
