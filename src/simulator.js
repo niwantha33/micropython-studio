@@ -409,7 +409,10 @@ async function launch(session, context, outputChannel, onConnect, targetId) {
         checkSession(session);
     }
     if (target.backend === 'qemu-arm') {
+        // -icount sleep=on: without it QEMU busy-spins a host core while the
+        // guest REPL polls UART (fan/heat with VS Code open, 25 Dec 2026).
         args = ['-machine', target.id, '-cpu', target.cpu, '-kernel', firmwarePath,
+            '-icount', 'shift=auto,sleep=on',
             '-serial', 'tcp:127.0.0.1:4444,server,nowait', '-nographic', '-monitor', 'null',
             '-semihosting-config', 'enable=off'];
     } else if (target.backend.startsWith('rp')) {

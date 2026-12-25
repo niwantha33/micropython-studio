@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const { parentPort } = require('worker_threads');
 const { RP2040, RP2350, USBCDC } = require('./vendor/rp2350js.cjs');
 const { attachPersistentFlash, discardPico2Uf2Padding } = require('./picoFlash');
-const { fastForwardIdle, coresWaiting } = require('./picoIdleFastForward');
+const { fastForwardIdle, coresWaiting, hostYieldMs } = require('./picoIdleFastForward');
 const [target, firmware, storageRoot, firmwareHash] = process.argv.slice(2);
 if (!['rp2040', 'rp2350'].includes(target) || !firmware || !storageRoot || !firmwareHash) process.exit(2);
 const image = fs.readFileSync(firmware);
@@ -34,6 +34,7 @@ let disk;
 let running = true;
 let consoleBytes = 0;
 let nextBootReport = Date.now() + 10000;
+let lastActivity = Date.now();
 cdc.onDeviceConnected = () => {
     ready = true;
     if (target === 'rp2350') console.error('Pico 2 USB CDC enumerated');
@@ -43,6 +44,7 @@ cdc.onDeviceConnected = () => {
 cdc.onSerialData = (bytes, length) => {
     const data = Buffer.from(bytes.subarray(0, length));
     consoleBytes += data.length;
+    lastActivity = Date.now();
     if (!firstClientAttached) {
         bootOutput = Buffer.concat([bootOutput, data]).subarray(-65536);
         if (!bootPromptSeen && bootOutput.includes('>>> ')) {
@@ -84,6 +86,7 @@ const server = net.createServer(socket => {
         bootOutput = Buffer.alloc(0);
     }
     socket.on('data', bytes => {
+        lastActivity = Date.now();
         if (!ready) {
             if (pending.length + bytes.length > 4096) { socket.destroy(); return; }
             pending.push(...bytes);
@@ -127,6 +130,7 @@ function step() {
         for (const byte of pending) cdc.sendSerialByte(byte);
         pending = [];
     }
+    const sliceStart = Date.now();
     try {
         for (let i = 0; i < 50000 && !blocked; i++) {
             // Guest idle (time.sleep/WFI): jump the clock to the next alarm
@@ -148,5 +152,5 @@ function step() {
     // Still waiting after a fast-forward slice: yield briefly instead of
     // spinning a host core while guest time advances in bounded slices.
     if (coresWaiting(chip)) setTimeout(step, 10);
-    else setImmediate(step);
+    else setTimeout(step, hostYieldMs(Date.now() - sliceStart, Date.now() - lastActivity));
 }
