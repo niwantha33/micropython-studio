@@ -1,0 +1,74 @@
+name: Announcement Center qualification
+on:
+  push:
+    branches: [feature/announcement-center, announcement-publish]
+    paths:
+      - 'publish/announcements/**'
+      - 'src/announcement*.js'
+      - 'src/extension.js'
+      - 'src/connectionManager.js'
+      - 'src/featureMenuModel.js'
+      - 'src/studioActions.js'
+      - 'scripts/validate-announcements.cjs'
+      - 'test/announcementCenter.test.js'
+      - 'test/extension.test.js'
+      - 'test/serialForegroundDebug.test.js'
+      - 'test/runTest.js'
+      - 'test/qualification/features.json'
+      - 'package.json'
+      - '.github/workflows/announcement-center-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: announcements-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  publish-feed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate all three content types and their exact published-folder images
+        run: node scripts/validate-announcements.cjs
+      - name: Verify the live GitHub publish folder through the production downloader
+        shell: bash
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if node scripts/validate-announcements.cjs --remote; then exit 0; fi
+            sleep 4
+          done
+          exit 1
+  studio:
+    if: github.ref == 'refs/heads/feature/announcement-center'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - name: Announcement feed, interactions and feature discovery
+        run: npx mocha --ui tdd test/announcementCenter.test.js test/featureHub.test.js
+      - name: Clean host qualification
+        run: npm run qualify -- --quick --require-clean
+      - name: Actual Windows VS Code extension-host suite
+        if: runner.os == 'Windows'
+        run: node test/runTest.js
+      - name: Actual Linux VS Code extension-host suite
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/runTest.js

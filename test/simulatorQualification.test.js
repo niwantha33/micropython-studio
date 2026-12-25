@@ -15,13 +15,19 @@ suite('Simulator qualification safety boundary', () => {
             await action(dir, manifest);
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
-    test('shipped 2.8.0 manifest blocks simulator startup without device or binary access', async () => {
+    test('shipped manifest either fails closed or requires approved executable and firmware hashes', async () => {
         const context = { extensionPath: path.resolve(__dirname, '..') };
         const manifest = require('../resource/simulator-manifest.json');
-        assert.strictEqual(manifest.enabled, false);
-        await assert.rejects(startSimulator(context, {
-            appendLine() { throw Error('Launch must not be attempted'); }
-        }, () => { throw Error('Must not connect'); }), /disabled/);
+        if (manifest.enabled === true) {
+            const assets = loadVerifiedManifest(context);
+            assert.match(assets.qemu.sha256, /^[a-f0-9]{64}$/i);
+            assert.match(assets.qemu.executableSha256, /^[a-f0-9]{64}$/i);
+            assert.match(assets.firmware.sha256, /^[a-f0-9]{64}$/i);
+        } else {
+            await assert.rejects(startSimulator(context, {
+                appendLine() { throw Error('Launch must not be attempted'); }
+            }, () => { throw Error('Must not connect'); }), /disabled/);
+        }
     });
     test('disabled or missing manifest prevents launch before any binary access', async () => {
         await fixture(async (dir, manifest) => {
@@ -45,6 +51,34 @@ suite('Simulator qualification safety boundary', () => {
             assert.throws(() => loadVerifiedManifest({ extensionPath: dir }), /executable checksum/);
             manifest(value(good));
             assert.deepStrictEqual(loadVerifiedManifest({ extensionPath: dir }), { qemu: good, firmware });
+        });
+    });
+    test('native C6 requires its isolated pinned runtime and exact source patch', async () => {
+        await fixture(async (dir, manifest) => {
+            const context = { extensionPath:dir };
+            const c6 = require('../resource/simulator-manifest.json').targets.esp32c6;
+            const qemu = {
+                url:'https://github.com/example/assets/releases/download/v1/c6.zip',
+                sha256:'a'.repeat(64), executableSha256:'b'.repeat(64),
+                archiveType:'zip', arch:process.arch, qualification:'qualified',
+                packagePath:'qemu-c6/bin/qemu-system-riscv32' + (process.platform === 'win32' ? '.exe' : ''),
+                sourceCommit:'093b0c343e5457f16ead57d89cf2a75361cf3acf',
+                patchSha256:'bc152fd021b1db101eab982e8260810261954ade4c7c1e9c1f311708badbadaf'
+            };
+            const value = asset => ({
+                enabled:true, targets:{esp32c6:{...c6, qualification:'qualified'}},
+                backends:{'qemu-riscv32-c6':{[process.platform]:asset}}
+            });
+            manifest(value(qemu));
+            assert.deepStrictEqual(loadVerifiedManifest(context,'esp32c6').qemu,qemu);
+            for (const asset of [
+                {...qemu,patchSha256:'c'.repeat(64)},
+                {...qemu,sourceCommit:'old'},
+                {...qemu,packagePath:qemu.packagePath.replace('qemu-c6','qemu')}
+            ]) {
+                manifest(value(asset));
+                assert.throws(() => loadVerifiedManifest(context,'esp32c6'), /runtime package or source revision/);
+            }
         });
     });
     test('complete artifact hash accepts exact bytes and rejects changes', async () => {
@@ -79,7 +113,7 @@ suite('Simulator lifecycle regression SIM-01–SIM-07', () => {
         fs.mkdirSync(path.join(bin, 'qemu'), { recursive: true });
         fs.mkdirSync(path.join(dir, 'resource'));
         fs.writeFileSync(path.join(bin, 'qemu', process.platform === 'win32' ? 'qemu-system-arm.exe' : 'qemu-system-arm'), 'qemu');
-        fs.writeFileSync(path.join(bin, 'qemu_firmware.elf'), 'firmware');
+        fs.writeFileSync(path.join(bin, 'firmware-' + hash('firmware') + '.elf'), 'firmware');
         const url = 'https://github.com/example/assets/releases/download/v1/asset';
         manifest.platforms[process.platform] = { url, sha256: hash('archive'), executableSha256: hash('qemu') };
         manifest.firmware = { url, sha256: hash('firmware') };
@@ -97,11 +131,12 @@ suite('Simulator lifecycle regression SIM-01–SIM-07', () => {
                 server.close = callback => queueMicrotask(() => callback());
                 return server;
             } };
-            if (name === './environmentUse') return { spawn() {
+            if (name === './environmentUse') return { spawn(_command, args) {
                 const child = new EventEmitter();
                 child.stdout = new EventEmitter();
                 child.stderr = new EventEmitter();
                 child.kills = [];
+                child.args = args;
                 child.kill = signal => { child.kills.push(signal || 'SIGTERM'); return true; };
                 child.close = () => { occupied = false; child.emit('close', 0); };
                 children.push(child);
@@ -143,6 +178,8 @@ suite('Simulator lifecycle regression SIM-01–SIM-07', () => {
             assert.strictEqual(await h.start(), false);
             assert.strictEqual(await first, true);
             const child = h.children[0];
+            assert.equal(child.args[child.args.indexOf('-semihosting-config') + 1], 'enable=off');
+            assert.ok(!child.args.includes('-semihosting'));
             child.stdout.emit('data', 'A');
             const stop = h.stopSimulator();
             assert.strictEqual(h.stopSimulator(), stop);

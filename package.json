@@ -2,7 +2,7 @@
   "name": "micropython-studio",
   "displayName": "MicroPython Studio — Pico, ESP32 & CircuitPython IDE",
   "description": "Develop, run, upload and debug MicroPython and CircuitPython in VS Code. Raspberry Pi Pico, Pico W, Pico 2, Pico 2 W, ESP32, serial REPL and device file tools.",
-  "version": "2.8.2",
+  "version": "2.9.0",
   "publisher": "niwantha33",
   "license": "MIT",
   "author": {
@@ -75,7 +75,7 @@
           {
             "id": "project",
             "title": "Create or open a project",
-            "description": "[Create New Project](command:micropython-ide.createNewProject) or [Open Existing Project](command:micropython-ide.openExistingProjectFolder). Choose the exact board and REPL/upload port, or Continue offline to create local files without a board. QEMU is disabled in 2.8.0 pending verified assets.",
+            "description": "[Create New Project](command:micropython-ide.createNewProject) or [Open Existing Project](command:micropython-ide.openExistingProjectFolder). Choose the exact board and REPL/upload port, or Continue offline to create local files without a board. Start QEMU separately on a qualified host for generic MicroPython scripts.",
             "media": {
               "markdown": "resource/onboarding/project.md"
             }
@@ -131,6 +131,18 @@
           "default": "compact",
           "scope": "window",
           "description": "Compact keeps the Studio launcher and core Run/Debug controls in the status bar. Full restores the additional legacy status-bar shortcuts; all features remain available in the Studio sidebar."
+        },
+        "micropython-ide.announcements.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Show one Studio announcement when Studio activates in a trusted, idle window. Reads public content from the Studio GitHub publish branch; no telemetry. Turn off to prevent automatic announcement requests and displays."
+        },
+        "micropython-ide.announcements.showSponsors": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Opt in to clearly labelled sponsored announcements. Off by default. The publisher cannot change this setting; sponsor images are only fetched after consent."
         }
       }
     },
@@ -160,6 +172,14 @@
         }
       ],
       "micropython-ide-launch": [
+        {
+          "id": "micropython-ide-announcement-center",
+          "type": "webview",
+          "name": "Announcement Center",
+          "icon": "$(megaphone)",
+          "when": "micropythonStudio.announcementVisible",
+          "visibility": "visible"
+        },
         {
           "id": "micropython-ide-quick-actions",
           "name": "Quick Actions",
@@ -437,10 +457,20 @@
         "icon": "$(new-folder)"
       },
       {
+        "command": "micropython-ide.selectSimulatorTarget",
+        "title": "MicroPython: Select Simulator Target",
+        "category": "MicroPython Studio"
+      },
+      {
         "command": "micropython-ide.startSimulator",
         "title": "MicroPython: Start Emulated Simulator",
         "category": "MicroPython Studio",
         "icon": "$(play-circle)"
+      },
+      {
+        "command": "micropython-ide.openSimulatorBoard",
+        "title": "MicroPython: Show Simulator Board",
+        "category": "MicroPython Studio"
       },
       {
         "command": "micropython-ide.stopSimulator",
@@ -592,6 +622,18 @@
         "title": "MicroPython: Open Studio Settings",
         "category": "MicroPython Studio",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "micropython-ide.openAnnouncementCenter",
+        "title": "MicroPython: Open Announcement Center",
+        "category": "MicroPython Studio",
+        "icon": "$(megaphone)"
+      },
+      {
+        "command": "micropython-ide.dismissAnnouncementCenter",
+        "title": "MicroPython: Dismiss Announcement Center",
+        "category": "MicroPython Studio",
+        "icon": "$(close)"
       },
       {
         "command": "micropython-ide.openStudioHelp",

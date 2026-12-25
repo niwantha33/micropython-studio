@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const virtualFiles = require('./simulatorFileSession');
 const { createVerifiedBackup, validPath, uidDigest, MAX_BYTES, MAX_ENTRIES } = require('./firmwareBackup');
 const { parseRuntime, runtimeMatchesBoard, PROBE } = require('./firmwareRuntime');
 
@@ -64,7 +65,7 @@ async function request(connection, op, remote, offset, deviceId, guard) {
     try { response = JSON.parse(rows[0].slice(tag.length)); }
     catch (_) { throw new Error('Invalid snapshot acknowledgement'); }
     if (!Array.isArray(response) || response.length !== 2 ||
-        uidDigest(response[0]) !== deviceId) throw new Error('Different physical MCU detected');
+        uidDigest(response[0], Boolean(virtualFiles.diskFor(connection.portName))) !== deviceId) throw new Error('Different physical MCU detected');
     return response[1];
 }
 
@@ -130,17 +131,20 @@ async function readSnapshot(read, guard) {
 
 async function backupConnectedMcu({connection,root,guard,intentKind='manual-filesystem-backup'}) {
     guard();
+    const disk = virtualFiles.diskFor(connection.portName);
     let identity;
     try {
         const result = await connection.runCodeSilently(PROBE,45);
         if (!result || (result.stderr && result.stderr.trim())) throw new Error('runtime probe failed');
-        identity = parseRuntime(result.stdout);
+        identity = parseRuntime(result.stdout, { allowVirtualUid: Boolean(disk) });
     } catch (_) { throw new Error('Could not verify MicroPython runtime identity'); }
     guard();
-    const board = BOARDS.find(id => runtimeMatchesBoard(identity,id));
-    if (!board) throw new Error('Full snapshot currently supports Pico family, ESP32-C3 and ESP32-S3 MicroPython runtimes');
+    const diskBoard = disk && ({rp2040: 'RPI_PICO', rp2350: 'RPI_PICO2'}[disk.target] || disk.target);
+    const board = disk ? (runtimeMatchesBoard(identity, diskBoard) ? diskBoard : null) : BOARDS.find(id => runtimeMatchesBoard(identity,id));
+    if (!board) throw new Error('Full snapshot requires a verified supported board or simulator runtime');
     return createVerifiedBackup({root,before:identity,board,
-        intent:{kind:intentKind,scope:'visible-root-filesystem',transport:'existing-usb-daemon'},
+        intent:{kind:intentKind,scope:'visible-root-filesystem',transport:disk?'owned-simulator-daemon':'existing-usb-daemon',
+            ...(disk ? {virtualDisk:disk.diskId} : {})},
         guard,readSnapshot:()=>readSnapshot((op,remote,offset)=>
             request(connection,op,remote,offset,identity.deviceId,guard),guard)});
 }

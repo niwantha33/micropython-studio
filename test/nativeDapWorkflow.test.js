@@ -212,6 +212,8 @@ suite('Native DAP workflow and real target scopes', () => {
             let confirm;
             const sandbox = {
                 gRemoteDevicePort: 'COM29', currentRunPolicy: () => ({ shell: true }),
+                virtualFiles: require('../src/simulatorFileSession'),
+                deviceFileTreeView: undefined,
                 samePort: (a, b) => a === b, context: {},
                 wsQueue: { pending: mode === 'busy' ? 1 : 0 },
                 connectionManager: {

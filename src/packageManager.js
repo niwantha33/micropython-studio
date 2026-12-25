@@ -8,7 +8,8 @@ function installing(task) {
 }
 const https = require('https');
 const path = require('path');
-const { execFile } = require('./environmentUse');
+const virtualFiles = require('./simulatorFileSession');
+const { installSimulatorPackage } = require('./simulatorPackage');
 const { getDeviceSecret } = require('./deviceSecrets');
 const { getVenvPythonPathFolder, getVenvPythonPath, redactDevicePort } = require('./commonFxn');
 const wsQueue = require('./wsQueue');
@@ -77,6 +78,7 @@ async function openPackageManager(context, currentDevicePort, runProcess, isXBee
         return;
     }
 
+    const initialDisk = virtualFiles.diskFor(currentDevicePort);
     try {
         // Show busy indicator while fetching
         const [standardPackages, xbeePackages] = await vscode.window.withProgress({
@@ -98,7 +100,7 @@ async function openPackageManager(context, currentDevicePort, runProcess, isXBee
 
         // Map list to QuickPick items
         const items = [
-            ...xbeePackages.map(pkg => ({
+            ...(initialDisk ? [] : xbeePackages).map(pkg => ({
                 label: `$(package) ${pkg.name}`,
                 description: `[XBee] Official`,
                 detail: pkg.description,
@@ -147,10 +149,19 @@ async function openPackageManager(context, currentDevicePort, runProcess, isXBee
                 'Package install', selected.pkgName + ' → ' + destPath);
             try {
                 if (typeof protect !== 'function') throw new Error('Verified backup gate unavailable; package installation blocked.');
-                const result=await protect(currentDevicePort,{kind:'package'},async deviceId=>{
-                    const code=await installing(() => waitForProcess(runProcess,venvPython,[...mipArgs,'--expected-device-id',deviceId]));
-                    assertSuccessfulExit(code, 'Package ' + selected.pkgName);
-                });
+                let result;
+                if (initialDisk) {
+                    result = await installing(() => installSimulatorPackage({
+                        python: venvPython, extensionPath: context.extensionPath,
+                        packageName: selected.pkgName, port: currentDevicePort,
+                        disk: initialDisk, protect
+                    }));
+                } else {
+                    result=await protect(currentDevicePort,{kind:'package'},async deviceId=>{
+                        const code=await installing(() => waitForProcess(runProcess,venvPython,[...mipArgs,'--expected-device-id',deviceId]));
+                        assertSuccessfulExit(code, 'Package ' + selected.pkgName);
+                    });
+                }
                 if (result.status==='cancelled') {
                     operation.cancel('Backup or package installation not confirmed.');
                     return;

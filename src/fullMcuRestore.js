@@ -1,4 +1,5 @@
 'use strict';
+const virtualFiles = require('./simulatorFileSession');
 
 const crypto=require('crypto');
 const fs=require('fs');
@@ -13,7 +14,7 @@ const matches=(a,b)=>Boolean(a&&b&&a.type===b.type&&(a.type==='directory'||a.sha
 
 function planRestore(source,current,selected=null) {
     validateRecord(source); validateRecord(current);
-    if(source.deviceId!==current.deviceId||source.board!==current.board) throw Error('Restore requires the original physical MCU and board');
+    if(source.deviceId!==current.deviceId||source.board!==current.board||source.intent?.virtualDisk!==current.intent?.virtualDisk) throw Error('Restore requires the original physical MCU and board');
     if([...source.entries,...current.entries].some(e=>recoveryName.test(e.path))) throw Error('Unresolved MCU staging files; inspect recovery artifacts before restore');
     const original=new Map(current.entries.map(e=>[e.path,e]));
     const target=new Map(source.entries.map(e=>[e.path,e]));
@@ -148,7 +149,7 @@ async function mutate(connection,op,entry,prior,token,deviceId,guard,offset=0,he
     guard();
     if(!result||result.stderr?.trim()) throw Error('Restore operation unconfirmed; inspect MCU before retrying');
     const lines=String(result.stdout||'').split(/\r?\n/).filter(l=>l.startsWith(tag));
-    if(lines.length!==1||uidDigest(lines[0].slice(tag.length))!==deviceId) throw Error('Restore acknowledgement or identity mismatch');
+    if(lines.length!==1||uidDigest(lines[0].slice(tag.length), Boolean(virtualFiles.diskFor(connection.portName)))!==deviceId) throw Error('Restore acknowledgement or identity mismatch');
 }
 
 async function journal(folder,name,data){

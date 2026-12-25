@@ -46,6 +46,17 @@ class QualificationReportTests(unittest.TestCase):
             }), r"C:\Custom\python.exe")
             run.assert_not_called()
 
+    def test_simulator_python_prefers_studio_venv_and_respects_override(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(runner.Path, "home", return_value=Path(home)):
+            venv = Path(home) / ".micropython-studio" / ".venv" / "bin" / "python"
+            self.assertEqual(runner.simulator_python("/usr/bin/python3", "linux", {}), "/usr/bin/python3")
+            venv.parent.mkdir(parents=True)
+            venv.touch()
+            self.assertEqual(runner.simulator_python("/usr/bin/python3", "linux", {}), str(venv))
+            self.assertEqual(runner.simulator_python("/usr/bin/python3", "linux", {
+                "MPS_QUALIFY_PYTHON": "/custom/python"
+            }), "/custom/python")
+
     def test_qualification_python_store_alias_requires_same_identity(self):
         executable = r"C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_fixture\python3.13.exe"
         local = r"C:\Users\user\AppData\Local"

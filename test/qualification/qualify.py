@@ -69,6 +69,12 @@ def run_job(name, argv, timeout=300, env=None):
         status, log = "ERROR", str(error)
         failure_kind = "LAUNCH_ERROR"
     print(f"{name}: {status}", flush=True)
+    if status != "PASS" and name != "VS Code suite":
+        # CI logs are otherwise name-only: the captured job log is the only
+        # evidence of which target/assertion failed. VS Code suite output
+        # stays withheld under the safe-diagnostics policy below.
+        for line in log.splitlines()[-30:]:
+            print(f"  [{name}] {line}", flush=True)
     return {"name": name, "status": status, "seconds": round(time.monotonic()-start, 3),
             "log": log, "failure_kind": failure_kind}
 
@@ -294,6 +300,31 @@ def qualification_python(executable, platform, environ):
     return executable
 
 
+def simulator_python(executable, platform, environ):
+    """Use the Studio environment for the live daemon when available."""
+    if environ.get("MPS_QUALIFY_PYTHON"):
+        return environ["MPS_QUALIFY_PYTHON"]
+    venv = Path.home() / ".micropython-studio" / ".venv"
+    studio_python = venv / ("Scripts/python.exe" if platform == "win32" else "bin/python")
+    if studio_python.is_file():
+        return str(studio_python)
+    return qualification_python(executable, platform, environ)
+
+
+def ensure_simulator_deps(python):
+    """CI installs requirements only as a dry-run, so live QEMU failed fast
+    on missing pyserial/mpremote. Install the pinned pair into the chosen
+    qualification Python when absent; no-op when already present."""
+    probe = subprocess.run([python, "-I", "-c", "import serial, mpremote"],
+                           capture_output=True, timeout=30)
+    if probe.returncode == 0:
+        return python
+    subprocess.run([python, "-m", "pip", "install", "--quiet",
+                    "pyserial==3.5", "mpremote==1.29.0"],
+                   check=False, timeout=600)
+    return python
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true")
@@ -331,6 +362,11 @@ def main():
     command_rows = []
     desktop_rows = desktop_workflow_evidence([])
     if not args.quick:
+        # v2.9.0 is the QEMU release candidate. A disabled or absent manifest
+        # must fail this release gate; mocked lifecycle evidence is not enough.
+        results["Live QEMU qualification"] = run_job("Live QEMU qualification",
+            ["node", "test/qualification/simulator-matrix.cjs"], timeout=3900,
+            env=dict(os.environ, MPS_QUALIFY_PYTHON=ensure_simulator_deps(simulator_python(sys.executable, sys.platform, os.environ))))
         # npm test invokes lint and the real VS Code extension host.
         # npm is a .cmd on Windows; use the Node CLI path supplied by npm,
         # avoiding shell interpolation of user-controlled strings.
@@ -436,3 +472,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

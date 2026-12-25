@@ -1,0 +1,170 @@
+name: ESP32-C6 native simulator candidate
+on:
+  push:
+    branches: [feature/esp32c6-simulator]
+    paths:
+      - '.github/workflows/esp32c6-simulator-candidate.yml'
+      - '.gitattributes'
+      - 'scripts/qemu-c6/**'
+      - 'src/**'
+      - 'resource/simulator-manifest.json'
+      - 'test/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: esp32c6-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        name: Build patched native QEMU for Linux
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config python3-venv libglib2.0-dev libpixman-1-dev libfdt-dev libgcrypt20-dev
+          python3 -m venv "$RUNNER_TEMP/c6-build-venv"
+          source "$RUNNER_TEMP/c6-build-venv/bin/activate"
+          python -m pip install meson==1.13.0 ninja
+          bash scripts/qemu-c6/build.sh "$GITHUB_WORKSPACE/.c6-candidate"
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-pixman
+            mingw-w64-ucrt-x86_64-dtc
+            mingw-w64-ucrt-x86_64-libgcrypt
+      - if: runner.os == 'Windows'
+        name: Build patched native QEMU for Windows
+        shell: msys2 {0}
+        run: bash scripts/qemu-c6/build.sh "$PWD/.c6-candidate"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pyserial==3.5 mpremote==1.29.0
+      - run: npm ci
+      - name: C6 isolation, persistent flash and package guard tests
+        run: npx mocha --ui tdd test/simulatorTargets.test.js test/simulatorStorage.test.js test/firmwareRuntime.test.js test/simulatorPackage.test.js
+      - name: Real C6 REPL, protected files, official package and lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$PWD/.c6-candidate"
+          curl --fail --location --retry 3 https://micropython.org/resources/firmware/ESP32_GENERIC_C6-20260824-v1.29.0.bin -o "$candidate/ESP32_GENERIC_C6.bin"
+          archive="$(find "$candidate" -maxdepth 1 -name 'qemu-c6-*-x64.zip' -print)"
+          test -f "$archive"
+          export MPS_QEMU_TARGET=esp32c6 MPS_QUALIFY_PYTHON=python
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export MPS_SIMULATOR_ASSETS="$(cygpath -w "$candidate")"
+            export MPS_ESP_C6_QUALIFY_ARCHIVE="$(cygpath -w "$archive")"
+          else
+            export MPS_SIMULATOR_ASSETS="$candidate" MPS_ESP_C6_QUALIFY_ARCHIVE="$archive"
+          fi
+          node test/qualification/simulator-live.cjs "$candidate/candidate-manifest.json" | tee "$candidate/live-results.txt"
+      - name: Preserve exactly tested binary and corresponding source
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32c6-qualified-${{ runner.os }}-x64
+          path: |
+            .c6-candidate/qemu-c6-*-x64.zip
+            .c6-candidate/qemu-c6-*-source.tar.gz
+            .c6-candidate/candidate-manifest.json
+            .c6-candidate/live-results.txt
+          if-no-files-found: error
+          include-hidden-files: true
+  publish-runtime:
+    needs: qualify
+    if: github.ref == 'refs/heads/feature/esp32c6-simulator'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: esp32c6-qualified-*
+          path: runtime
+      - name: Verify both qualified archives and publish runtime-only prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="esp32c6-qemu-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          python scripts/qemu-c6/activate.py runtime "$tag" activated-manifest.json
+          gh release create "$tag" runtime/*/qemu-c6-*-x64.zip runtime/*/qemu-c6-*-source.tar.gz activated-manifest.json \
+            --target "$GITHUB_SHA" --prerelease --title "ESP32-C6 QEMU runtime $GITHUB_RUN_ID" \
+            --notes "Runtime dependency only, not a MicroPython Studio extension release. Independently qualified Linux/Windows x64 assets and corresponding patched source. No Wi-Fi, Bluetooth or 802.15.4 emulation qualification."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c6-activation-manifest
+          path: activated-manifest.json
+  cold-download:
+    needs: publish-runtime
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: c6-activation-manifest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pyserial==3.5 mpremote==1.29.0
+      - name: Production cold download, upload, package installation and reconnect
+        shell: bash
+        env:
+          MPS_QEMU_TARGET: esp32c6
+          MPS_QUALIFY_PYTHON: python
+        run: node test/qualification/simulator-live.cjs activated-manifest.json
+  enable:
+    needs: cold-download
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: c6-activation-manifest
+      - name: Enable C6 on exact qualified branch revision
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/feature/esp32c6-simulator | cut -f1)" = "$GITHUB_SHA"
+          cp activated-manifest.json resource/simulator-manifest.json
+          sed -i 's/Linux candidate passed; Windows and distribution pending/Qualified Linux and Windows x64; persistent device files/' README.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add resource/simulator-manifest.json README.md
+          git commit -m "Enable ESP32-C6 after verified runtime cold-download qualification"
+          git push origin HEAD:refs/heads/feature/esp32c6-simulator

@@ -146,6 +146,7 @@ def _usb_identity(port):
 class MpyDaemon:
     def __init__(self, port: str, baudrate: int = 115200, shared_serial=False):
         self.port = port
+        self.is_simulator = port == "tcp:127.0.0.1:4444"
         self.baudrate = baudrate
         self.shared_serial = shared_serial is True
         self._connected_identity = None
@@ -163,6 +164,9 @@ class MpyDaemon:
         # Reconnect can be requested from a normal terminal write while
         # holding this lock. Raw execution intentionally does NOT reconnect.
         self._lock = threading.RLock()
+        # Serialize physical REPL writes separately from long raw operations.
+        # Explicit Stop must never wait for a running program's raw lock.
+        self._tx_lock = threading.RLock()
         self._state_lock = threading.Lock()
         self._event_lock = threading.Lock()
         # A foreground MCU program runs on its own worker. The main stdin
@@ -246,6 +250,10 @@ class MpyDaemon:
                 return res
         return b""
 
+    def _write_serial(self, data):
+        with self._tx_lock:
+            return self.serial.write(data)
+
     def _paced_serial_write(self, data: bytes):
         if not self.serial or not self.serial.is_open:
             return
@@ -253,7 +261,7 @@ class MpyDaemon:
         for i in range(0, len(data), chunk_size):
             chunk = data[i:i + chunk_size]
             try:
-                self.serial.write(chunk)
+                self._write_serial(chunk)
             except OSError:
                 # A partial write may already have executed. Never replay it.
                 if self.running and not self.in_raw_repl and not self._foreground_active:
@@ -272,6 +280,9 @@ class MpyDaemon:
 
     def _open_passive_serial(self):
         """Do not pulse reset lines on native Espressif USB or shared serial."""
+        if self.is_simulator:
+            self.serial.open()
+            return
         self.serial.dtr = False
         self.serial.rts = False
         self.serial.open()
@@ -314,13 +325,13 @@ class MpyDaemon:
             raise TimeoutError(f"MCU did not return to idle REPL ({stage}, {count} bytes received); check running code or debugger pause")
 
         def interrupt_and_enter_raw():
-            self.serial.write(b'\x03')
+            self._write_serial(b'\x03')
             time.sleep(0.05)
-            self.serial.write(b'\x03')
+            self._write_serial(b'\x03')
             # The native USB controller may still be delivering the interrupt
             # and prompt. Match the backend's longer settling interval.
             time.sleep(0.2 if self.native_usb_jtag else 0.05)
-            self.serial.write(b'\r\x01')
+            self._write_serial(b'\r\x01')
             await_marker(b'raw REPL; CTRL-B to exit\r\n>', 'raw entry')
 
         self.serial.reset_input_buffer()
@@ -332,12 +343,12 @@ class MpyDaemon:
             # USB Serial/JTAG can already be in raw mode after an interrupted
             # session. Try the friendly-mode transition once; never send EOT
             # or reset the board. Keep the original COM owner throughout.
-            self.serial.write(b'\r\x02')
+            self._write_serial(b'\r\x02')
             time.sleep(0.1)
             self.serial.reset_input_buffer()
             interrupt_and_enter_raw()
 
-        self.serial.write(b'\r\x02')
+        self._write_serial(b'\r\x02')
         await_marker(b'>>> ', 'friendly entry')
         # The random token is split in the input expression, so even an echoed
         # command cannot match the expected output line. No imports, writes,
@@ -345,7 +356,7 @@ class MpyDaemon:
         token = "MPS_" + os.urandom(12).hex()
         mid = len(token) // 2
         command = ("print(" + repr(token[:mid]) + "+" + repr(token[mid:]) + ")\r").encode("ascii")
-        self.serial.write(command)
+        self._write_serial(command)
         return await_marker(b'\r\n' + token.encode("ascii") + b'\r\n>>> ', 'live REPL proof')
 
     def connect(self):
@@ -356,14 +367,22 @@ class MpyDaemon:
             sys.exit(1)
         try:
             # We explicitly disable DTR/RTS on connect to avoid unwanted reset
-            self.serial = serial.Serial()
-            self.serial.port = self.port
+            if self.is_simulator:
+                if self.shared_serial:
+                    raise ValueError("Simulator does not support shared USB debugging")
+                from simulatorSerial import SimulatorSerial
+                self.serial = SimulatorSerial()
+            else:
+                if self.port.lower().startswith("tcp:"):
+                    raise ValueError("Only the Studio simulator loopback port is supported")
+                self.serial = serial.Serial()
+                self.serial.port = self.port
             self.serial.baudrate = self.baudrate
             self.serial.timeout = 0.1
             self.serial.write_timeout = 1.0
             self.serial.exclusive = True
             
-            self._connected_identity = _usb_identity(self.port)
+            self._connected_identity = None if self.is_simulator else _usb_identity(self.port)
             self._open_passive_serial()
             initial_tail = self._initial_idle_repl() or b""
 
@@ -453,6 +472,14 @@ class MpyDaemon:
         """Tries to reopen the serial port after a transient disconnect (e.g. USB CDC reboot)."""
         if self.shared_serial:
             return False
+        if self.is_simulator:
+            self.running = False
+            self.send_event("transport_lost", {"message": "Simulator console disconnected. Restart the simulator or reopen Shell."})
+            try:
+                self.serial.close()
+            except OSError:
+                pass
+            return False
         with self._lock:
             # RX recovery may have been queued before a suspend took the lock.
             # Never reopen a COM port after handing it to a backend process.
@@ -532,7 +559,7 @@ class MpyDaemon:
 
     def enter_raw_repl(self):
         # Interrupt
-        self.serial.write(b'\r\x03\x03')
+        self._write_serial(b'\r\x03\x03')
         time.sleep(0.1)
         
         # The RX worker is the sole reader for all serial profiles. Clear
@@ -542,11 +569,11 @@ class MpyDaemon:
             self._read_buf = b""
 
         # Enter raw REPL
-        self.serial.write(b'\r\x01')
+        self._write_serial(b'\r\x01')
         self._read_until(b'raw REPL; CTRL-B to exit\r\n>')
 
     def exit_raw_repl(self):
-        self.serial.write(b'\r\x02')
+        self._write_serial(b'\r\x02')
         try:
             self._read_until(b'>>> ', timeout=2.0)
             return True
@@ -566,7 +593,7 @@ class MpyDaemon:
             if self._raw_payload_open:
                 # Raw-paste still expects source bytes. Force a syntax error
                 # before EOT so a partial user file is never executed.
-                self.serial.write(b'\x03\x04')
+                self._write_serial(b'\x03\x04')
                 try:
                     self._read_until(b'>', timeout=1.0)
                 except Exception:
@@ -589,7 +616,7 @@ class MpyDaemon:
         code_bytes = code.encode('utf-8')
         
         # Enter raw paste
-        self.serial.write(b'\x05A\x01')
+        self._write_serial(b'\x05A\x01')
         resp = self._read_until(b'R\x01', timeout=2.0)
         
         # Next 2 bytes are window size
@@ -973,6 +1000,7 @@ class MpyDaemon:
             # lost before the foreground worker enters its execution phase.
             if self._foreground_active and not self._foreground_executing:
                 self._foreground_interrupt = True
+        needs_fresh_prompt = ensure_prompt and not self.in_raw_repl and not self._foreground_active
         self._terminal_input_buffer = b''
         self._cancel_upload.set()
         if self._raw_uploading:
@@ -982,13 +1010,57 @@ class MpyDaemon:
         # MicroPython may need a second Ctrl+C to cancel nested asyncio tasks
         # and return to the friendly prompt. Neither byte is a soft reset.
         # Never acquire the raw-operation lock here; it may be held by a loop.
-        self.serial.write(b'\x03')
-        time.sleep(0.05)
-        self.serial.write(b'\x03')
-        if ensure_prompt and not self.in_raw_repl and not self._foreground_active:
-            # An idle friendly REPL must produce a fresh prompt even if the
-            # first Ctrl+C was handled before the host attached its observer.
-            self.serial.write(b'\r')
+        # USB CDC can temporarily reject a write while the MCU is producing
+        # output. Retry only the interrupt byte, never arbitrary user input,
+        # and keep the same connection and the RX worker alive.
+        port = self.serial
+        delivered = 0
+        last_timeout = None
+        for attempt in range(3):
+            with self._tx_lock:
+                if self.serial is not port or not port.is_open or self.suspended:
+                    raise OSError('REPL connection changed during Stop')
+                if self._raw_uploading:
+                    return  # The upload worker owns cancellation of this payload.
+                try:
+                    if port.write(b'\x03') != 1:
+                        raise serial.SerialTimeoutException('Incomplete Ctrl+C write')
+                    delivered += 1
+                    if delivered == 2:
+                        break
+                except serial.SerialTimeoutException as error:
+                    last_timeout = error
+                    # On Windows the serial driver may retain blocked TX data.
+                    # Explicit Stop cancels that unsent input. Purge only TX,
+                    # never RX, and never purge a raw upload or multiplexed link.
+                    if (not delivered and attempt < 2 and sys.platform == "win32"
+                            and not self.shared_serial and not self.is_simulator
+                            and not self._raw_uploading and not self.suspended
+                            and self.serial is port and port.is_open):
+                        purge = getattr(port, "reset_output_buffer", None)
+                        if callable(purge):
+                            try:
+                                purge()
+                            except OSError:
+                                pass  # Retry remains bounded; no reset/reopen.
+            if attempt < 2:
+                time.sleep(0.05 if last_timeout is None else 0.1)
+        if not delivered:
+            raise OSError('Ctrl+C write timed out; MCU stop not confirmed. Check the USB connection and retry Stop.') from last_timeout
+        # One byte may already have interrupted the program even if a second
+        # write timed out. The host must still verify the live idle REPL.
+        if needs_fresh_prompt and not self.in_raw_repl and not self._foreground_active:
+            # Request a fresh prompt only on a session that was already idle.
+            # A timeout here must not discard the delivered interrupt; the
+            # host's independent prompt observer still decides success.
+            with self._tx_lock:
+                if self.serial is not port or not port.is_open or self.suspended:
+                    raise OSError('REPL connection changed during Stop')
+                if not self._raw_uploading:
+                    try:
+                        port.write(b'\r')
+                    except serial.SerialTimeoutException:
+                        pass
 
 
 def read_commands(daemon, commands, stream):

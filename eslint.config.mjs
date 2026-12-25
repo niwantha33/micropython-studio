@@ -5,6 +5,7 @@ export default [{
         "**/node_modules/**",
         ".vscode-test/**",
         "bin/**",
+        "src/vendor/**",
         "resource/webrepl/**/*.js",
         "tmp/**",
         "testenv/**",

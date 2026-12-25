@@ -1,4 +1,5 @@
 'use strict';
+const virtualFiles = require('./simulatorFileSession');
 
 const vscode = require('vscode');
 const { randomBytes } = require('crypto');
@@ -16,9 +17,9 @@ function registerLiveDeviceEditor(context, { connection, queue, getSelection, re
     connection.on('disconnected', invalidate);
 
     function assertSession(entry) {
-        const selected = getSelection();
+        const selected = virtualFiles.selection(getSelection());
         if (!vscode.workspace.isTrusted || selected.firmware !== 'MicroPython' ||
-            !selected.port || /^(ws:|wss:|tcp:)/i.test(selected.port) ||
+            !virtualFiles.transferPort(selected.port) ||
             !connection.isConnected || connection.isSuspended || connection.isReconnecting ||
             !samePort(connection.portName, selected.port) ||
             !connection.daemonProcess || connection.isScriptRunning ||
@@ -26,7 +27,7 @@ function registerLiveDeviceEditor(context, { connection, queue, getSelection, re
             throw new Error('Use a trusted MicroPython project with an idle USB Shell; stop debugging or running code first.');
         }
         if (entry && (entry.generation !== generation || entry.daemon !== connection.daemonProcess ||
-            entry.port !== selected.port || entry.configPath !== selected.configPath)) {
+            entry.port !== selected.port || entry.configPath !== selected.configPath || entry.virtualSession !== selected.virtualSession)) {
             throw new Error('Device session or project changed. Reopen the device file before saving.');
         }
     }
@@ -98,14 +99,14 @@ function registerLiveDeviceEditor(context, { connection, queue, getSelection, re
                     await vscode.window.showInputBox({ prompt: 'Existing device text file', value: '/main.py' });
                 if (!path) return;
                 validatePath(path);
-                const selected = getSelection();
+                const selected = virtualFiles.selection(getSelection());
                 const entry = { path, port: selected.port, configPath: selected.configPath,
-                    daemon: connection.daemonProcess, generation };
+                    daemon: connection.daemonProcess, generation, virtualSession: selected.virtualSession };
                 assertSession(entry);
                 for (const [key, existing] of entries) {
                     if (existing.path === path && existing.generation === generation &&
                         existing.daemon === entry.daemon && existing.port === entry.port &&
-                        existing.configPath === entry.configPath) {
+                        existing.configPath === entry.configPath && existing.virtualSession === entry.virtualSession) {
                         const doc = await vscode.workspace.openTextDocument(vscode.Uri.from({ scheme: SCHEME, authority: key, path }));
                         await vscode.window.showTextDocument(doc, { preview: false });
                         return;

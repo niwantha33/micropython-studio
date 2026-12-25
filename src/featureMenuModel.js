@@ -57,7 +57,9 @@ const groups = {
         "mountMainFolder",
         "runThisScriptOnMcuConsole",
         "stopRun",
+        "selectSimulatorTarget",
         "startSimulator",
+        "openSimulatorBoard",
         "stopSimulator"
     ],
     "Debug & Runtime": [
@@ -85,6 +87,8 @@ const groups = {
         "enterAiAssistance",
         "searchStudioFeatures",
         "openStudioSettings",
+        "openAnnouncementCenter",
+        "dismissAnnouncementCenter",
         "openStudioHelp"
     ]
 };

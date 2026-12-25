@@ -18,6 +18,7 @@ SOURCE = Path(__file__).resolve().parents[1] / "src" / "mpy_daemon.py"
 
 def load_daemon():
     stub = types.ModuleType("serial")
+    stub.SerialTimeoutException = type("SerialTimeoutException", (OSError,), {})
     previous = sys.modules.get("serial")
     sys.modules["serial"] = stub
     try:
@@ -210,6 +211,111 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         self.assertEqual(self.port.writes, [b'\x03', b'\x03'])
         self.assertNotIn(b'\x04', self.port.writes)
 
+    def test_stop_retries_transient_ctrl_c_write_timeout(self):
+        original = self.port.write
+        attempts = []
+        def write(data):
+            attempts.append(data)
+            if len(attempts) == 1:
+                raise self.mod.serial.SerialTimeoutException("Write timeout")
+            return original(data)
+        self.port.write = write
+        self.daemon.interrupt()
+        self.assertEqual(attempts, [b'\x03'] * 3)
+        self.assertEqual(self.port.writes, [b'\x03'] * 2)
+
+    def test_stop_does_not_fail_if_second_ctrl_c_times_out(self):
+        original = self.port.write
+        def write(data):
+            if self.port.writes:
+                raise self.mod.serial.SerialTimeoutException("Write timeout")
+            return original(data)
+        self.port.write = write
+        self.daemon.interrupt()
+        self.assertEqual(self.port.writes, [b'\x03'])
+
+    def test_stop_reports_persistent_timeout_without_reset(self):
+        attempts = []
+        def write(data):
+            attempts.append(data)
+            raise self.mod.serial.SerialTimeoutException("Write timeout")
+        self.port.write = write
+        with self.assertRaisesRegex(OSError, "MCU stop not confirmed"):
+            self.daemon.interrupt()
+        self.assertEqual(attempts, [b'\x03'] * 3)
+        self.assertIs(self.daemon.serial, self.port)
+
+    def test_windows_stop_clears_blocked_tx_without_discarding_rx(self):
+        original = self.port.write
+        purges = []
+        def write(data):
+            if not purges:
+                raise self.mod.serial.SerialTimeoutException("Write timeout")
+            return original(data)
+        self.port.write = write
+        self.port.reset_output_buffer = lambda: purges.append(True)
+        self.daemon._rx_queue.extend(b"live output")
+        with patch.object(self.mod.sys, "platform", "win32"):
+            self.daemon.interrupt()
+        self.assertEqual(purges, [True])
+        self.assertEqual(self.port.writes, [b'\x03', b'\x03'])
+        self.assertEqual(self.daemon._rx_queue, b"live output")
+        self.assertIs(self.daemon.serial, self.port)
+
+    def test_windows_shell_stop_recovers_import_loop_and_requests_prompt(self):
+        original = self.port.write
+        purged = threading.Event()
+        self.port.reset_output_buffer = purged.set
+        def write(data):
+            if not purged.is_set():
+                raise self.mod.serial.SerialTimeoutException("Write timeout")
+            result = original(data)
+            if data == b'\x03':
+                with self.daemon._rx_lock:
+                    self.daemon._rx_queue.extend(b'KeyboardInterrupt\r\n>>> ')
+            return result
+        self.port.write = write
+        with patch.object(self.mod.sys, "platform", "win32"):
+            self.mod.read_commands(self.daemon, queue.Queue(), io.StringIO(
+                json.dumps({"action": "interrupt", "id": 97, "ensure_prompt": True}) + '\n'))
+        self.assertTrue(purged.is_set())
+        self.assertEqual(self.port.writes, [b'\x03', b'\x03', b'\r'])
+        self.assertIn(b">>> ", self.daemon._rx_queue)
+        self.assertTrue(any(ev == "run_result" and msg["id"] == 97 and msg["success"]
+                            for ev, msg in self.events))
+
+    def test_windows_stop_cannot_purge_shared_serial_or_simulator(self):
+        for shared, simulator in ((True, False), (False, True)):
+            self.daemon.shared_serial = shared
+            self.daemon.is_simulator = simulator
+            def write(data):
+                raise self.mod.serial.SerialTimeoutException("Write timeout")
+            self.port.write = write
+            self.port.reset_output_buffer = lambda: self.fail("Unexpected transport purge")
+            with patch.object(self.mod.sys, "platform", "win32"):
+                with self.assertRaisesRegex(OSError, "MCU stop not confirmed"):
+                    self.daemon.interrupt()
+
+    def test_windows_stop_never_purges_during_raw_upload(self):
+        self.daemon._raw_uploading = True
+        self.port.reset_output_buffer = lambda: self.fail("Purged live raw upload")
+        with patch.object(self.mod.sys, "platform", "win32"):
+            self.daemon.interrupt()
+        self.assertTrue(self.daemon._cancel_upload.is_set())
+        self.assertEqual(self.port.writes, [])
+
+    def test_windows_stop_does_not_purge_after_first_byte_accepted(self):
+        original = self.port.write
+        def write(data):
+            if self.port.writes:
+                raise self.mod.serial.SerialTimeoutException("Write timeout")
+            return original(data)
+        self.port.write = write
+        self.port.reset_output_buffer = lambda: self.fail("Discarded accepted Ctrl+C")
+        with patch.object(self.mod.sys, "platform", "win32"):
+            self.daemon.interrupt()
+        self.assertEqual(self.port.writes, [b'\x03'])
+
     def test_stop_during_foreground_start_is_latched(self):
         self.daemon._foreground_active = True
         self.daemon._foreground_executing = False
@@ -395,6 +501,35 @@ class KnownGoodReplProtocolTests(unittest.TestCase):
         self.assertIn(b'\x03', self.port.writes)
         self.assertTrue(any(ev == "terminal_run_finished" and msg["success"]
                             for ev, msg in self.events))
+
+    def test_stdin_stop_recovers_foreground_loop_after_write_timeout(self):
+        self.daemon.enter_raw_repl = lambda: None
+        self.daemon._do_raw_paste = lambda code: None
+        self.daemon.exit_raw_repl = lambda: True
+        original = self.port.write
+        attempts = []
+        def write(data):
+            if data == b'\x03':
+                attempts.append(data)
+                if len(attempts) == 1:
+                    raise self.mod.serial.SerialTimeoutException("Write timeout")
+                with self.daemon._rx_lock:
+                    self.daemon._rx_queue.extend(b'KeyboardInterrupt\r\n\x04\x04>')
+            return original(data)
+        self.port.write = write
+        self.daemon.process_command({
+            "action": "run_in_terminal", "code": "while True: print('hello')"
+        })
+        self.wait_for(lambda: any(ev == "terminal_run_started" for ev, _ in self.events))
+        self.mod.read_commands(self.daemon, queue.Queue(), io.StringIO(
+            json.dumps({"action": "interrupt", "id": 96, "ensure_prompt": True}) + '\n'))
+        self.daemon._foreground_thread.join(3)
+        self.assertFalse(self.daemon._foreground_thread.is_alive())
+        self.assertTrue(any(ev == "run_result" and msg["id"] == 96 and msg["success"]
+                            for ev, msg in self.events))
+        self.assertTrue(any(ev == "terminal_run_finished" and msg["prompt_confirmed"]
+                            for ev, msg in self.events))
+        self.assertNotIn(b'\x04', self.port.writes)
 
     def test_busy_foreground_rejects_other_raw_operations_without_deadlock(self):
         self.daemon.enter_raw_repl = lambda: None

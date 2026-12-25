@@ -1,0 +1,59 @@
+name: QEMU 2.9 isolated candidate
+on:
+  push:
+    branches: [release/2.9.0-qemu]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qemu-2.9-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: npm ci
+      - name: Test exact proposed enabled manifest in a local commit
+        shell: bash
+        run: |
+          cp test/qualification/qemu-2.9-candidate.json resource/simulator-manifest.json
+          git config user.name "QEMU candidate qualification"
+          git config user.email "qualification@users.noreply.github.com"
+          git add resource/simulator-manifest.json
+          git diff --cached --quiet || git commit -m "Test candidate enabled manifest"
+      - name: Full real QEMU and desktop regression qualification
+        run: npm run qualify -- --require-clean
+  activate:
+    needs: qualify
+    if: github.ref == 'refs/heads/release/2.9.0-qemu' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: release/2.9.0-qemu
+      - name: Enable only the exact qualified candidate, without publishing
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          cp test/qualification/qemu-2.9-candidate.json resource/simulator-manifest.json
+          git config user.name "QEMU qualification"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add resource/simulator-manifest.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Enable QEMU 2.9.0 after Linux and Windows qualification"
+          git push origin HEAD:refs/heads/release/2.9.0-qemu

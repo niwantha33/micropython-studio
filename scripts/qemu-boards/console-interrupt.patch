@@ -1,0 +1,46 @@
+diff --git a/ports/qemu/mpconfigport.h b/ports/qemu/mpconfigport.h
+index bf2b01f..6522305 100644
+--- a/ports/qemu/mpconfigport.h
++++ b/ports/qemu/mpconfigport.h
+@@ -30,0 +31,4 @@
++// Studio's UART-only console polls for Ctrl+C at VM branch boundaries.
++void studio_qemu_poll_interrupt(void);
++#define MICROPY_VM_HOOK_LOOP studio_qemu_poll_interrupt();
++
+diff --git a/ports/qemu/mphalport.c b/ports/qemu/mphalport.c
+index 1b42bba..79eae2c 100644
+--- a/ports/qemu/mphalport.c
++++ b/ports/qemu/mphalport.c
+@@ -39,0 +40,21 @@ uintptr_t ticks_us(void);
++// Preserve ordinary input while polling the UART during Python execution.
++static uint8_t studio_rx[256];
++static unsigned int studio_head, studio_tail;
++
++void studio_qemu_poll_interrupt(void) {
++    if (mp_interrupt_char < 0 || !uart_rx_any()) {
++        return;
++    }
++    unsigned int next = (studio_head + 1) % sizeof(studio_rx);
++    if (next == studio_tail) {
++        return;
++    }
++    int c = uart_rx_chr();
++    if (c == mp_interrupt_char) {
++        mp_sched_keyboard_interrupt();
++    } else if (c >= 0) {
++        studio_rx[studio_head] = c;
++        studio_head = next;
++    }
++}
++
+@@ -42 +63 @@ uintptr_t mp_hal_stdio_poll(uintptr_t poll_flags) {
+-    if ((poll_flags & MP_STREAM_POLL_RD) && uart_rx_any()) {
++    if ((poll_flags & MP_STREAM_POLL_RD) && (studio_head != studio_tail || uart_rx_any())) {
+@@ -51,0 +73,5 @@ int mp_hal_stdin_rx_chr(void) {
++        if (studio_head != studio_tail) {
++            int c = studio_rx[studio_tail];
++            studio_tail = (studio_tail + 1) % sizeof(studio_rx);
++            return c;
++        }
+@@ -87,0 +114 @@ void mp_hal_delay_ms(mp_uint_t ms) {
++        studio_qemu_poll_interrupt();

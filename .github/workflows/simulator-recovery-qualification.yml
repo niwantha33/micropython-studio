@@ -1,0 +1,90 @@
+name: S3 and Pico simulator recovery qualification
+on:
+  push:
+    branches: [fix/s3-vfs-pico2-recovery]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: simulator-recovery-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        target: [esp32s3, rp2350, rp2040, esp32, esp32c3, esp32c6, mps2-an385, mps2-an386, mps2-an500]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        if: matrix.target == 'esp32s3'
+        with:
+          name: vfs-esp32s3
+          run-id: 51175379065
+          github-token: ${{ github.token }}
+          path: resource/qemu
+      - name: Pin the previously built exact S3 candidate
+        if: matrix.target == 'esp32s3'
+        shell: bash
+        run: |
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('resource/qemu/mps-vnor-esp32s3.bin').read_bytes()).hexdigest() == '5f93445cf60d5dc3c6c749d11d15b7160cd24d8e7946ab816a9a7348141a6bc9'"
+          python scripts/prepare-vfs-manifest.py --target esp32s3
+      - name: Real simulator startup, filesystem, package and restart
+        env:
+          MPS_QEMU_TARGET: ${{ matrix.target }}
+          MPS_SIMULATOR_TRACE: '1'
+          MPS_QUALIFY_PACKAGES: '1'
+        run: node test/qualification/simulator-live.cjs
+      - name: Check persistent Pico boot recovery
+        if: matrix.target == 'rp2350' || matrix.target == 'rp2040'
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,pathlib,urllib.request
+          target=os.environ['TARGET']; asset=json.load(open('resource/simulator-manifest.json'))['targets'][target]['firmware']; data=urllib.request.urlopen(asset['url'],timeout=60).read(); assert hashlib.sha256(data).hexdigest()==asset['sha256']; pathlib.Path(os.environ['RUNNER_TEMP'],target+'.uf2').write_bytes(data)
+          PY
+          node test/qualification/pico-worker.cjs "$TARGET" "$RUNNER_TEMP/$TARGET.uf2"
+  promote:
+    needs: qualify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/s3-vfs-pico2-recovery
+      - uses: actions/download-artifact@v4
+        with:
+          name: vfs-esp32s3
+          run-id: 51175379065
+          github-token: ${{ github.token }}
+          path: resource/qemu
+      - name: Commit exact qualified S3 firmware on the fix branch
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('resource/qemu/mps-vnor-esp32s3.bin').read_bytes()).hexdigest() == '5f93445cf60d5dc3c6c749d11d15b7160cd24d8e7946ab816a9a7348141a6bc9'"
+          python scripts/prepare-vfs-manifest.py --target esp32s3
+          git config user.name "Simulator qualification"
+          git config user.email "qualification@users.noreply.github.com"
+          git add resource/simulator-manifest.json
+          git add -f resource/qemu/mps-vnor-esp32s3.bin
+          git diff --cached --quiet && exit 0
+          git commit -m "Activate exact qualified S3 persistent filesystem firmware"
+          git push origin HEAD:refs/heads/fix/s3-vfs-pico2-recovery

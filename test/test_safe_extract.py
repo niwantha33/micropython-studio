@@ -2,6 +2,8 @@
 import importlib.util
 import pathlib
 import stat
+import io
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -50,6 +52,33 @@ class SafeExtractionTests(unittest.TestCase):
             archive.writestr(link, "../outside")
         with self.assertRaisesRegex(ValueError, "symlinks"):
             safe_extract.extract_archive(self.zip_path, self.target)
+
+    def test_tar_materializes_internal_file_alias(self):
+        with tarfile.open(self.zip_path, "w:gz") as archive:
+            data = b"lib"
+            member = tarfile.TarInfo("qemu/lib/libreal.so")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+            link = tarfile.TarInfo("qemu/lib/libalias.so")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "libreal.so"
+            archive.addfile(link)
+        safe_extract.extract_archive(self.zip_path, self.target)
+        alias = self.target / "qemu/lib/libalias.so"
+        self.assertFalse(alias.is_symlink())
+        self.assertEqual(alias.read_bytes(), b"lib")
+
+    def test_tar_rejects_traversal_and_external_alias(self):
+        for name, target in [("../escape", "file"), ("qemu/link", "../file"), ("qemu/link", "/etc/passwd")]:
+            with self.subTest(name=name, target=target):
+                with tarfile.open(self.zip_path, "w:gz") as archive:
+                    link = tarfile.TarInfo(name)
+                    link.type = tarfile.SYMTYPE
+                    link.linkname = target
+                    archive.addfile(link)
+                with self.assertRaises(ValueError):
+                    safe_extract.extract_archive(self.zip_path, self.target)
+                self.assertFalse(self.target.exists())
 
     def test_rejects_oversized_uncompressed_metadata(self):
         old_limit = safe_extract.MAX_FILE_BYTES

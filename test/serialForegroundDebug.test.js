@@ -110,6 +110,30 @@ suite('Serial foreground output and native-debug pause safety', () => {
         assert.strictEqual(finished, true);
     });
 
+    test('disconnect ends healthy stdin once and also waits when the pipe is already closed', async () => {
+        const {EventEmitter} = require('events');
+        for (const pipeGone of [false,true]) {
+            const daemon = new EventEmitter();
+            daemon.exitCode = null; daemon.signalCode = null; daemon.killed = false;
+            let ended = 0, signalled = 0;
+            if (!pipeGone) daemon.stdin = {destroyed:false,writableEnded:false,end() { ended++; this.writableEnded = true; }};
+            daemon.kill = () => { signalled++; daemon.killed = true; };
+            manager.daemonProcess = daemon;
+            daemon.on('close', () => { manager.daemonProcess = null; });
+            let closed = false;
+            const first = manager.disconnect().then(() => { closed = true; });
+            const second = manager.disconnect();
+            await Promise.resolve();
+            assert.strictEqual(closed,false);
+            assert.strictEqual(ended,pipeGone ? 0 : 1);
+            assert.strictEqual(signalled,pipeGone ? 1 : 0);
+            daemon.emit('close',0);
+            await Promise.all([first,second]);
+            assert.strictEqual(closed,true);
+            assert.strictEqual(manager.daemonProcess,null);
+        }
+    });
+
     test('disconnect awaits close cleanup even after the daemon exit event', async () => {
         const { EventEmitter } = require('events');
         for (const [exitCode, signalCode] of [[0,null],[null,'SIGTERM']]) {

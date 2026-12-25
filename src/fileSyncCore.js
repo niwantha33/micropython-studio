@@ -53,7 +53,8 @@ function isBootFile(remote) {
 function sameScope(a, b) {
     return Boolean(a && b && samePort(a.port, b.port) &&
         a.configPath === b.configPath && a.codeDir === b.codeDir &&
-        a.firmware === b.firmware && a.deviceRoot === b.deviceRoot);
+        a.firmware === b.firmware && a.deviceRoot === b.deviceRoot &&
+        a.virtualSession === b.virtualSession && a.virtualDisk === b.virtualDisk);
 }
 
 // At most one worker per mapping. A save arriving during a write requests

@@ -6,6 +6,13 @@ const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
 const net = require('net');
+const { adaptEsp32S3 } = require('./simulatorFirmware');
+const { waitForBoardRepl } = require('./simulatorRepl');
+const { spawnPicoWorker, waitForPicoListener } = require('./picoWorker');
+const { PERSISTENT_TARGETS, preparePersistentFlash, persistentFlashPath } = require('./simulatorStorage');
+const { startNor, TARGETS: NOR_TARGETS } = require('./simulatorNor');
+const fileSession = require('./simulatorFileSession');
+const { DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 const { spawn, execFile } = require('./environmentUse');
 const { getVenvPythonPath, getVenvPythonPathFolder } = require('./commonFxn');
 
@@ -55,7 +62,13 @@ async function terminate(session) {
 function finishSession(session) {
     if (activeSession !== session || !session.startupDone ||
         (session.child && !session.closed)) return;
+    fileSession.clear(session);
     activeSession = null;
+    session.nor?.close();
+    if (session.runtimeDir) {
+        try { fs.rmSync(session.runtimeDir, { recursive: true, force: true, maxRetries: 3 }); }
+        catch (_) { /* A stale extracted directory is never reused. */ }
+    }
     session.onExit?.();
 }
 
@@ -74,7 +87,7 @@ function waitForStartupDelay(session, milliseconds) {
 const MAX_DOWNLOAD_BYTES = 400 * 1024 * 1024;
 const ALLOWED_HOSTS = new Set([
     'github.com', 'objects.githubusercontent.com',
-    'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com'
+    'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com', 'micropython.org'
 ]);
 const SHA256 = /^[0-9a-f]{64}$/i;
 
@@ -93,7 +106,7 @@ function validateAsset(asset, kind) {
     return asset;
 }
 
-function loadVerifiedManifest(context) {
+function loadVerifiedManifest(context, targetId = DEFAULT_TARGET) {
     const file = path.join(context.extensionPath, 'resource', 'simulator-manifest.json');
     let manifest;
     try { manifest = JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -102,11 +115,31 @@ function loadVerifiedManifest(context) {
         throw new Error('Simulator is disabled until verified QEMU and firmware releases are qualified. ' +
             String(manifest.reason || '').slice(0, 250));
     }
-    const platform = manifest.platforms && manifest.platforms[process.platform];
-    const qemu = validateAsset(platform, 'QEMU');
-    const firmware = validateAsset(manifest.firmware, 'firmware');
-    if (!SHA256.test(qemu.executableSha256 || '')) {
-        throw new Error('Unverified simulator: QEMU executable checksum is missing.');
+    const target = getTarget(targetId);
+    if (!isTargetEnabled(target, manifest)) throw new Error('Simulator target is not qualified: ' + target.label);
+    const pico = target.backend.startsWith('rp');
+    const platforms = target.backend === 'qemu-arm' ? manifest.platforms : manifest.backends?.[target.backend];
+    const qemu = pico ? null : validateAsset(platforms?.[process.platform], 'QEMU');
+    const selectedFirmware = targetId === DEFAULT_TARGET ? manifest.firmware : manifest.targets[targetId].firmware;
+    const bundled = selectedFirmware?.bundled;
+    if (selectedFirmware?.storage !== undefined && (selectedFirmware.storage !== 'uart-nor-v1' || !NOR_TARGETS.includes(targetId))) throw new Error('Invalid virtual NOR firmware capability.');
+    if (bundled && (!/^qemu\/[a-zA-Z0-9_-]+\.(?:elf|bin)$/.test(bundled) ||
+        !(target.backend === 'qemu-arm' ? bundled.endsWith('.elf') : targetId === 'esp32s3' && selectedFirmware.storage === 'uart-nor-v1' && bundled.endsWith('.bin')))) throw new Error('Invalid bundled firmware path.');
+    const firmware = bundled ? selectedFirmware : validateAsset(selectedFirmware, 'firmware');
+    if (!SHA256.test(firmware.sha256 || '')) throw new Error('Missing pinned firmware checksum.');
+    if (qemu) {
+        const executable = target.backend === 'qemu-arm' ? 'qemu-system-arm' :
+            target.backend === 'qemu-xtensa' ? 'qemu-system-xtensa' : 'qemu-system-riscv32';
+        if (qemu.packagePath && (['.', '..'].includes(qemu.packagePath.split('/')[0]) || !new RegExp('^[a-zA-Z0-9._-]+/bin/' + executable + '(?:\\.exe)?$').test(qemu.packagePath) ||
+            !['zip', 'tar.gz', 'tar.xz'].includes(qemu.archiveType))) throw new Error('Invalid QEMU package layout.');
+        if (targetId === 'esp32c6' && (qemu.archiveType !== 'zip' ||
+            qemu.packagePath !== 'qemu-c6/bin/qemu-system-riscv32' + (process.platform === 'win32' ? '.exe' : '') ||
+            qemu.sourceCommit !== '093b0c343e5457f16ead57d89cf2a75361cf3acf' ||
+            qemu.patchSha256 !== 'bc152fd021b1db101eab982e8260810261954ade4c7c1e9c1f311708badbadaf'))
+            throw new Error('Invalid ESP32-C6 runtime package or source revision.');
+        if (qemu.arch && qemu.arch !== process.arch) throw new Error('QEMU is not qualified for this CPU architecture.');
+        if (!SHA256.test(qemu.executableSha256 || ''))
+            throw new Error('Unverified simulator: QEMU executable checksum is missing.');
     }
     return { qemu, firmware };
 }
@@ -225,22 +258,19 @@ function downloadFile(url, dest, sha256, redirects = 5, signal) {
 function extractZip(zipPath, destDir) {
     return new Promise((resolve, reject) => {
         const python = getVenvPythonPath(getVenvPythonPathFolder());
-        if (!fs.existsSync(python)) {
-            reject(new Error('Run MicroPython Studio Setup Environment before starting the simulator.'));
-            return;
-        }
         const extractor = path.join(__dirname, 'safe_extract.py');
         execFile(python, [extractor, zipPath, destDir], {
             timeout: 120000, maxBuffer: 1024 * 1024, windowsHide: true
         }, (error, _stdout, stderr) => {
-            if (error) reject(new Error('Simulator archive rejected: ' +
+            if (error?.code === 'ENOENT') reject(new Error('Run MicroPython Studio Setup Environment before starting the simulator.'));
+            else if (error) reject(new Error('Simulator archive rejected: ' +
                 String(stderr || error.message).trim().slice(0, 500)));
             else resolve();
         });
     });
 }
 
-async function startSimulator(context, outputChannel, onConnect, onExit) {
+async function startSimulator(context, outputChannel, onConnect, onExit, targetId = DEFAULT_TARGET, recoveryAttempt = false) {
     if (activeSession) {
         vscode.window.showInformationMessage('Simulator is already starting, running or stopping.');
         return false;
@@ -251,34 +281,88 @@ async function startSimulator(context, outputChannel, onConnect, onExit) {
     };
     activeSession = session;
     // Reserve synchronously, before asset verification or any other await.
-    session.startup = Promise.resolve().then(() => launch(session, context, outputChannel, onConnect));
+    session.startup = Promise.resolve().then(() => launch(session, context, outputChannel, onConnect, targetId));
+    let retryFreshDisk = false;
     try {
         return await session.startup;
     } catch (error) {
         if (session.cancelled) return false;
+        const failure = session.closed
+            ? (session.processError || new Error('Simulator process exited during startup (code ' + session.exitCode + '). Check simulator output.'))
+            : error;
         session.cancelled = true;
+        fileSession.clear(session);
         session.controller.abort();
         await terminate(session);
-        throw error;
+        // A Pico guest that enumerates USB but never reaches the REPL is
+        // usually stuck in its persistent disk (boot.py/main.py loop or a
+        // damaged filesystem); firmware-block repair cannot fix that.
+        // Offer to quarantine the disk byte-for-byte and retry once on a
+        // fresh disk. Never delete or overwrite the user's disk.
+        if (!recoveryAttempt && error?.simulatorFlash && fs.existsSync(error.simulatorFlash)) {
+            const choice = await vscode.window.showErrorMessage(
+                failure.message + ' The persistent simulator disk may contain startup code or a damaged filesystem: ' +
+                error.simulatorFlash,
+                'Quarantine disk and retry', 'Keep disk');
+            if (choice === 'Quarantine disk and retry') {
+                const quarantined = error.simulatorFlash + '.quarantine-' +
+                    new Date().toISOString().replace(/[:.]/g, '-');
+                fs.renameSync(error.simulatorFlash, quarantined);
+                outputChannel.appendLine('Quarantined unbootable simulator disk at ' + quarantined +
+                    '; retrying with a fresh disk.');
+                retryFreshDisk = true;
+            }
+        }
+        if (!retryFreshDisk) throw failure;
     } finally {
         session.startupDone = true;
         if (!session.stopTask) finishSession(session);
     }
+    if (retryFreshDisk) {
+        if (activeSession === session && session.closed) activeSession = null;
+        return startSimulator(context, outputChannel, onConnect, onExit, targetId, true);
+    }
+    return false;
 }
 
-async function launch(session, context, outputChannel, onConnect) {
+async function launch(session, context, outputChannel, onConnect, targetId) {
     checkSession(session);
     const signal = session.controller.signal;
     // Fail *before* downloading or executing any old unverified binary.
-    const assets = loadVerifiedManifest(context);
+    const target = getTarget(targetId);
+    const assets = loadVerifiedManifest(context, targetId);
     const binDir = path.join(context.extensionPath, 'bin');
     const qemuDir = path.join(binDir, 'qemu');
-    const qemuBin = path.join(qemuDir,
+    let qemuBin = path.join(qemuDir,
         process.platform === 'win32' ? 'qemu-system-arm.exe' : 'qemu-system-arm');
-    const firmwarePath = path.join(binDir, 'qemu_firmware.elf');
+    const firmwareExtension = target.backend.startsWith('rp') ? '.uf2' : target.backend === 'qemu-arm' ? '.elf' : '.bin';
+    const firmwarePath = assets.firmware.bundled ? path.join(context.extensionPath, 'resource', assets.firmware.bundled) :
+        path.join(binDir, 'firmware-' + assets.firmware.sha256 + firmwareExtension);
     fs.mkdirSync(binDir, { recursive: true });
 
-    if (fs.existsSync(qemuBin)) {
+    if (assets.qemu?.packagePath) {
+        // Cache only the signed/hash-pinned archive. Extract a fresh copy for
+        // each session so stale or modified sidecar libraries cannot be reused.
+        const archive = path.join(binDir, 'qemu-' + assets.qemu.sha256 + '.' + assets.qemu.archiveType);
+        session.runtimeDir = fs.mkdtempSync(path.join(binDir, 'qemu-run-'));
+        qemuBin = path.join(session.runtimeDir, assets.qemu.packagePath);
+        await vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification,
+            title: 'Preparing verified QEMU simulator',
+            cancellable: false
+        }, async progress => {
+            if (!fs.existsSync(archive)) await downloadFile(assets.qemu.url, archive, assets.qemu.sha256, 5, signal);
+            await verifySha256(archive, assets.qemu.sha256, signal);
+            checkSession(session);
+            progress.report({ message: 'Extracting verified runtime...' });
+            await extractZip(archive, session.runtimeDir);
+            checkSession(session);
+            await verifySha256(qemuBin, assets.qemu.executableSha256, signal);
+            if (process.platform !== 'win32') fs.chmodSync(qemuBin, 0o755);
+        });
+    } else if (!assets.qemu) {
+        // Pico runs in the bundled, isolated JavaScript emulator process.
+    } else if (fs.existsSync(qemuBin)) {
         await verifySha256(qemuBin, assets.qemu.executableSha256, signal);
         checkSession(session);
     } else {
@@ -303,7 +387,7 @@ async function launch(session, context, outputChannel, onConnect) {
         });
     }
 
-    if (fs.existsSync(firmwarePath)) {
+    if (assets.firmware.bundled || fs.existsSync(firmwarePath)) {
         await verifySha256(firmwarePath, assets.firmware.sha256, signal);
     } else {
         await vscode.window.withProgress({
@@ -316,16 +400,73 @@ async function launch(session, context, outputChannel, onConnect) {
     checkSession(session);
     if (!await portAvailable()) throw new Error('Simulator TCP port 4444 is already in use. Close its owner before starting.');
     checkSession(session);
-    outputChannel.appendLine('Launching verified QEMU simulator with semihosting disabled.');
-    const args = [
-        '-machine', 'mps2-an385',
-        '-cpu', 'cortex-m3',
-        '-kernel', firmwarePath,
-        '-serial', 'tcp:127.0.0.1:4444,server,nowait',
-        '-nographic',
-        '-monitor', 'null'
-    ];
-    const child = spawn(qemuBin, args, { cwd: binDir, shell: false, windowsHide: true });
+    let executable = qemuBin;
+    let args;
+    const childEnv = { ...process.env };
+    if (assets.firmware.storage === 'uart-nor-v1') {
+        session.nor = await startNor(context, target.id, assets.firmware.sha256);
+        session.persistentFlash = session.nor.file;
+        checkSession(session);
+    }
+    if (target.backend === 'qemu-arm') {
+        // -icount sleep=on: without it QEMU busy-spins a host core while the
+        // guest REPL polls UART (fan/heat with VS Code open, 25 Dec 2026).
+        args = ['-machine', target.id, '-cpu', target.cpu, '-kernel', firmwarePath,
+            '-icount', 'shift=auto,sleep=on',
+            '-serial', 'tcp:127.0.0.1:4444,server,nowait', '-nographic', '-monitor', 'null',
+            '-semihosting-config', 'enable=off'];
+    } else if (target.backend.startsWith('rp')) {
+        session.persistentFlash = persistentFlashPath(context, target.id, assets.firmware.sha256);
+        const storageRoot = context.storageUri?.fsPath || context.globalStorageUri?.fsPath;
+        args = [target.id, firmwarePath, storageRoot, assets.firmware.sha256];
+    } else {
+        if (!session.runtimeDir) session.runtimeDir = fs.mkdtempSync(path.join(binDir, 'sim-run-'));
+        const source = fs.readFileSync(firmwarePath);
+        const persistent = PERSISTENT_TARGETS.includes(target.id);
+        let flash;
+        if (persistent) {
+            flash = preparePersistentFlash(context, target.id, assets.firmware.sha256, source);
+            session.persistentFlash = flash;
+        } else {
+            // The adapted S3 guest has no usable physical flash driver yet.
+            // Keep its boot image disposable until native filesystem support is qualified.
+            flash = path.join(session.runtimeDir, 'flash.bin');
+            const image = session.nor ? source : adaptEsp32S3(source);
+            if (image.length > 4 * 1024 * 1024) throw new Error('Firmware exceeds flash size.');
+            const contents = Buffer.alloc(4 * 1024 * 1024, 0xff);
+            image.copy(contents);
+            fs.writeFileSync(flash, contents);
+        }
+        args = ['-display', 'none', '-monitor', 'none', '-serial', 'tcp:127.0.0.1:4444,server,nowait',
+            '-machine', target.id, '-drive', 'file=' + flash.replace(/,/g, ',,') + ',if=mtd,format=raw' +
+                (persistent ? ',cache=writethrough' : '')];
+        if (target.id === 'esp32c3' || target.id === 'esp32c6') args.push('-icount', '3');
+        if (target.id === 'esp32c6') {
+            const runtimeRoot = path.join(session.runtimeDir, 'qemu-c6');
+            // The new backend is isolated from C3 and includes its exact ROM
+            // and companion libraries inside the verified archive.
+            args.push('-nic', 'none', '-L', path.join(runtimeRoot, 'share', 'qemu'));
+            if (process.platform === 'linux') childEnv.LD_LIBRARY_PATH = path.join(runtimeRoot, 'lib');
+        }
+        if (target.id === 'esp32s3') args.push('-m', '4M');
+        if (assets.qemu.library && process.platform === 'linux') {
+            const lib = assets.qemu.library;
+            if (lib.path !== 'simulator-libs/linux-x64/libslirp.so.0') throw new Error('Invalid simulator library path.');
+            const source = path.join(context.extensionPath, 'resource', lib.path);
+            await verifySha256(source, lib.sha256, signal);
+            const libDir = path.join(session.runtimeDir, 'studio-lib');
+            fs.mkdirSync(libDir);
+            const copy = path.join(libDir, 'libslirp.so.0');
+            fs.copyFileSync(source, copy);
+            await verifySha256(copy, lib.sha256, signal);
+            childEnv.LD_LIBRARY_PATH = libDir + (childEnv.LD_LIBRARY_PATH ? ':' + childEnv.LD_LIBRARY_PATH : '');
+        }
+    }
+    if (session.nor) args.push('-serial', 'tcp:127.0.0.1:' + session.nor.port);
+    outputChannel.appendLine('Launching verified ' + target.label + ' simulator.');
+    const pico = target.backend.startsWith('rp');
+    const child = pico ? spawnPicoWorker(args) :
+        spawn(executable, args, { cwd: binDir, shell: false, windowsHide: true, env: childEnv });
     session.child = child;
     let resolveClose;
     session.closeTask = new Promise(resolve => { resolveClose = resolve; });
@@ -340,17 +481,37 @@ async function launch(session, context, outputChannel, onConnect) {
     child.once('close', code => {
         if (visible()) outputChannel.appendLine('QEMU exited with code ' + code);
         session.closed = true;
+        session.exitCode = code;
+        fileSession.clear(session);
         session.controller.abort();
         resolveClose();
         if (!session.stopTask) finishSession(session);
     });
 
-    // Allow QEMU to bind its server; never publish a port before it is listening.
-    await waitForStartupDelay(session, 1500);
+    // Wait for the guest REPL on board emulators before publishing the port.
+    if (pico) await waitForPicoListener(child, signal);
+    if (target.backend === 'qemu-arm' && !session.nor) await waitForStartupDelay(session, 1500);
+    else {
+        try {
+            await waitForBoardRepl(session, target.backend.startsWith('rp')
+                ? { target: target.label, timeoutMs: 45000, bootGraceMs: 5000, probeIntervalMs: 3000, interruptAfterMs: 25000 }
+                : session.nor
+                    // First NOR boot formats/mounts LittleFS over UART1;
+                    // do not Ctrl-C a silent guest mid-mount at 25s.
+                    ? { target: target.label, timeoutMs: 120000, bootGraceMs: 60000, interruptAfterMs: 60000, probeIntervalMs: 8000 }
+                    : { target: target.label });
+        } catch (error) {
+            if (pico && session.persistentFlash) error.simulatorFlash = session.persistentFlash;
+            throw error;
+        }
+        // Let the emulator observe the probe disconnect before the REPL client connects.
+        await waitForStartupDelay(session, 350);
+    }
     if (session.processError) throw session.processError;
     checkSession(session);
     if (await portAvailable()) throw new Error('QEMU did not open its simulator TCP port.');
     checkSession(session);
+    if (session.persistentFlash) fileSession.publish(target.id, session.persistentFlash, session);
     await onConnect?.('tcp:127.0.0.1:4444', signal);
     checkSession(session);
     session.connected = true;
@@ -363,6 +524,7 @@ function stopSimulator() {
     if (!session) return Promise.resolve(false);
     if (session.stopTask) return session.stopTask;
     session.cancelled = true;
+    fileSession.clear(session);
     session.controller.abort();
     // Cancel output immediately, but hold ownership through startup, callbacks,
     // process close and port release. Concurrent Stop calls share one result.
@@ -389,3 +551,4 @@ function simulatorState() {
 }
 
 module.exports = { startSimulator, stopSimulator, simulatorState, verifySha256, loadVerifiedManifest };
+

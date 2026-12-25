@@ -12,6 +12,8 @@ suite('UI01/UI02 Studio feature hub', () => {
         assert.ok(groups['Files & Sync'].includes('manageDeviceBackups'));
         assert.ok(groups['Tools & Analysis'].includes('checkPythonSyntax'));
         assert.ok(groups['AI & Help'].includes('openStudioHelp'));
+        assert.ok(groups['Run & Simulation'].includes('openSimulatorBoard'));
+        assert.ok(entries.some(entry => entry.id === 'openSimulatorBoard' && entry.target === 'micropython-ide.openSimulatorBoard'));
         for (const id of ['connectSharedSerial', 'disconnectSharedSerial', 'confirmSharedSerialReset']) {
             assert.ok(groups['Debug & Runtime'].includes(id));
             assert.ok(entries.some(entry => entry.id === id && entry.target === 'micropython-ide.' + id));
@@ -84,11 +86,12 @@ suite('Quick Actions live view', () => {
         const vm = require('vm');
         const providers = {};
         let changes = 0;
+        const commands = new Map();
         const vscode = {
             EventEmitter: class { fire() { changes++; } },
             TreeItem: class {}, ThemeIcon: class {}, TreeItemCollapsibleState: {None:0},
             window: { registerTreeDataProvider(id, provider) { providers[id] = provider; } },
-            commands: { registerCommand() {} }
+            commands: { registerCommand(id, handler) { commands.set(id, handler); } }
         };
         const mod = {exports:{}};
         vm.runInNewContext(fs.readFileSync(require.resolve('../src/featureMenu'), 'utf8'), {
@@ -97,6 +100,7 @@ suite('Quick Actions live view', () => {
         });
         let reason = 'Select a board first.';
         const refresh = mod.exports.registerFeatureMenu({subscriptions:[]}, () => ({reason}));
+        assert.equal(typeof commands.get('micropython-ide.searchStudioFeatures'), 'function');
         const view = providers['micropython-ide-quick-actions'];
         const run = view.getChildren().find(item => item.id === 'quickRun');
         assert.strictEqual(view.getTreeItem(run).command, undefined);

@@ -4,6 +4,13 @@ All notable changes to the "micropython-studio" extension will be documented in 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [2.9.0] — Simulator release candidate (not release-ready, do not publish)
+
+- Enable the simulator in the pinned, hash-verified manifest for the qualified targets (RP2040, RP2350/Pico 2, ESP32, ESP32-S3, ESP32-C3, ESP32-C6 and MPS2), preserving the 2.8.2 simulator lifecycle fixes. x64 Windows and Linux only.
+- Fix Pico 2 simulator boot: preserve early boot output and retry REPL readiness (PR #240), run the Pico emulator in an extension-host worker instead of spawning desktop VS Code as Node (PR #241), and repair corrupted persistent-flash boot blocks only where the exact non-filesystem UF2 payload differs from the pinned seed, with a byte-for-byte backup first (PR #243).
+- ESP32-S3 file persistence is not yet activated in the shipped manifest: the current upstream S3 image still disables guest flash/NVS. Activation requires the recovery qualification workflow to pass and its promote commit to land the exact hash-pinned bundled UART-NOR firmware (`storage: uart-nor-v1`) plus manifest entry. Do not claim S3 persistence until that commit is present and restart persistence is checked.
+- Mandatory live qualification still applies: real MicroPython raw REPL, duplicate Start, Stop during execution, TCP port release, cache restart, stale output, filesystem/package/restart checks per target. Do not publish until qualification passes and the maintainer says publish.
+
 ## [2.8.2]
 
 ### Fixed

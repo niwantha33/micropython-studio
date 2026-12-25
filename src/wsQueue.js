@@ -161,6 +161,9 @@ class DeviceOperationQueue {
           return await fn();
         } finally { releaseNetwork(); }
       }
+      if (connectionManager._disconnectPromise) {
+        await connectionManager._disconnectPromise;
+      }
       const sharedPort = !wireless && samePort(port, connectionManager.portName);
       // A foreground Run releases its start reservation after the daemon ACK,
       // not when the MCU program exits. Never suspend or probe that live REPL.

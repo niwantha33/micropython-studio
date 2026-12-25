@@ -4,4 +4,4 @@ Use host CPython 3.10+ with venv support and run Setup Development Environment f
 
 Choose the intended USB REPL port, or **Continue offline** to create and edit local project files without a board. Connect a real board later to run or debug.
 
-The QEMU simulator is disabled in v2.8.0 pending verified QEMU and firmware assets. Offline project creation does not emulate a board.
+Offline project creation does not emulate a board. Start QEMU separately on a qualified host to run generic MicroPython scripts without a physical board.

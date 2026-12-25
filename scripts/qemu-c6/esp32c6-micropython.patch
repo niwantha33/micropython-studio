@@ -1,0 +1,137 @@
+diff --git a/hw/char/esp32c3_uart.c b/hw/char/esp32c3_uart.c
+index e9bb769..7ebf2b9 100644
+--- a/hw/char/esp32c3_uart.c
++++ b/hw/char/esp32c3_uart.c
+@@ -33,6 +33,9 @@ static uint64_t esp32c3_uart_read(void *opaque, hwaddr addr, unsigned int size)
+         return addr == class->rxd_cnt_reg ? s->parent.reg[R_UART_RXD_CNT] : 0;
+     }
+ 
++    if (object_dynamic_cast(OBJECT(s), "esp32c6_soc.uart") && addr == 0x64) {
++        return s->parent.reg[addr / sizeof(uint32_t)];
++    }
+     switch (addr)
+     {
+     case A_ESP32C3_UART_CONF1:
+@@ -59,6 +62,31 @@ static void esp32c3_uart_write(void *opaque, hwaddr addr,
+         return;
+     }
+ 
++    if (object_dynamic_cast(OBJECT(s), "esp32c6_soc.uart")) {
++        /* C6 has its RX timeout in TOUT_CONF_SYNC, and 8-bit FIFO
++         * thresholds in CONF1. C3 layout silently drops RX interrupts. */
++        switch (addr) {
++        case 0x24:
++            s->conf1 = value;
++            s->parent.tx_empty_threshold = (value >> 8) & 0xff;
++            s->parent.rx_full_threshold = value & 0xff;
++            esp32_uart_update_irq(&s->parent);
++            return;
++        case 0x60:
++            s->parent.reg[addr / sizeof(uint32_t)] = value;
++            return;
++        case 0x64:
++            s->parent.reg[addr / sizeof(uint32_t)] = value;
++            s->parent.rx_tout_ena = value & 1;
++            s->parent.rx_tout_thres = (value >> 2) & 0x3ff;
++            esp32_uart_set_rx_timeout(&s->parent);
++            esp32_uart_update_irq(&s->parent);
++            return;
++        default:
++            break;
++        }
++    }
++
+     /* UART_RXD_CNT_REG register is not at the same address on the ESP32 and ESP32-C3, so make the
+      * the translation here. */
+     switch (addr) {
+diff --git a/hw/riscv/esp32c6.c b/hw/riscv/esp32c6.c
+index d6b493b..bd32041 100644
+--- a/hw/riscv/esp32c6.c
++++ b/hw/riscv/esp32c6.c
+@@ -91,6 +91,8 @@ struct Esp32C6MachineState {
+     ESP32C6SpiMemState spi_mem;
+     ESP32C6I2cAnaMstState i2c_ana_mst;
+     ESP32C6ModemState modem;
++    MemoryRegion adc;
++    uint32_t adc_regs[0x100 / 4];
+ };
+ 
+ #define TYPE_ESP32C6_MACHINE MACHINE_TYPE_NAME("esp32c6")
+@@ -113,6 +115,47 @@ static const struct MemmapEntry {
+     [ESP32C6_MEMREGION_RTCFAST] = { 0x50000000,  ESP32C6_RTC_SIZE },
+ };
+ 
++/* Functional one-shot SAR ADC, no analog input attached (ground). */
++static uint64_t esp32c6_adc_read(void *opaque, hwaddr offset, unsigned size)
++{
++    Esp32C6MachineState *ms = opaque;
++    if (offset == 0x48) {
++        return ms->adc_regs[0x44 / 4] & ms->adc_regs[0x40 / 4];
++    }
++    return offset < sizeof(ms->adc_regs) ? ms->adc_regs[offset / 4] : 0;
++}
++
++static void esp32c6_adc_write(void *opaque, hwaddr offset, uint64_t value,
++                             unsigned size)
++{
++    Esp32C6MachineState *ms = opaque;
++    if (offset == 0x4c) {
++        ms->adc_regs[0x44 / 4] &= ~value;
++        return;
++    }
++    if (offset == 0x20 && (value & BIT(29)) &&
++        !(ms->adc_regs[0x20 / 4] & BIT(29)) && (value & BIT(31))) {
++        ms->adc_regs[0x2c / 4] = ((value >> 25) & 0xf) << 12;
++        ms->adc_regs[0x44 / 4] |= BIT(31);
++    }
++    if (offset < sizeof(ms->adc_regs)) {
++        ms->adc_regs[offset / 4] = value;
++    }
++}
++
++static const MemoryRegionOps esp32c6_adc_ops = {
++    .read = esp32c6_adc_read,
++    .write = esp32c6_adc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void esp32c6_adc_reset(void *opaque)
++{
++    Esp32C6MachineState *ms = opaque;
++    memset(ms->adc_regs, 0, sizeof(ms->adc_regs));
++}
++
+ static void esp32c6_reset_request(void *opaque, int n, int level)
+ {
+     if (level) {
+@@ -377,6 +420,11 @@ static void esp32c6_machine_init(MachineState *machine)
+                            qdev_get_gpio_in(intmatrix_dev, C6_ETS_UART0_INTR_SOURCE + i));
+     }
+ 
++    memory_region_init_io(&ms->adc, OBJECT(machine), &esp32c6_adc_ops,
++                          ms, "esp32c6.adc", 0x1000);
++    memory_region_add_subregion_overlap(sys_mem, 0x6000e000, &ms->adc, 0);
++    qemu_register_reset(esp32c6_adc_reset, ms);
++
+     /* GPIO */
+     {
+         sysbus_realize(SYS_BUS_DEVICE(&ms->gpio), &error_fatal);
+diff --git a/hw/ssi/esp32c3_spi.c b/hw/ssi/esp32c3_spi.c
+index 3f20911..69b13f0 100644
+--- a/hw/ssi/esp32c3_spi.c
++++ b/hw/ssi/esp32c3_spi.c
+@@ -158,6 +158,13 @@ static void esp32c3_spi_perform_transaction(ESP32C3SpiState *s, ESP32C3SpiTransa
+             xts_aes_class->read_ciphertext(s->xts_aes, t->data, &(t->tx_bytes), &(t->addr), &(t->addr_bytes));
+         }
+     }
++    /* C6 DIO reads with the two-cycle mode phase still need the
++     * byte-oriented flash model's continuous-read mode byte. */
++    if (object_dynamic_cast(OBJECT(s), "ssi.esp32c6.spi") &&
++        t->cmd == 0xbb && t->addr_bytes == 3 &&
++        !t->mode_bytes && !t->dummy_bytes) {
++        t->mode_bytes = 1;
++    }
+     qemu_set_irq(s->cs_gpio[0], 0);
+     esp32c3_spi_txrx_buffer(s, &t->cmd, t->cmd_bytes, NULL, 0);
+     esp32c3_spi_txrx_buffer(s, &t->addr, t->addr_bytes, NULL, 0);

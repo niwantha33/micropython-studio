@@ -17,7 +17,8 @@ const pathMod = require('path');
 const { getVenvPythonPathFolder, getVenvPythonPath, redactDevicePort } = require('./commonFxn');
 const wsQueue = require('./wsQueue');
 const { isSafeDeviceEntryName, resolveDeviceDrivePath } = require('./pathSafety');
-const { samePort } = require('./devicePortSelection');
+const { samePort, isSimulatorPort } = require('./devicePortSelection');
+const virtualFiles = require('./simulatorFileSession');
 const { remoteJoin } = require('./deviceUploadPaths');
 const { createDeviceOperation } = require('./deviceOperationLog');
 
@@ -137,7 +138,8 @@ class DeviceFileExplorerProvider {
         this._isCircuitPython = isCircuitPython;
         this._cache.clear();
         if (this._treeView) {
-            this._treeView.title = isCircuitPython ? 'Device Files (CircuitPython)' : 'Device Files (MicroPython)';
+            this._treeView.title = isSimulatorPort(port) ? 'Device Files (Simulator)' :
+                isCircuitPython ? 'Device Files (CircuitPython)' : 'Device Files (MicroPython)';
         }
         this._onDidChangeTreeData.fire();
     }
@@ -146,6 +148,7 @@ class DeviceFileExplorerProvider {
      * Force refresh the entire tree.
      */
     refresh() {
+        this._selectionGeneration++; // discard results from earlier listings
         this._cache.clear();
         this._onDidChangeTreeData.fire();
     }
@@ -187,6 +190,9 @@ class DeviceFileExplorerProvider {
             ];
         }
 
+        if (isSimulatorPort(this._port) && !virtualFiles.transferPort(this._port)) {
+            return [new vscode.TreeItem(virtualFiles.diskFor(this._port) ? 'Open Shell to check virtual flash' : 'Persistent files unavailable on this target', vscode.TreeItemCollapsibleState.None)];
+        }
         const dirPath = element ? element.devicePath : '/';
         return await this._listDeviceDir(dirPath);
     }
@@ -249,10 +255,11 @@ class DeviceFileExplorerProvider {
         const lsOp = async () => {
             if (!isCurrent()) return [];
             const connectionManager = require('./connectionManager');
+            if (isSimulatorPort(port) && (!virtualFiles.transferPort(port) || !connectionManager.isConnected || connectionManager._disconnectPromise)) return [];
             if (canUseSharedSerial(connectionManager, port)) {
                 try {
                     const stdout = await connectionManager.listDir(dirPath);
-                    if (!isCurrent()) return [];
+                    if (!isCurrent() || (isSimulatorPort(port) && !virtualFiles.transferPort(port))) return [];
                     const items = this._parseListOutput(stdout, dirPath);
                     this._cache.set(dirPath, items);
                     return items;
@@ -524,6 +531,7 @@ async function readDeviceFile(port, deviceFilePath) {
  * @param {DeviceFileExplorerProvider} provider - Provider to refresh after delete
  */
 async function deleteDeviceFile(port, deviceFilePath, provider) {
+    const virtualDisk = virtualFiles.diskFor(port);
     if (!port) {
         vscode.window.showWarningMessage('No device connected.');
         return;
@@ -550,7 +558,7 @@ async function deleteDeviceFile(port, deviceFilePath, provider) {
     }
 
     try {
-        const result=await protectedAction(provider,port,{kind:'delete',path:deviceFilePath,recursive:false});
+        const result=await protectedAction(provider,port,{kind:'delete',path:deviceFilePath,recursive:false,virtualSession:isSimulatorPort(port) ? (virtualDisk?.sessionId || 'unavailable') : undefined});
         if (result.status==='cancelled') return;
         vscode.window.showInformationMessage('Deleted and verified: '+deviceFilePath);
         provider.refresh();
@@ -567,6 +575,7 @@ async function deleteDeviceFile(port, deviceFilePath, provider) {
  * @param {DeviceFileExplorerProvider} provider - Provider to refresh after delete
  */
 async function deleteDeviceFolder(port, deviceFolderPath, provider) {
+    const virtualDisk = virtualFiles.diskFor(port);
     if (!port) {
         vscode.window.showWarningMessage('No device connected.');
         return;
@@ -592,7 +601,7 @@ async function deleteDeviceFolder(port, deviceFolderPath, provider) {
     }
 
     try {
-        const result=await protectedAction(provider,port,{kind:'delete',path:deviceFolderPath,recursive:true});
+        const result=await protectedAction(provider,port,{kind:'delete',path:deviceFolderPath,recursive:true,virtualSession:isSimulatorPort(port) ? (virtualDisk?.sessionId || 'unavailable') : undefined});
         if (result.status==='cancelled') return;
         vscode.window.showInformationMessage('Deleted and verified folder: '+deviceFolderPath);
         provider.refresh();
@@ -605,6 +614,7 @@ async function deleteDeviceFolder(port, deviceFolderPath, provider) {
  * Rename a file or folder on the device.
  */
 async function renameDeviceFile(port, oldPath, provider) {
+    const virtualDisk = virtualFiles.diskFor(port);
     if (!port) return;
 
     const newName = await vscode.window.showInputBox({
@@ -622,7 +632,7 @@ async function renameDeviceFile(port, oldPath, provider) {
     const newPath = parent === '/' ? `/${newName}` : `${parent}/${newName}`;
 
     try {
-        const result=await protectedAction(provider,port,{kind:'rename',from:oldPath,to:newPath});
+        const result=await protectedAction(provider,port,{kind:'rename',from:oldPath,to:newPath,virtualSession:isSimulatorPort(port) ? (virtualDisk?.sessionId || 'unavailable') : undefined});
         if (result.status!=='cancelled') provider.refresh();
     } catch (error) {
         vscode.window.showErrorMessage('Rename blocked or failed: '+error.message);
@@ -633,6 +643,7 @@ async function renameDeviceFile(port, oldPath, provider) {
  * Upload a file from PC directly into a specific folder on the device.
  */
 async function uploadToDeviceFolder(port, targetFolder, provider, outputChannel) {
+    const virtualDisk = virtualFiles.diskFor(port);
     const files = await vscode.window.showOpenDialog({
         canSelectMany: true,
         openLabel: 'Upload to Device'
@@ -651,7 +662,7 @@ async function uploadToDeviceFolder(port, targetFolder, provider, outputChannel)
         const entries=require('./protectedFileMutation').collectUploads(files.map(file=>({
             local:file.fsPath,remote:remoteJoin(remoteFolder,pathMod.basename(file.fsPath))
         })));
-        const result=await protectedAction(provider,port,{kind:'upload',entries});
+        const result=await protectedAction(provider,port,{kind:'upload',entries,virtualSession:isSimulatorPort(port) ? (virtualDisk?.sessionId || 'unavailable') : undefined});
         if (result.status==='cancelled') {
             operation.cancel('Backup or upload not confirmed; existing device files unchanged.');
             return;
@@ -671,6 +682,7 @@ async function uploadToDeviceFolder(port, targetFolder, provider, outputChannel)
 async function newDeviceFolder(port, parentPath, provider) {
     if (!port) return;
 
+    const virtualDisk = virtualFiles.diskFor(port);
     const folderName = await vscode.window.showInputBox({
         prompt: `New folder name in ${parentPath}`,
         placeHolder: 'folder_name'
@@ -683,6 +695,17 @@ async function newDeviceFolder(port, parentPath, provider) {
     }
 
     const newPath = parentPath === '/' ? `/${folderName}` : `${parentPath}/${folderName}`;
+
+    if (isSimulatorPort(port)) {
+        try {
+            const entries = [];
+            for (let current = newPath; current; current = current.slice(0,current.lastIndexOf('/')))
+                entries.unshift({type:'directory',path:current});
+            const result = await protectedAction(provider,port,{kind:'upload',entries,virtualSession:isSimulatorPort(port) ? (virtualDisk?.sessionId || 'unavailable') : undefined});
+            if (result.status !== 'cancelled') provider.refresh();
+        } catch (error) { vscode.window.showErrorMessage('Create folder failed: ' + error.message); }
+        return;
+    }
 
     const connectionManager = require('./connectionManager');
     if (canUseSharedSerial(connectionManager, port)) {
@@ -722,3 +745,4 @@ module.exports = {
     uploadToDeviceFolder,
     newDeviceFolder
 };
+

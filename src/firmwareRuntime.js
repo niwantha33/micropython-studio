@@ -16,12 +16,12 @@ const PROBE = [
     'del _mps_fw_probe'
 ].join('\n');
 
-function parseRuntime(stdout) {
+function parseRuntime(stdout, { allowVirtualUid = false } = {}) {
     const lines = String(stdout).split(/\r?\n/).filter(line => line.startsWith('MPS_FW_ID='));
     if (lines.length !== 1) throw new Error('Missing or ambiguous runtime identity');
     const value = JSON.parse(lines[0].slice('MPS_FW_ID='.length));
     if (value.implementation !== 'micropython' || !/^(?:[a-f0-9]{2}){4,64}$/i.test(value.uid || '') ||
-        /^0+$/.test(value.uid) || !Array.isArray(value.version) || value.version.length !== 3 ||
+        (!allowVirtualUid && /^0+$/.test(value.uid)) || !Array.isArray(value.version) || value.version.length !== 3 ||
         !value.version.every(v => Number.isInteger(v) && v >= 0) ||
         typeof value.machine !== 'string' || !value.machine || value.machine.length > 200 ||
         typeof value.release !== 'string' || typeof value.debug_present !== 'boolean') throw new Error('Invalid MicroPython runtime identity');
@@ -36,10 +36,16 @@ function runtimeMatchesBoard(identity, board) {
         RPI_PICO2: ['pico 2','rp2350'], RPI_PICO2_W: ['pico 2 w','rp2350']
     };
     if (Object.prototype.hasOwnProperty.call(pico, board)) {
-        const match = /^raspberry pi (pico(?: 2)?(?: w)?) with (rp2040|rp2350)\b/.exec(machine);
-        return Boolean(match && match[1] === pico[board][0] && match[2] === pico[board][1]);
+        // Official RPI_PICO2 firmware identifies itself as "Raspberry Pi Pico2
+        // with RP2350"; older builds can include a space. Recognise that exact
+        // model alias without accepting a different wireless model or chip.
+        const match = /^raspberry pi (pico(?: 2)?(?: w)?|pico2) with (rp2040|rp2350)\b/.exec(machine);
+        const model = match?.[1] === 'pico2' ? 'pico 2' : match?.[1];
+        return Boolean(match && model === pico[board][0] && match[2] === pico[board][1]);
     }
-    if (['esp32','esp32s2','esp32s3','esp32c3'].includes(board)) {
+    const arm = {'mps2-an385':'cortex-m3','mps2-an386':'cortex-m4','mps2-an500':'cortex-m7'};
+    if (arm[board]) return machine === board + ' with ' + arm[board];
+    if (['esp32','esp32s2','esp32s3','esp32c3','esp32c6'].includes(board)) {
         const chips = [...machine.matchAll(/\besp32(?:[-_ ]?([sc]\d+))?\b/g)].map(m => 'esp32' + (m[1] || ''));
         // Generic board labels can include a generic ESP32 prefix alongside the actual chip.
         const specific = [...new Set(chips.filter(x => x !== 'esp32'))];

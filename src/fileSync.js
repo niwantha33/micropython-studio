@@ -1,4 +1,5 @@
 'use strict';
+const virtualFiles = require('./simulatorFileSession');
 
 const vscode = require('vscode');
 const { inspectLocal, keyFor, isBootFile, sameScope, SavePump } = require('./fileSyncCore');
@@ -11,7 +12,7 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
     let generation = 0;
     let setupBusy = false;
     let disposed = false;
-    let observedScope = { ...getSelection() };
+    let observedScope = { ...virtualFiles.selection(getSelection()) };
     const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 48);
     status.command = 'micropython-ide.showFileSyncStatus';
 
@@ -34,7 +35,7 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
         updateStatus();
     }
     function selectionChanged() {
-        const next = { ...getSelection() };
+        const next = { ...virtualFiles.selection(getSelection()) };
         if (!sameScope(observedScope, next)) stopAll('Selected project or device changed.');
         observedScope = next;
     }
@@ -45,13 +46,13 @@ function registerFileSync(context, { connection, queue, getSelection, refresh, o
     connection.on('run-started', running);
 
     function assertSession(session) {
-        const current = getSelection();
+        const current = virtualFiles.selection(getSelection());
         if (disposed) throw new Error('File sync is closed. Reload the project.');
         if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before MCU file sync.');
         if (current.firmware !== 'MicroPython' || !current.configPath || !current.codeDir) {
             throw new Error('Open a configured MicroPython project before MCU file sync.');
         }
-        if (!current.port || /^(ws:|wss:|tcp:)/i.test(current.port)) {
+        if (!virtualFiles.transferPort(current.port)) {
             throw new Error('MCU file sync requires USB. Choose Run Transport → USB, then open Device Shell. For Wi-Fi transfers use the WebREPL console.');
         }
         if (vscode.debug.activeDebugSession) throw new Error('Stop debugging (Shift+F5) before MCU file sync.');

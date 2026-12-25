@@ -49,10 +49,15 @@ suite('Explicit Stop ordering', () => {
     });
     test('invalid selections never open a serial port', async () => {
         const c = controller({status:'detached'}, null, {isConnected:false});
-        for (const port of ['  ', 'NOT_SET', ' ws://board', null]) {
-            await assert.rejects(c.ensureStopped(port), /USB/);
+        for (const port of ['  ', 'NOT_SET', ' ws://board', 'tcp:127.0.0.1:4445', null]) {
+            await assert.rejects(c.ensureStopped(port), /board or simulator/);
         }
         assert.deepStrictEqual(c.actions, []);
+    });
+    test('simulator REPL can be stopped without opening a USB port', async () => {
+        const c = controller({status:'detached'}, null, {isConnected:false});
+        await c.ensureStopped('tcp:127.0.0.1:4444');
+        assert.deepStrictEqual(c.actions, ['connect:tcp:127.0.0.1:4444']);
     });
     test('double Stop sends one interrupt and one Continue, then allows another Stop', async () => {
         const c = controller({status:'paused', replPort:'COM7'});

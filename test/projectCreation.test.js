@@ -110,8 +110,8 @@ suite('Project creation production scaffold', () => {
         const walkthrough = require('../package.json').contributes.walkthroughs[0];
         assert.match(setup, /CPython 3\.10 or newer with venv/);
         assert.match(project, /Continue offline.*without a board/);
-        assert.match(project, /QEMU simulator is disabled in v2\.8\.0/);
-        assert.match(walkthrough.steps.find(step => step.id === 'project').description, /Continue offline.*without a board.*QEMU is disabled/);
+        assert.match(project, /Start QEMU separately on a qualified host/);
+        assert.match(walkthrough.steps.find(step => step.id === 'project').description, /Continue offline.*without a board.*Start QEMU separately on a qualified host/);
     });
     test('cancellation does not create any project files', async () => {
         await fixture('MicroPython', async (parent, config, services, opened, installs) => {

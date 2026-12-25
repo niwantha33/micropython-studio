@@ -87,12 +87,15 @@ class ConnectionManager extends EventEmitter {
         this._resumePending = null;
         this._autoResumeTimer = null;
         this._connectPromise = null;
+        this._disconnectPromise = null;
         this._connectingPort = null;
     }
 
     async connect(portName, baudRate = 115200, options = {}) {
         if (require('./firmwareOperation').isSerialReservedForFirmware()) throw new Error('Wait for ESP firmware operation to finish.');
         assertAvailable();
+        if (/^tcp:/i.test(String(portName || '').trim()) && !require('./devicePortSelection').isSimulatorPort(portName))
+            throw new Error('Only the Studio simulator loopback port is supported.');
         if (/^wss?:/i.test(String(portName || '').trim())) {
             throw new Error('WebREPL is not a serial port. Open the WebREPL console instead.');
         }
@@ -100,6 +103,13 @@ class ConnectionManager extends EventEmitter {
         if (this.sharedSerial && this.isConnected && require('./devicePortSelection').samePort(this.portName, portName)) return;
         if (this.sharedSerial && this.isConnected) throw new Error('Disconnect shared serial before changing ports.');
         if (this.requiresSharedReset(portName)) throw new Error('Shared serial session ended. Press RESET on the board, then open Shell and confirm the reset.');
+        // Reopen only after the previous daemon has actually released the port.
+        if (this._disconnectPromise) {
+            await this._disconnectPromise;
+            if (this._connectPromise) {
+                try { await this._connectPromise; } catch (_) { /* cancelled startup */ }
+            }
+        }
         if (this._connectPromise) {
             if (require('./devicePortSelection').samePort(this._connectingPort, portName)) {
                 if (options.sharedSerial === true) throw new Error('Wait for the existing connection attempt before changing transport.');
@@ -169,30 +179,30 @@ class ConnectionManager extends EventEmitter {
             let stdoutBuffer = '';
             let connected = false;
             let settled = false;
-            const settle = err => {
+            const settle = (err, processClosed = false) => {
                 if (settled) return;
                 settled = true;
                 clearTimeout(startTimeout);
                 if (err) {
                     // Failed startup must not leave an untracked daemon
                     // holding COM when the user retries Shell or Run.
-                    try { daemon.kill(); } catch (_) {}
+                    if (!processClosed && this.daemonProcess === daemon)
+                        void this.disconnect().catch(() => {});
                     reject(err);
                 } else resolve();
             };
             const startTimeout = setTimeout(() => {
                 settle(new Error(`Timed out connecting to ${portName}. Shell could not confirm the REPL. Check the selected board and running code.`));
-                try { daemon.kill(); } catch (_) {}
             }, 10000);
 
             daemon.stdout.on('data', (data) => {
-                if (this.daemonProcess !== daemon) return;
+                if (this.daemonProcess !== daemon || this._disconnectPromise) return;
                 stdoutBuffer += data.toString();
                 let newlineIndex;
                 while ((newlineIndex = stdoutBuffer.indexOf('\n')) !== -1) {
                     const line = stdoutBuffer.slice(0, newlineIndex).trim();
                     stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
-                    if (!line) continue;
+                    if (!line || this._disconnectPromise) continue;
                     
                     try {
                         const msg = JSON.parse(line);
@@ -212,8 +222,8 @@ class ConnectionManager extends EventEmitter {
                 settle(err);
                 if (this.daemonProcess !== daemon) return;
                 this._daemonGone(err);
+                void this.disconnect().catch(() => {});
                 if (this.listenerCount('error')) this.emit('error', err);
-                try { daemon.kill(); } catch (_) {}
             });
 
             daemon.stderr.on('data', (data) => {
@@ -223,7 +233,7 @@ class ConnectionManager extends EventEmitter {
             daemon.on('close', (code) => {
                 logMsg(`[ConnectionManager] Daemon closed with code: ${code}`);
                 const error = new Error(`Serial daemon stopped (exit code ${code}).`);
-                if (!connected) settle(error);
+                if (!connected) settle(error, true);
                 if (this.daemonProcess === daemon) {
                     this._daemonGone(error);
                     this.daemonProcess = null;
@@ -324,7 +334,7 @@ class ConnectionManager extends EventEmitter {
             case 'disconnected':
                 logMsg(`[ConnectionManager] Received 'disconnected' event from daemon`);
                 this.isSuspended = false;
-                this.disconnect();
+                void this.disconnect().catch(() => {});
                 break;
             case 'run_result':
                 const req = this._runCodeRequests.get(msg.id);
@@ -483,6 +493,7 @@ class ConnectionManager extends EventEmitter {
     }
 
     _daemonGone(error) {
+        require('./simulatorFileSession').invalidate(this.portName);
         this.daemonOwnerPid = null;
         this.stopAutoResumeCheck();
         if (this.sharedSerial) {
@@ -506,8 +517,21 @@ class ConnectionManager extends EventEmitter {
 
     async disconnect() {
         this.stopAutoResumeCheck();
+        if (this._disconnectPromise) return this._disconnectPromise;
         if (!this.daemonProcess) return;
         const daemon = this.daemonProcess;
+        // Do not report a closing daemon as ready or accept a late connected event.
+        this.isConnected = false;
+        require('./simulatorFileSession').invalidate(this.portName);
+        const task = this._closeDaemon(daemon);
+        this._disconnectPromise = task;
+        try { await task; }
+        finally {
+            if (this._disconnectPromise === task) this._disconnectPromise = null;
+        }
+    }
+
+    async _closeDaemon(daemon) {
         // Even an exited child can have a pending close event. The close
         // handler releases our ownership state; do not return before it.
         // ChildProcess.killed only means a signal was sent. The Windows COM
@@ -530,9 +554,13 @@ class ConnectionManager extends EventEmitter {
             }, this.sharedSerial ? 5500 : 2500);
             daemon.once('close', closed);
             try {
-                if (daemon.exitCode === null && daemon.signalCode == null) {
-                    if (this.sharedSerial && !daemon.stdin.destroyed) daemon.stdin.end();
-                    else if (!daemon.killed) daemon.kill();
+                if (daemon.exitCode === null && daemon.signalCode == null && !daemon.killed) {
+                    // EOF lets the actual Python interpreter clean its lock and
+                    // serial handle, including Windows venv redirectors. A
+                    // signalled child only needs its close event; its stdin
+                    // may already have been torn down.
+                    if (daemon.stdin && !daemon.stdin.destroyed && !daemon.stdin.writableEnded) daemon.stdin.end();
+                    else if (!daemon.stdin || daemon.stdin.destroyed) daemon.kill();
                 }
             } catch (error) {
                 clearTimeout(deadline);
@@ -811,7 +839,7 @@ except Exception as e:
             const timer = setTimeout(() => {
                 this._runCodeRequests.delete(id);
                 reject(new Error('Stop was not acknowledged by the serial daemon.'));
-            }, 2500);
+            }, 5500);
             this._runCodeRequests.set(id, { resolve, reject, timer });
             const fail = error => {
                 if (!error || !this._runCodeRequests.has(id)) return;
@@ -839,7 +867,7 @@ except Exception as e:
         }
     }
 
-    observeStop(timeoutMs = 5000) {
+    observeStop(timeoutMs = 8000) {
         // Register BEFORE sending Ctrl+C: a fast MCU can return its prompt
         // before the daemon's write acknowledgement reaches this process.
         let finish;
@@ -888,12 +916,18 @@ except Exception as e:
         }
 
         const reqId = this._nextReqId++;
-        
+
+        // Cortex-M simulator UART/LittleFS operations legitimately take
+        // longer than the daemon's 5s physical-device default; every other
+        // simulator file operation already budgets 45s.
+        const timeout = executionTimeout === undefined &&
+            require('./devicePortSelection').isSimulatorPort(this.portName)
+            ? 45 : executionTimeout;
         const cmd = {
             action: 'run_code',
             id: reqId,
             code: codeString,
-            ...(executionTimeout === undefined ? {} : { execution_timeout: executionTimeout })
+            ...(timeout === undefined ? {} : { execution_timeout: timeout })
         };
 
         return new Promise((resolve, reject) => {

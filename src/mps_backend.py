@@ -350,7 +350,13 @@ class SocketSerialAdapter:
         self.is_open = False
 
     def write(self, data):
-        self.sock.sendall(data)
+        if not self.is_open or not self.sock:
+            raise ConnectionError("Simulator TCP connection closed")
+        try:
+            self.sock.sendall(data)
+        except OSError as error:
+            self.close()
+            raise ConnectionError("Simulator TCP connection lost") from error
         return len(data)
 
     def flush(self):
@@ -359,19 +365,24 @@ class SocketSerialAdapter:
     def _recv_to_buf(self, timeout=None):
         import select
         if not self.is_open or not self.sock:
-            return
+            raise ConnectionError("Simulator TCP connection closed")
         self.sock.setblocking(False)
         try:
             r, _, _ = select.select([self.sock], [], [], timeout if timeout is not None else 0.0)
             if r:
                 chunk = self.sock.recv(4096)
-                if chunk:
-                    self.buf.extend(chunk)
-        except Exception:
+                if not chunk:
+                    self.close()
+                    raise ConnectionError("Simulator TCP connection closed")
+                self.buf.extend(chunk)
+        except (BlockingIOError, InterruptedError):
             pass
+        except OSError as error:
+            self.close()
+            raise ConnectionError("Simulator TCP connection lost") from error
         finally:
             if self.sock:
-                self.sock.setblocking(True)
+                self.sock.settimeout(self.timeout)
 
     def read(self, size=1):
         if not self.buf:
@@ -933,7 +944,7 @@ class SerialConnection:
 
     def _exit_raw_repl(self):
         """Leave raw REPL and consume the friendly prompt before the next command."""
-        if not self.serial:
+        if not self.serial or (_is_tcp_port(self.port) and not self.serial.is_open):
             return
         self._write_trace(b'\x02')  # Ctrl-B
         deadline = time.time() + 1.0

@@ -42,6 +42,9 @@ const { fileRemotePath, folderRemotePath, countLocalUploadFiles } = require('./d
 const { createDeviceOperation } = require('./deviceOperationLog');
 const { openWebReplTerminal } = require('./webreplBridge.js');
 const { startSimulator, stopSimulator, simulatorState } = require('./simulator');
+const virtualFiles = require('./simulatorFileSession');
+const { registerSimulatorBoardView } = require('./simulatorBoardView');
+const { TARGETS, DEFAULT_TARGET, getTarget, isTargetEnabled } = require('./simulatorTargets');
 
 // Firmware downloads are now deliberate browser actions to board-specific CI artifacts.
 // Never automatically flash an unvalidated debugger firmware or overwrite device files.
@@ -93,6 +96,8 @@ async function getActiveDeviceConfigPath() {
 
 /** Save before changing the UI, so a failed write cannot claim success. */
 async function saveSelectedDevicePort(port) {
+    if (simulatorState() !== 'idle') throw new Error('Stop the simulator before selecting a physical device.');
+    if (/^tcp:/i.test(String(port || '').trim())) throw new Error('Start Simulator to select its temporary port.');
     const configPath = await getActiveDeviceConfigPath();
     if (typeof port !== 'string' || !port.trim()) throw new Error('Choose a valid device port.');
     const selected = port.trim();
@@ -569,17 +574,19 @@ function updateDeviceStatusBar() {
 /**
  * Update the simulator status bar button visual style and action.
  */
+let selectedSimulatorTarget = DEFAULT_TARGET;
+
 function updateSimulatorButton(state) {
     if (!simulatorButton) return;
     if (state !== 'idle') {
         simulatorButton.text = state === 'starting' ? '$(sync~spin) Starting Sim' :
             state === 'stopping' ? '$(sync~spin) Stopping Sim' : '$(check) Sim Active';
-        simulatorButton.tooltip = 'Stop QEMU MicroPython Simulator (Warning: Simulator filesystem is read-only)';
+        simulatorButton.tooltip = 'Stop MicroPython Simulator';
         simulatorButton.command = 'micropython-ide.stopSimulator';
         simulatorButton.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
     } else {
         simulatorButton.text = '$(play-circle) Simulator';
-        simulatorButton.tooltip = 'Start QEMU MicroPython Simulator';
+        simulatorButton.tooltip = 'Start ' + getTarget(selectedSimulatorTarget).label + ' simulator. Use Select Simulator Target to change it.';
         simulatorButton.command = 'micropython-ide.startSimulator';
         simulatorButton.backgroundColor = undefined;
     }
@@ -625,6 +632,9 @@ async function sendCleanCommand(terminal, command) {
 }
 
 function activate(context) {
+    const simulatorBoardView = registerSimulatorBoardView(context, () => ({
+        id: selectedSimulatorTarget, status: simulatorState() === 'running' ? 'running' : 'preview'
+    }));
     let fileSyncController = null;
     let fileRecovery = null;
     outputChannel = require('./studioOutput').getStudioOutputChannel();
@@ -780,6 +790,13 @@ function activate(context) {
     // ── Create Status Bar ────────────────────────────────────────────────
 
     createStatusBar(context);
+    // Public news waits until Studio is idle and does not interrupt a device transfer or
+    // launches a second serial owner. Sponsors require user opt-in.
+    require('./announcementCenter').registerAnnouncementCenter(context, {
+        isBusy: () => !!(runLifecycle.active || wsQueue.pending ||
+            connectionManager.isScriptRunning || connectionManager._foregroundPending ||
+            connectionManager.isReconnecting || ['starting', 'stopping'].includes(simulatorState()))
+    });
 
     // ── Register Commands ────────────────────────────────────────────────
 
@@ -857,8 +874,21 @@ function activate(context) {
                     cancellable: false
                 },
                 async (progress) => {
+                    if (simulatorState() !== 'idle') {
+                        // Refresh must never silently replace an owned virtual port with USB.
+                        if (simulatorState() !== 'running' || !require('./devicePortSelection').isSimulatorPort(gRemoteDevicePort)) {
+                            vscode.window.showWarningMessage('Wait for the simulator to finish starting or stopping.');
+                            return;
+                        }
+                        progress.report({ message: 'Refreshing simulator files…' });
+                        const opened = await vscode.commands.executeCommand('micropython-ide.openShell');
+                        if (opened && simulatorState() === 'running' && require('./devicePortSelection').isSimulatorPort(gRemoteDevicePort))
+                            deviceFileExplorer?.refresh();
+                        return;
+                    }
                     progress.report({ message: '[1/2] Finding your board…' });
                     const comValues = await getValidDevicePort(resource);
+                    if (simulatorState() !== 'idle') return;
                     gRemoteDevicePort = comValues[0];
                     gDeviceCodeDir = comValues[1];
                     gDeviceFirmware = comValues[2];
@@ -920,6 +950,18 @@ function activate(context) {
                         throw new Error('Device selection or USB ownership changed. Open Shell again.');
                 }
                 await openDeviceTerminal(context, port);
+                if (virtualFiles.diskFor(port) && !wsQueue.pending && !virtualFiles.transferPort(port)) {
+                    try {
+                        const capacity = await wsQueue.run(() => virtualFiles.probe(connectionManager, port), 'Probe simulator filesystem', true, port);
+                        if (samePort(port, gRemoteDevicePort) && deviceFileTreeView) {
+                            deviceFileTreeView.message = 'Virtual flash: ' + Math.floor(capacity.free / 1024) + ' KiB free of ' + Math.floor(capacity.bytes / 1024) + ' KiB';
+                            deviceFileExplorer?.refresh();
+                        }
+                    } catch (_) {
+                        if (samePort(port, gRemoteDevicePort) && deviceFileTreeView)
+                            deviceFileTreeView.message = 'Guest filesystem unavailable. Run and Shell remain available.';
+                    }
+                }
                 if (recovering && deviceFileExplorer) deviceFileExplorer.refresh();
                 return true;
             } catch (error) {
@@ -1226,6 +1268,7 @@ function activate(context) {
      * Check if the current connected MCU is an XBee module.
      */
     function isXBeeDevice() {
+        if (require('./devicePortSelection').isSimulatorPort(gRemoteDevicePort)) return false;
         try {
             if (gDeviceCodeDir) {
                 const cfgPath = path.join(path.dirname(gDeviceCodeDir), 'device.cfg');
@@ -1261,6 +1304,15 @@ function activate(context) {
                 vscode.window.showWarningMessage('Board selection changed. Reset cancelled.');
                 return;
             }
+            if (require('./devicePortSelection').isSimulatorPort(resetPort)) {
+                if (wsQueue.pending || runLifecycle.active || simulatorState() !== 'running') {
+                    vscode.window.showWarningMessage('Stop running code and wait for transfers before resetting the simulator.');
+                    return;
+                }
+                if (await vscode.commands.executeCommand('micropython-ide.stopSimulator'))
+                    await vscode.commands.executeCommand('micropython-ide.startSimulator');
+                return;
+            }
             const hrArgs = [scriptPath, '--python', venvPython, 'hard_reset', '--port', resetPort];
 
             vscode.window.showInformationMessage(`Sending hard reset to ${redactDevicePort(gRemoteDevicePort)}...`);
@@ -1281,7 +1333,7 @@ function activate(context) {
         })
     );
 
-    async function uploadFolderProtected(localFolderPath, remoteDestPath, port) {
+    async function uploadFolderProtected(localFolderPath, remoteDestPath, port, virtualSession) {
         const sources = [];
         const walk = (dir) => {
             for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -1298,12 +1350,14 @@ function activate(context) {
         walk(localFolderPath);
         if (!sources.length) throw new Error('Local upload folder is empty.');
         const entries=require('./protectedFileMutation').collectUploads(sources);
-        return fileRecovery.protect(port,{kind:'upload',entries});
+        return fileRecovery.protect(port,{kind:'upload',entries,virtualSession});
     }
 
     // Upload the selected local file to its mirrored device path.
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.uploadFileToDevice', async (uri) => {
+            const uploadPort = gRemoteDevicePort;
+            const uploadSession = /^tcp:/i.test(uploadPort || '') ? (virtualFiles.diskFor(uploadPort)?.sessionId || 'unavailable') : undefined;
             if (['mps-device', 'mps-compare'].includes((uri || vscode.window.activeTextEditor?.document.uri)?.scheme)) {
                 vscode.window.showWarningMessage('This action requires a local file. Save device edits with Ctrl+S, or download a local copy.');
                 return;
@@ -1322,8 +1376,8 @@ function activate(context) {
                 vscode.window.showWarningMessage('No device port set. Run "Refresh Device Files" first.');
                 return;
             }
-            if (gRemoteDevicePort.startsWith('tcp:')) {
-                vscode.window.showWarningMessage('Simulator filesystem is read-only. Use Run MCU instead.');
+            if (gRemoteDevicePort.startsWith('tcp:') && !virtualFiles.transferPort(gRemoteDevicePort)) {
+                vscode.window.showWarningMessage('Open Simulator Shell first. This target must expose a persistent filesystem.');
                 return;
             }
             const operation = createDeviceOperation(outputChannel, 'File upload', filePath);
@@ -1341,7 +1395,7 @@ function activate(context) {
                     ' (' + redactDevicePort(gRemoteDevicePort) + ')');
 
                 const entries=require('./protectedFileMutation').collectUploads([{local:filePath,remote:destPath}]);
-                const result=await fileRecovery.protect(gRemoteDevicePort,{kind:'upload',entries});
+                const result=await fileRecovery.protect(uploadPort,{kind:'upload',entries,virtualSession:uploadSession});
                 if (result.status==='cancelled') {
                     operation.cancel('Backup or upload not confirmed; existing device files unchanged.');
                     return;
@@ -1357,6 +1411,8 @@ function activate(context) {
     // Upload a folder. The project's code root maps to device '/', not '/main'.
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.uploadFolderToDevice', async (uri) => {
+            const uploadPort = gRemoteDevicePort;
+            const uploadSession = /^tcp:/i.test(uploadPort || '') ? (virtualFiles.diskFor(uploadPort)?.sessionId || 'unavailable') : undefined;
             const folderPath = uri ? uri.fsPath : null;
             if (!folderPath) {
                 vscode.window.showWarningMessage('No folder selected.');
@@ -1379,8 +1435,8 @@ function activate(context) {
                 vscode.window.showWarningMessage('No device port set. Run "Refresh Device Files" first.');
                 return;
             }
-            if (gRemoteDevicePort.startsWith('tcp:')) {
-                vscode.window.showWarningMessage('Simulator filesystem is read-only. Use Run MCU instead.');
+            if (gRemoteDevicePort.startsWith('tcp:') && !virtualFiles.transferPort(gRemoteDevicePort)) {
+                vscode.window.showWarningMessage('Open Simulator Shell first. This target must expose a persistent filesystem.');
                 return;
             }
             const operation = createDeviceOperation(outputChannel, 'Folder upload', folderPath);
@@ -1393,7 +1449,7 @@ function activate(context) {
                 const deviceRoot = isXBeeDevice() ? '/flash' : '/';
                 const dest = folderRemotePath(folderPath, gDeviceCodeDir, deviceRoot);
                 operation.progress(folderPath + ' → ' + dest);
-                const result=await uploadFolderProtected(folderPath,dest,gRemoteDevicePort);
+                const result=await uploadFolderProtected(folderPath,dest,uploadPort,uploadSession);
                 if (result.status==='cancelled') {
                     operation.cancel('Backup or upload not confirmed; existing device files unchanged.');
                     return;
@@ -1409,6 +1465,8 @@ function activate(context) {
     // Upload the configured project code root to device root.
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.uploadProjectToDevice', async () => {
+            const uploadPort = gRemoteDevicePort;
+            const uploadSession = /^tcp:/i.test(uploadPort || '') ? (virtualFiles.diskFor(uploadPort)?.sessionId || 'unavailable') : undefined;
             if (!gDeviceCodeDir) {
                 vscode.window.showWarningMessage('No valid project code directory. Refresh Device Files and check device.cfg.');
                 return;
@@ -1439,8 +1497,8 @@ function activate(context) {
                 vscode.window.showWarningMessage('No device port set. Run "Refresh Device Files" first.');
                 return;
             }
-            if (gRemoteDevicePort.startsWith('tcp:')) {
-                vscode.window.showWarningMessage('Simulator filesystem is read-only. Use Run MCU instead.');
+            if (gRemoteDevicePort.startsWith('tcp:') && !virtualFiles.transferPort(gRemoteDevicePort)) {
+                vscode.window.showWarningMessage('Open Simulator Shell first. This target must expose a persistent filesystem.');
                 return;
             }
             const operation = createDeviceOperation(outputChannel, 'Project upload', gDeviceCodeDir);
@@ -1452,7 +1510,7 @@ function activate(context) {
                 if (!fileCount) throw new Error('Project code directory is empty: ' + gDeviceCodeDir);
                 const dest = isXBeeDevice() ? '/flash' : '/';
                 operation.progress(gDeviceCodeDir + ' → ' + dest);
-                const result=await uploadFolderProtected(gDeviceCodeDir,dest,gRemoteDevicePort);
+                const result=await uploadFolderProtected(gDeviceCodeDir,dest,uploadPort,uploadSession);
                 if (result.status==='cancelled') {
                     operation.cancel('Backup or upload not confirmed; existing device files unchanged.');
                     return;
@@ -1502,6 +1560,10 @@ function activate(context) {
     // Choose Run Transport (USB / Wi-Fi)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.chooseRunPort', async () => {
+            if (simulatorState() !== 'idle') {
+                vscode.window.showWarningMessage('Stop the simulator before selecting a physical device.');
+                return;
+            }
             if (!gRemoteDevicePort) {
                 vscode.window.showWarningMessage('No device connected. Refresh first.');
                 return;
@@ -1963,6 +2025,40 @@ function activate(context) {
         vscode.commands.registerCommand('micropython-ide.openMemoryAnalyzer', () => memoryAnalyzer.open())
     );
 
+    try {
+        selectedSimulatorTarget = getTarget(context.workspaceState?.get('simulatorTarget', DEFAULT_TARGET)).id;
+    } catch (_) { selectedSimulatorTarget = DEFAULT_TARGET; }
+
+    context.subscriptions.push(vscode.commands.registerCommand('micropython-ide.selectSimulatorTarget', async () => {
+        if (simulatorState() !== 'idle') {
+            vscode.window.showWarningMessage('Stop the simulator before changing its target.');
+            return;
+        }
+        const fs = require('fs');
+        const path = require('path');
+        let manifest;
+        try {
+            manifest = JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'resource', 'simulator-manifest.json'), 'utf8'));
+        } catch (_) { manifest = null; }
+        const items = TARGETS.map(target => ({
+            label: target.label,
+            description: target.id === selectedSimulatorTarget ? 'Selected' : '',
+            detail: target.board + (isTargetEnabled(target, manifest) ? ' · Available' : ' · Not qualified'),
+            target
+        }));
+        const choice = await vscode.window.showQuickPick(items, { placeHolder: 'Select a simulator target' });
+        if (!choice) return;
+        if (simulatorState() !== 'idle') return;
+        if (!isTargetEnabled(choice.target, manifest)) {
+            vscode.window.showWarningMessage(choice.target.label + ' is not yet qualified for this release.');
+            return;
+        }
+        selectedSimulatorTarget = choice.target.id;
+        simulatorBoardView.update(selectedSimulatorTarget, 'preview');
+        await context.workspaceState?.update('simulatorTarget', selectedSimulatorTarget);
+        updateSimulatorButton('idle');
+    }));
+
     // Start QEMU Simulator
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.startSimulator', async () => {
@@ -1974,32 +2070,61 @@ function activate(context) {
                 return false;
             }
             const previousPort = gRemoteDevicePort;
+            const previousFirmware = gDeviceFirmware;
+            const previousCodeDir = gDeviceCodeDir, previousConfigPath = gDeviceConfigPath;
             let simulatorPort;
             updateSimulatorButton('starting');
             try {
-                return await startSimulator(context, outputChannel, (newPort, signal) => {
+                const started = await startSimulator(context, outputChannel, async (newPort, signal) => {
+                    const projectFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+                    const root = projectFolder ? await findProjectRoot(projectFolder) : null;
+                    const config = root ? path.join(root, 'device.cfg') : null;
+                    const localCode = config ? require('./deviceUploadPaths').resolveProjectCodeDir(root,
+                        await getConfigValue(config, 'filePath', 'deviceCodeDir')) : null;
                     if (signal.aborted) return;
                     // Simulator ports are temporary. Never replace saved USB COM.
                     simulatorPort = newPort;
                     gRemoteDevicePort = newPort;
+                    gDeviceFirmware = 'MicroPython';
+                    gDeviceCodeDir = localCode;
+                    gDeviceConfigPath = config;
+                    if (deviceFileTreeView) deviceFileTreeView.message = virtualFiles.diskFor(newPort) ? 'Open Shell to check the virtual filesystem.' : 'This target does not yet have qualified persistent device files.';
                     fileSyncController?.selectionChanged();
                     fileRecovery?.selectionChanged();
                     updateDeviceStatusBar();
+                    updateRunTargetButton();
                     deviceFileExplorer?.setPort(newPort, gDeviceCodeDir, false);
                     updateSimulatorButton('running');
                 }, () => {
-                    if (simulatorPort) cancelSimulatorRun();
+                    simulatorBoardView.update(selectedSimulatorTarget, 'stopped');
+                    if (simulatorPort) {
+                        cancelSimulatorRun();
+                        if (samePort(connectionManager.portName, simulatorPort))
+                            void connectionManager.disconnect().catch(error => console.warn('Simulator Shell disconnect:', error.message));
+                    }
                     // Restore only the selection this simulator owned.
                     if (simulatorPort && gRemoteDevicePort === simulatorPort) {
                         gRemoteDevicePort = previousPort;
+                        gDeviceFirmware = previousFirmware;
+                        gDeviceCodeDir = previousCodeDir;
+                        gDeviceConfigPath = previousConfigPath;
+                        if (deviceFileTreeView) deviceFileTreeView.message = undefined;
                         fileSyncController?.selectionChanged();
                         fileRecovery?.selectionChanged();
                         updateDeviceStatusBar();
+                        updateRunTargetButton();
                         const isCp = gDeviceFirmware === 'CircuitPython';
                         deviceFileExplorer?.setPort(gRemoteDevicePort, gDeviceCodeDir, isCp);
                     }
                     updateSimulatorButton('idle');
-                });
+                }, selectedSimulatorTarget);
+                if (started && simulatorState() === 'running') {
+                    try { simulatorBoardView.show(selectedSimulatorTarget, 'running'); }
+                    catch (error) { console.warn('Simulator board view:', error.message); }
+                }
+                if (started && simulatorState() === 'running' && virtualFiles.diskFor(gRemoteDevicePort))
+                    await vscode.commands.executeCommand('micropython-ide.openShell');
+                return started;
             } catch (error) {
                 vscode.window.showErrorMessage('Simulator start failed: ' + error.message);
                 updateSimulatorButton(simulatorState());
@@ -2016,6 +2141,8 @@ function activate(context) {
             try {
                 cancelSimulatorRun();
                 const owner = runLifecycle.active;
+                if (require('./devicePortSelection').isSimulatorPort(connectionManager.portName))
+                    await connectionManager.disconnect();
                 const stopped = await stopSimulator();
                 if (owner?.port === 'tcp:127.0.0.1:4444') await owner.done;
                 return stopped;
@@ -2031,6 +2158,10 @@ function activate(context) {
     // Update Device Port (placeholder - coming soon)
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.updateDevicePort', async () => {
+            if (simulatorState() !== 'idle') {
+                vscode.window.showWarningMessage('Stop the simulator before selecting a physical device.');
+                return;
+            }
             const port = await vscode.window.showInputBox({
                 prompt: 'Enter the device port manually',
                 placeHolder: 'e.g. COM3, /dev/ttyUSB0',
@@ -2162,10 +2293,9 @@ function activate(context) {
                         outputChannel
                     );
                 } else {
-                    if (gRemoteDevicePort && gRemoteDevicePort.startsWith('tcp:')) {
+                    if (gRemoteDevicePort && gRemoteDevicePort.startsWith('tcp:') && !virtualFiles.transferPort(gRemoteDevicePort)) {
                         vscode.window.showWarningMessage(
-                            'Cannot install packages directly on the simulator because the emulated device\'s filesystem is read-only. ' +
-                            'Please install package libraries locally in a "lib/" folder inside your workspace instead.'
+                            'Open Simulator Shell first. Package installation needs a supported persistent filesystem.'
                         );
                         return;
                     }
@@ -2288,6 +2418,10 @@ function activate(context) {
     // Download all files from device → local main/ folder
     context.subscriptions.push(
         vscode.commands.registerCommand('micropython-ide.downloadFromDevice', async () => {
+            if (require('./devicePortSelection').isSimulatorPort(gRemoteDevicePort)) {
+                await vscode.commands.executeCommand('micropython-ide.backupMcuFilesystem');
+                return;
+            }
             if (!gRemoteDevicePort) {
                 vscode.window.showWarningMessage('No device connected. Refresh first.');
                 return;
@@ -2455,10 +2589,15 @@ function activate(context) {
 
     // Refresh device files tree
     context.subscriptions.push(
-        vscode.commands.registerCommand('micropython-ide.refreshDeviceFiles', () => {
-            if (!gRemoteDevicePort) {
-                vscode.window.showWarningMessage('No device connected. Run "Refresh Device Files" first.');
-                return;
+        vscode.commands.registerCommand('micropython-ide.refreshDeviceFiles', async () => {
+            // The tree toolbar is a real reconnect action, not just a cache clear.
+            if (!gRemoteDevicePort || simulatorState() !== 'idle') {
+                return vscode.commands.executeCommand('micropython-ide.refreshMcuFolder');
+            }
+            if (gDeviceFirmware !== 'CircuitPython' && !/^wss?:/i.test(gRemoteDevicePort) &&
+                (!connectionManager.isConnected || !samePort(connectionManager.portName, gRemoteDevicePort) ||
+                    connectionManager._disconnectPromise || connectionManager.isReconnecting)) {
+                if (!await vscode.commands.executeCommand('micropython-ide.openShell')) return;
             }
             deviceFileExplorer.refresh();
         })
@@ -2607,6 +2746,12 @@ function createStatusBar(context) {
     deviceStatusBarItem.show();
     context.subscriptions.push(deviceStatusBarItem);
     // Local lifecycle sampling only: never opens a port or sends REPL traffic.
+    const refreshLostSimulator = () => {
+        if (!require('./devicePortSelection').isSimulatorPort(gRemoteDevicePort)) return;
+        if (deviceFileTreeView) deviceFileTreeView.message = 'Disconnected. Refresh Device Files to reconnect.';
+        deviceFileExplorer?.refresh();
+    };
+    connectionManager.on('disconnected', refreshLostSimulator);
     const statusEvents = ['connected', 'disconnected', 'run-started', 'run-finished', 'reconnecting'];
     for (const event of statusEvents) connectionManager.on(event, updateDeviceStatusBar);
     const statusTimer = setInterval(updateDeviceStatusBar, 300);
@@ -2616,6 +2761,7 @@ function createStatusBar(context) {
         { dispose() {
             clearInterval(statusTimer);
             for (const event of statusEvents) connectionManager.removeListener(event, updateDeviceStatusBar);
+            connectionManager.removeListener('disconnected', refreshLostSimulator);
             deviceStatusBarItem = null;
             lastDeviceStatusKey = '';
         } },
@@ -2751,7 +2897,7 @@ function createStatusBar(context) {
     // 9. Simulator Button
     simulatorButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
     simulatorButton.text = '$(play-circle) Simulator';
-    simulatorButton.tooltip = 'Start QEMU MicroPython Simulator';
+    simulatorButton.tooltip = 'Start ' + getTarget(selectedSimulatorTarget).label + ' simulator. Use Select Simulator Target to change it.';
     simulatorButton.command = 'micropython-ide.startSimulator';
     simulatorButton.show();
     context.subscriptions.push(simulatorButton);
