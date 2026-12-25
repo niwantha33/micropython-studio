@@ -69,7 +69,7 @@ Copyright: 2018, Red Hat, Inc.
 License: Expat
 
 Files: src/tftp.c
-Copyright: 2004, Magnus Damm <damm@opensource.se>
+Copyright: 2004, Magnus Damm
 License: Expat
 
 Files: src/udp6.c

@@ -268,7 +268,7 @@ async function main() {
                 'print("MPS_VFS_WRITTEN", os.stat("/mps_vfs_probe.py")[6])',
                 'print("MPS_VFS_CAPACITY", os.statvfs("/")[2])'
             ].join('\n'));
-            const written = await repl.readUntil('\x04\x04>');
+            const written = await repl.readUntil('\x04\x04>', 45000);
             assert.match(written, /MPS_VFS_WRITTEN 14/);
             assert.match(written, /MPS_VFS_CAPACITY [1-9][0-9]*/);
             // Exercise the production Python daemon, including its pacing,
@@ -284,7 +284,9 @@ async function main() {
                 let requestId = 0;
                 const connection = {
                     portName: 'tcp:127.0.0.1:4444', isConnected: true,
-                    async runCodeSilently(code, executionTimeout = 5) {
+                    // Cortex/S3 NOR file ops are byte-polled UART + fsync; 5s daemon
+                    // budget timed out in qualify (op 21). Match production 45s cap.
+                    async runCodeSilently(code, executionTimeout = 45) {
                         const id = ++requestId;
                         send({action:'run_code',id,code,execution_timeout:executionTimeout});
                         const resultFor = () => events.find(event => event.type === 'run_result' && event.id === id);
@@ -378,17 +380,17 @@ async function main() {
         assert.doesNotMatch(repl.received.toString('utf8'), /MPS_RUN_A/);
         if (qualifyVfs) {
             await repl.execute('import mps_vfs_probe; print("MPS_VFS_PERSISTED", mps_vfs_probe.value)');
-            assert.match(await repl.readUntil('\x04\x04>'), /MPS_VFS_PERSISTED 29017/);
+            assert.match(await repl.readUntil('\x04\x04>', 45000), /MPS_VFS_PERSISTED 29017/);
             if (!fullVfs) {
                 await repl.execute('import mps_vfs_upload, mps_vfs_library; print("MPS_VFS_PROTECTED_PERSISTED", mps_vfs_upload.value, mps_vfs_library.value)');
-                assert.match(await repl.readUntil('\x04\x04>'), /MPS_VFS_PROTECTED_PERSISTED 29018 29018/);
+                assert.match(await repl.readUntil('\x04\x04>', 45000), /MPS_VFS_PROTECTED_PERSISTED 29018 29018/);
             }
             if (targetId === 'esp32c6' || process.env.MPS_QUALIFY_PACKAGES === '1') {
                 await repl.execute('import logging; print("MPS_PACKAGE_PERSISTED", logging.getLogger("mps").name)');
-                assert.match(await repl.readUntil('\x04\x04>'), /MPS_PACKAGE_PERSISTED mps/);
+                assert.match(await repl.readUntil('\x04\x04>', 45000), /MPS_PACKAGE_PERSISTED mps/);
             }
             await repl.execute('import os; os.remove("/mps_vfs_probe.py"); os.sync(); print("MPS_VFS_REMOVED")');
-            assert.match(await repl.readUntil('\x04\x04>'), /MPS_VFS_REMOVED/);
+            assert.match(await repl.readUntil('\x04\x04>', 45000), /MPS_VFS_REMOVED/);
             console.log('PASS: guest filesystem write, capacity, restart/import and removal');
         }
         socket.destroy();

@@ -311,6 +311,20 @@ def simulator_python(executable, platform, environ):
     return qualification_python(executable, platform, environ)
 
 
+def ensure_simulator_deps(python):
+    """CI installs requirements only as a dry-run, so live QEMU failed fast
+    on missing pyserial/mpremote. Install the pinned pair into the chosen
+    qualification Python when absent; no-op when already present."""
+    probe = subprocess.run([python, "-I", "-c", "import serial, mpremote"],
+                           capture_output=True, timeout=30)
+    if probe.returncode == 0:
+        return python
+    subprocess.run([python, "-m", "pip", "install", "--quiet",
+                    "pyserial==3.5", "mpremote==1.29.0"],
+                   check=False, timeout=600)
+    return python
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true")
@@ -352,7 +366,7 @@ def main():
         # must fail this release gate; mocked lifecycle evidence is not enough.
         results["Live QEMU qualification"] = run_job("Live QEMU qualification",
             ["node", "test/qualification/simulator-matrix.cjs"], timeout=3900,
-            env=dict(os.environ, MPS_QUALIFY_PYTHON=simulator_python(sys.executable, sys.platform, os.environ)))
+            env=dict(os.environ, MPS_QUALIFY_PYTHON=ensure_simulator_deps(simulator_python(sys.executable, sys.platform, os.environ))))
         # npm test invokes lint and the real VS Code extension host.
         # npm is a .cmd on Windows; use the Node CLI path supplied by npm,
         # avoiding shell interpolation of user-controlled strings.
